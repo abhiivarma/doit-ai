@@ -1,0 +1,124 @@
+@import "tailwindcss";
+
+:root {
+  /* Linear Obsidian Neutral Surface Ladder + GitHub Dark Study Surfaces */
+  --bg-canvas: #08090a;
+  --bg-secondary: #0f1011;
+  --bg-elevated: #141516;
+  --bg-elevated-hover: #191a1b;
+  --bg-gh-canvas: #0d1117;
+  --bg-gh-surface: #161b22;
+  --accent-primary: #5e6ad2;
+  --accent-primary-fill: #5e6ad2;
+  --accent-secondary: #8dd6ff;
+  --accent-violet-soft: #9aa5ff;
+  --focus-active: #3fb950;
+  --focus-mint-soft: #56d364;
+  --success: #238636;
+  --xp-gold: #e3b341;
+  --warning: #d29922;
+  --warning-soft: #f0b45c;
+  --distraction: #f85149;
+  --text-primary: #f7f8f8;
+  --text-secondary: #8a8f98;
+  --text-muted: #62666d;
+  --border-subtle: #23252a;
+  --border-gh: #30363d;
+}
+
+@theme inline {
+  --color-background: var(--bg-canvas);
+  --color-foreground: var(--text-primary);
+  --font-sans: var(--font-inter), "Noto Sans Telugu", system-ui, -apple-system, sans-serif;
+  --font-heading: var(--font-sora), "Noto Sans Telugu", system-ui, sans-serif;
+  --font-timer: var(--font-space-grotesk), monospace;
+  --font-game: var(--font-oxanium), sans-serif;
+  --font-telugu: var(--font-noto-telugu), system-ui, sans-serif;
+  --font-mono: var(--font-jetbrains-mono), ui-monospace, monospace;
+}
+
+html,
+body {
+  background-color: var(--bg-canvas);
+  color: var(--text-primary);
+  font-family: var(--font-inter), "Noto Sans Telugu", system-ui, -apple-system, sans-serif;
+  font-feature-settings: "calt", "kern", "liga", "ss03";
+  overflow-x: hidden;
+  -webkit-font-smoothing: antialiased;
+}
+
+.font-heading {
+  font-family: var(--font-sora), "Noto Sans Telugu", system-ui, sans-serif;
+  letter-spacing: -0.025em;
+}
+
+.font-timer {
+  font-family: var(--font-space-grotesk), ui-monospace, monospace;
+  font-variant-numeric: tabular-nums;
+}
+
+.font-game {
+  font-family: var(--font-oxanium), sans-serif;
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+*:focus-visible {
+  outline: 2px solid var(--accent-primary);
+  outline-offset: 2px;
+}
+
+@keyframes miko-float {
+  0%, 100% {
+    transform: translateY(0px);
+  }
+  50% {
+    transform: translateY(-6px);
+  }
+}
+
+@keyframes rain-fall {
+  0% {
+    transform: translateY(-20px);
+    opacity: 0;
+  }
+  20% {
+    opacity: 0.4;
+  }
+  100% {
+    transform: translateY(100vh);
+    opacity: 0;
+  }
+}
+
+.animate-miko-float {
+  animation: miko-float 3.4s ease-in-out infinite;
+}
+
+.animate-rain {
+  animation: rain-fall 1.4s linear infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .animate-miko-float,
+  .animate-rain,
+  .animate-pulse,
+  .animate-bounce,
+  .animate-spin {
+    animation: none !important;
+  }
+  * {
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}
+
+.reduced-motion .animate-miko-float,
+.reduced-motion .animate-rain,
+.reduced-motion .animate-pulse,
+.reduced-motion .animate-bounce,
+.reduced-motion .animate-spin {
+  animation: none !important;
+}

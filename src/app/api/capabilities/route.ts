@@ -1,0 +1,27 @@
+import { budgetGuard } from '@/lib/server/budget';
+import { apiSuccess, getRequestId } from '@/lib/server/limits';
+import { isSupabaseServerConfigured } from '@/lib/supabase/server';
+
+export const dynamic = 'force-dynamic';
+
+export async function GET() {
+  const requestId = getRequestId();
+  const snap = budgetGuard.getSnapshot();
+
+  return apiSuccess(
+    {
+      aiEnabled: snap.aiEnabled,
+      liveSarvamReady: snap.aiEnabled && snap.hasKey && snap.remainingInr > 0.01,
+      cloudOcrEnabled: process.env.ENABLE_CLOUD_OCR === 'true' && snap.aiEnabled && snap.hasKey,
+      roomsEnabled: process.env.ENABLE_ROOMS === 'true',
+      supabaseConfigured: isSupabaseServerConfigured(),
+      mode: snap.aiEnabled && snap.hasKey && snap.remainingInr > 0.01 ? 'live_sarvam' : 'practice_demo',
+      budget: {
+        limitInr: snap.limitInr,
+        remainingInr: snap.remainingInr,
+      },
+      supportedLanguages: ['en-IN', 'te-IN', 'mixed-te-en'],
+    },
+    requestId
+  );
+}

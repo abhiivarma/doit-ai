@@ -1,0 +1,194 @@
+'use client';
+
+import { useRef } from 'react';
+import { useFrame } from '@react-three/fiber';
+import * as THREE from 'three';
+import type { MikoAnimationState } from '@/lib/contracts/entities';
+
+export function Robot({
+  state,
+  visorColor = '#58A6FF',
+  visorStyle = 'visor:mint-pulse',
+  accessory = 'none',
+  shellTheme = 'default',
+  gazeX = 0,
+  gazeY = 0,
+  reducedMotion = false,
+}: {
+  state: MikoAnimationState;
+  visorColor?: string;
+  visorStyle?: string;
+  accessory?: string;
+  shellTheme?: string;
+  gazeX?: number;
+  gazeY?: number;
+  reducedMotion?: boolean;
+}) {
+  const rootRef = useRef<THREE.Group>(null);
+  const headGroupRef = useRef<THREE.Group>(null);
+  const haloRingRef = useRef<THREE.Mesh>(null);
+  const clockRef = useRef(0);
+
+  const effectiveEyeColor =
+    visorStyle === 'visor:violet-prism'
+      ? '#9AA5FF'
+      : visorStyle === 'visor:solar-amber'
+        ? '#E3B341'
+        : visorStyle === 'visor:mint-pulse'
+          ? '#3FB950'
+          : visorColor;
+
+  const isObsidian = shellTheme === 'shell:pearl-obsidian';
+  const shellColor = isObsidian ? '#E6EDF3' : '#FAFBFD';
+  const trimColor = isObsidian ? '#2D333B' : '#5E6AD2';
+
+  useFrame((_, delta) => {
+    const dt = Math.min(delta, 0.05);
+    clockRef.current += dt;
+    const t = clockRef.current;
+
+    if (rootRef.current) {
+      const floatAmp = reducedMotion || state === 'sleeping' || state === 'taking_a_break' ? 0 : 0.07;
+      const baseY = state === 'taking_a_break' || state === 'sleeping' ? -0.18 : 0.06;
+      const celebrateHop =
+        !reducedMotion && (state === 'celebrating' || state === 'victory_dance')
+          ? Math.abs(Math.sin(t * 6.5)) * 0.2
+          : 0;
+      const targetY = baseY + Math.sin(t * 2.2) * floatAmp + celebrateHop;
+      rootRef.current.position.y = THREE.MathUtils.lerp(rootRef.current.position.y, targetY, dt * 6);
+
+      if (!reducedMotion && (state === 'celebrating' || state === 'victory_dance')) {
+        rootRef.current.rotation.y += dt * 3.8;
+      } else {
+        const targetYaw =
+          state === 'looking_left'
+            ? -0.28
+            : state === 'looking_right'
+              ? 0.28
+              : THREE.MathUtils.clamp(gazeX * 0.24, -0.28, 0.28);
+        rootRef.current.rotation.y = THREE.MathUtils.lerp(rootRef.current.rotation.y, targetYaw, dt * 6);
+      }
+    }
+
+    if (headGroupRef.current) {
+      const targetPitch =
+        state === 'reading' || state === 'looking_down' || state === 'writing'
+          ? 0.22
+          : state === 'listening'
+            ? 0.08 + (reducedMotion ? 0 : Math.sin(t * 4) * 0.03)
+            : THREE.MathUtils.clamp(-gazeY * 0.14, -0.18, 0.2);
+
+      const targetRoll =
+        state === 'curious'
+          ? 0.18
+          : state === 'thinking'
+            ? -0.11
+            : 0;
+
+      headGroupRef.current.rotation.x = THREE.MathUtils.lerp(headGroupRef.current.rotation.x, targetPitch, dt * 6);
+      headGroupRef.current.rotation.z = THREE.MathUtils.lerp(headGroupRef.current.rotation.z, targetRoll, dt * 6);
+    }
+
+    if (haloRingRef.current && !reducedMotion) {
+      const pulse = 0.94 + Math.sin(t * 3.2) * 0.06;
+      haloRingRef.current.scale.set(pulse, pulse, 1);
+    }
+  });
+
+  return (
+    <group>
+      <group ref={rootRef}>
+        {/* Contoured seamless teardrop pearl hover torso */}
+        <mesh position={[0, -0.44, 0]} scale={[0.76, 0.88, 0.68]}>
+          <sphereGeometry args={[0.48, 24, 18]} />
+          <meshStandardMaterial
+            color={shellColor}
+            roughness={0.18}
+            metalness={0.1}
+          />
+        </mesh>
+
+        {/* Satin dark collar recess between head and torso */}
+        <mesh position={[0, -0.16, 0]} rotation={[Math.PI / 2, 0, 0]}>
+          <torusGeometry args={[0.25, 0.035, 12, 28]} />
+          <meshStandardMaterial color="#18191D" roughness={0.4} metalness={0.5} />
+        </mesh>
+
+        {/* Minimal glowing chest energy arc */}
+        <mesh position={[0, -0.42, 0.31]}>
+          <capsuleGeometry args={[0.022, 0.12, 8, 12]} />
+          <meshStandardMaterial
+            color={effectiveEyeColor}
+            emissive={effectiveEyeColor}
+            emissiveIntensity={1.4}
+          />
+        </mesh>
+
+        {/* Soft bottom thruster rim ring */}
+        <mesh ref={haloRingRef} position={[0, -0.84, 0]} rotation={[Math.PI / 2, 0, 0]}>
+          <torusGeometry args={[0.2, 0.018, 10, 28]} />
+          <meshStandardMaterial
+            color={effectiveEyeColor}
+            emissive={effectiveEyeColor}
+            emissiveIntensity={1.8}
+          />
+        </mesh>
+
+        {/* Independently articulated sculpted Pearl Ceramic Dome Head */}
+        <group ref={headGroupRef} position={[0, 0.22, 0]}>
+          <mesh scale={[1.15, 0.88, 0.96]}>
+            <sphereGeometry args={[0.56, 26, 20]} />
+            <meshStandardMaterial
+              color={shellColor}
+              roughness={0.15}
+              metalness={0.1}
+            />
+          </mesh>
+
+          {/* Subtle anodized ear acoustic discs with thin glowing ring */}
+          {[-0.64, 0.64].map((xPos, idx) => (
+            <group key={idx} position={[xPos, 0.01, 0]} rotation={[0, 0, Math.PI / 2]}>
+              <mesh>
+                <cylinderGeometry args={[0.14, 0.14, 0.06, 24]} />
+                <meshStandardMaterial color="#1F2026" roughness={0.35} metalness={0.5} />
+              </mesh>
+              <mesh position={[0, xPos < 0 ? 0.032 : -0.032, 0]} rotation={[Math.PI / 2, 0, 0]}>
+                <torusGeometry args={[0.095, 0.012, 8, 24]} />
+                <meshStandardMaterial color={trimColor} emissive={trimColor} emissiveIntensity={1.1} />
+              </mesh>
+            </group>
+          ))}
+
+          {/* Top tiny twin antenna / crest accent */}
+          <mesh position={[0, 0.51, -0.04]} rotation={[0.15, 0, 0]}>
+            <cylinderGeometry args={[0.02, 0.028, 0.11, 12]} />
+            <meshStandardMaterial color="#2A2C32" roughness={0.35} metalness={0.45} />
+          </mesh>
+          <mesh position={[0, 0.58, -0.03]}>
+            <sphereGeometry args={[0.042, 16, 16]} />
+            <meshStandardMaterial
+              color={effectiveEyeColor}
+              emissive={effectiveEyeColor}
+              emissiveIntensity={1.5}
+            />
+          </mesh>
+
+          <MikoFace
+            state={state}
+            eyeColor={effectiveEyeColor}
+            gazeX={gazeX}
+            gazeY={gazeY}
+            reducedMotion={reducedMotion}
+          />
+        </group>
+
+        <MikoHands state={state} reducedMotion={reducedMotion} />
+        <MikoProps state={state} accessory={accessory} reducedMotion={reducedMotion} />
+      </group>
+    </group>
+  );
+}
+
+import { MikoFace } from './Face';
+import { MikoHands } from './Hands';
+import { MikoProps } from './Props';

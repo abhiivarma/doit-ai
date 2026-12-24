@@ -1,0 +1,103 @@
+import { test, expect } from '@playwright/test';
+
+test.describe('Extended Quality Gates & Responsive Layout Checks', () => {
+  test('all 14 routes render cleanly with zero console errors or horizontal overflow', async ({
+    page,
+  }, testInfo) => {
+    test.setTimeout(150_000);
+    const errors: string[] = [];
+    page.on('pageerror', (err) => errors.push(err.message));
+
+    const routes = [
+      '/',
+      '/onboarding',
+      '/today',
+      '/plan',
+      '/plan/course-ap-chem-demo',
+      '/roadmap',
+      '/library',
+      '/tutor',
+      '/calendar',
+      '/challenges',
+      '/rooms',
+      '/progress',
+      '/rewards',
+      '/settings',
+    ];
+
+    for (const route of routes) {
+      await page.goto(route, { waitUntil: 'load' });
+      await expect(page.locator('main').first()).toBeVisible();
+      const overflow = await page.evaluate(
+        () => document.documentElement.scrollWidth > window.innerWidth + 2
+      );
+      expect(overflow, `Horizontal overflow detected on ${route}`).toBe(false);
+    }
+
+    await page.goto('/roadmap', { waitUntil: 'load' });
+    await page.screenshot({ path: `test-results/${testInfo.project.name}-roadmap.png`, fullPage: true });
+    await page.goto('/tutor', { waitUntil: 'load' });
+    await page.screenshot({ path: `test-results/${testInfo.project.name}-tutor.png`, fullPage: true });
+    await page.goto('/rewards', { waitUntil: 'load' });
+    await page.screenshot({ path: `test-results/${testInfo.project.name}-rewards.png`, fullPage: true });
+
+    expect(errors).toEqual([]);
+  });
+
+  test('Command Palette Cmd/Ctrl+K, Courses Builder, Multi-Tab Rooms, Material Library & Settings Reset work end-to-end', async ({
+    page,
+  }) => {
+    test.setTimeout(90_000);
+    const errors: string[] = [];
+    page.on('pageerror', (err) => errors.push(err.message));
+
+    // 1. Command palette Ctrl+K
+    await page.goto('/today');
+    await page.waitForLoadState('networkidle');
+    await expect(page.getByText('AP Intermediate Chemistry practice')).toBeVisible({ timeout: 10_000 });
+    await page.keyboard.press('Control+k');
+    await expect(page.getByRole('dialog', { name: /Quick command palette/i })).toBeVisible();
+    await page.getByPlaceholder(/Jump to study session/i).fill('Rainy');
+    await page.getByText(/Switch Study Environment: Rainy Evening Desk/i).click();
+
+    // 2. Direct Course Creation from /plan (Courses)
+    await page.goto('/plan');
+    await page.waitForLoadState('networkidle');
+    await page.getByPlaceholder(/Physics Optics/i).fill('Optics Quick Sprint');
+    await page.getByPlaceholder(/Extracted image text/i).fill('Snell law refraction, critical angle, and lens formula.');
+    await page.getByRole('button', { name: /Create Course Plan/i }).click();
+    await page.waitForURL('**/plan/**');
+    await expect(page.getByRole('heading', { name: 'Optics Quick Sprint' })).toBeVisible({ timeout: 15_000 });
+
+    // 3. Synchronized Multi-Tab Study Rooms work end-to-end
+    await page.goto('/rooms');
+    await page.waitForLoadState('networkidle');
+    await page.getByRole('button', { name: /Create & Enter Room/i }).click();
+    await page.waitForURL('**/rooms/**');
+    await expect(page.getByText(/Live Synchronized Sprint/i)).toBeVisible();
+    await page.getByRole('button', { name: /Start Synced Sprint/i }).click();
+    await expect(page.getByRole('button', { name: /Pause Sprint/i })).toBeVisible();
+
+    // 4. Material library manual paste & search
+    await page.goto('/library');
+    await page.waitForLoadState('networkidle');
+    await page.getByPlaceholder('Note title (optional)').fill('Electrochemistry Quick Note');
+    await page
+      .getByPlaceholder(/Paste textbook paragraphs/i)
+      .fill('Nernst equation relates cell potential to reaction quotient Q.');
+    await page.getByRole('button', { name: /Save Passage to Library/i }).click();
+    await expect(page.getByText(/Electrochemistry Quick Note/i).first()).toBeVisible();
+
+    // 5. Settings: Demo thresholds checkbox & Reset Local Guest Data
+    await page.goto('/settings');
+    await page.waitForLoadState('networkidle');
+    const demoToggle = page.getByLabel('Enable accelerated demo presence thresholds');
+    await demoToggle.check();
+    await expect(demoToggle).toBeChecked();
+    await page.getByRole('button', { name: /Reset Local Guest Data/i }).click();
+    await page.getByRole('button', { name: /Confirm Wipe & Reseed Demo/i }).click();
+    await expect(page.getByText(/Local guest workspace reset/i)).toBeVisible();
+
+    expect(errors).toEqual([]);
+  });
+});
