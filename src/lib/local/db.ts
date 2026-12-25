@@ -107,6 +107,9 @@ export interface LocalRoomRecord {
   courseId?: string;
   timetable?: DatedExamTimetable | null;
   separatedQuestions?: SeparatedQuestionItem[];
+  timerRunning?: boolean;
+  timerSecondsLeft?: number;
+  timerUpdatedAt?: string;
   createdAt: string;
 }
 

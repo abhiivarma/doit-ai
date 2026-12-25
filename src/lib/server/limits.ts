@@ -58,8 +58,16 @@ export function checkRateLimit(actorKey: string, maxRequests = 30, windowMs = 60
   return true;
 }
 
-export function getActorKey(req: Request): string {
+export function getActorKey(req: Request, scope?: string): string {
   const fwd = req.headers.get('x-forwarded-for');
-  if (fwd) return fwd.split(',')[0].trim();
-  return req.headers.get('x-real-ip') || 'local-guest';
+  const ip = fwd ? fwd.split(',')[0].trim() : req.headers.get('x-real-ip') || 'local-guest';
+  let routeScope = scope ?? '';
+  if (!routeScope) {
+    try {
+      routeScope = `${req.method || 'GET'}:${new URL(req.url).pathname}`;
+    } catch {
+      routeScope = req.method || 'default';
+    }
+  }
+  return `${ip}:${routeScope}`;
 }

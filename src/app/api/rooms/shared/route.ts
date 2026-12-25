@@ -33,6 +33,11 @@ const RoomPayloadSchema = z.object({
   preferredStartTime: z.string().optional(),
   dailyStudyMinutes: z.number().optional(),
   scheduleDays: z.array(z.any()).optional(),
+  timetable: z.any().optional(),
+  separatedQuestions: z.array(z.any()).optional(),
+  timerRunning: z.boolean().optional(),
+  timerSecondsLeft: z.number().int().min(0).max(86400).optional(),
+  timerUpdatedAt: z.string().optional(),
   createdAt: z.string(),
 });
 
@@ -49,6 +54,7 @@ const ActionSchema = z.discriminatedUnion('action', [
     action: z.literal('join'),
     inviteCode: z.string().min(4).max(20),
     alias: z.string().min(1).max(60).default('Scholar'),
+    memberId: z.string().min(2).max(80).optional(),
   }),
 ]);
 
@@ -93,7 +99,11 @@ export async function POST(req: Request) {
   }
 
   if (parsed.data.action === 'join') {
-    const joined = joinSharedRoomByCode(parsed.data.inviteCode, parsed.data.alias);
+    const joined = joinSharedRoomByCode(
+      parsed.data.inviteCode,
+      parsed.data.alias,
+      parsed.data.memberId
+    );
     if (!joined) {
       return apiFailure(
         'INVALID_INPUT',

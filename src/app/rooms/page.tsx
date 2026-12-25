@@ -11,14 +11,29 @@ import { db, type LocalRoomRecord } from '@/lib/local/db';
 import { createSupabaseBrowserClient } from '@/lib/supabase/browser';
 import { createId } from '@/lib/utils';
 
+function getOrCreateBrowserMemberId(fallbackProfileId?: string): string {
+  if (typeof window === 'undefined') {
+    return fallbackProfileId && fallbackProfileId !== 'guest-local' ? fallbackProfileId : 'member-local';
+  }
+  const key = 'doit-ai:browser-member-id';
+  const existing = window.localStorage.getItem(key);
+  if (existing) return existing;
+  const next =
+    fallbackProfileId && fallbackProfileId !== 'guest-local' ? fallbackProfileId : createId('mbr');
+  window.localStorage.setItem(key, next);
+  return next;
+}
+
 export default function RoomsLobbyPage() {
   const router = useRouter();
   const { capabilities, profile, pushToast } = useApp();
   const [rooms, setRooms] = useState<LocalRoomRecord[]>([]);
   const [title, setTitle] = useState('Evening Focus Sprint');
-  const [alias, setAlias] = useState(profile?.displayName || 'StudyBuddy');
+  const [aliasOverride, setAliasOverride] = useState<string | null>(null);
   const [durationMinutes, setDurationMinutes] = useState(25);
   const [inviteCodeInput, setInviteCodeInput] = useState('');
+
+  const alias = aliasOverride ?? (profile?.displayName?.trim() || 'StudyBuddy');
 
   useEffect(() => {
     db.rooms.toArray().then(setRooms).catch(() => undefined);
@@ -56,10 +71,20 @@ export default function RoomsLobbyPage() {
       }
     }
 
-    // Real working local + multi-tab BroadcastChannel synchronized study room
+    // Real working local + multi-tab BroadcastChannel + cross-browser shared study room
     const code = generateCode();
     const roomId = createId('room');
     const nowIso = new Date().toISOString();
+    const selfMemberId = getOrCreateBrowserMemberId(profile?.id);
+    try {
+      window.localStorage.setItem(
+        `doit-ai:room-self:${roomId}`,
+        JSON.stringify({ memberId: selfMemberId, alias: userAlias })
+      );
+    } catch {
+      // ignore storage errors
+    }
+
     const record: LocalRoomRecord = {
       id: roomId,
       title: roomTitle,
@@ -70,7 +95,7 @@ export default function RoomsLobbyPage() {
       expiresAt: new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString(),
       members: [
         {
-          id: profile?.id ?? 'host-local',
+          id: selfMemberId,
           alias: userAlias,
           ready: true,
           verifiedXp: profile?.totalXp ?? 0,
@@ -142,23 +167,42 @@ export default function RoomsLobbyPage() {
       }
     }
 
+    const selfMemberId = getOrCreateBrowserMemberId(profile?.id);
+
     // Look up across browsers/incognito/devices via shared server room store first
     try {
       const sharedRes = await fetch('/api/rooms/shared', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ action: 'join', inviteCode: code, alias: userAlias }),
+        body: JSON.stringify({
+          action: 'join',
+          inviteCode: code,
+          alias: userAlias,
+          memberId: selfMemberId,
+        }),
       });
       const sharedJson = (await sharedRes.json()) as {
         ok: boolean;
         data?: { room: LocalRoomRecord };
       };
       if (sharedJson.ok && sharedJson.data?.room) {
+        const joinedSelf = sharedJson.data.room.members.find((m) => m.id === selfMemberId);
+        try {
+          window.localStorage.setItem(
+            `doit-ai:room-self:${sharedJson.data.room.id}`,
+            JSON.stringify({
+              memberId: selfMemberId,
+              alias: joinedSelf?.alias || userAlias,
+            })
+          );
+        } catch {
+          // ignore
+        }
         const syncedRoom: LocalRoomRecord = {
           ...sharedJson.data.room,
           members: sharedJson.data.room.members.map((m) => ({
             ...m,
-            isSelf: m.alias.toLowerCase() === userAlias.toLowerCase(),
+            isSelf: m.id === selfMemberId,
           })),
         };
         await db.rooms.put(syncedRoom);
@@ -272,7 +316,7 @@ export default function RoomsLobbyPage() {
                 Your Alias
                 <input
                   value={alias}
-                  onChange={(e) => setAlias(e.target.value)}
+                  onChange={(e) => setAliasOverride(e.target.value)}
                   className="mt-1.5 w-full rounded-[8px] bg-[#08090A] border border-[#23252A] px-3 py-2 text-sm text-[#F7F8F8]"
                 />
               </label>

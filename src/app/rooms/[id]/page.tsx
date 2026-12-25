@@ -64,6 +64,9 @@ export default function RoomDetailPage() {
   const askingMikoRef = useRef(false);
   const pendingUtteranceRef = useRef<string | null>(null);
   const roomRef = useRef<LocalRoomRecord | null>(null);
+  const selfMemberIdRef = useRef<string>('');
+  const lastTimerSyncAtRef = useRef<string>('');
+  const autoJoinedDirectRef = useRef(false);
 
   // In-Room Syllabus Upload & Exam Date/Time Timetable Generator
   const [syllabusTitle, setSyllabusTitle] = useState('');
@@ -77,9 +80,73 @@ export default function RoomDetailPage() {
   const [buildingTimetable, setBuildingTimetable] = useState(false);
 
   useEffect(() => {
-    const hydrateRoomState = (r: LocalRoomRecord) => {
+    const resolveSelfMemberId = (): string => {
+      if (typeof window === 'undefined') return '';
+      try {
+        const perRoomRaw = window.localStorage.getItem(`doit-ai:room-self:${roomId}`);
+        if (perRoomRaw) {
+          const parsed = JSON.parse(perRoomRaw) as { memberId?: string };
+          if (parsed.memberId) return parsed.memberId;
+        }
+        const browserKey = 'doit-ai:browser-member-id';
+        const existingBrowserId = window.localStorage.getItem(browserKey);
+        if (existingBrowserId) return existingBrowserId;
+        const created = createId('mbr');
+        window.localStorage.setItem(browserKey, created);
+        return created;
+      } catch {
+        return createId('mbr');
+      }
+    };
+
+    selfMemberIdRef.current = resolveSelfMemberId();
+
+    const applyLocalIdentity = (incoming: LocalRoomRecord): LocalRoomRecord => {
+      const targetId = selfMemberIdRef.current;
+      if (!targetId) return incoming;
+      const hasMatch = incoming.members.some((m) => m.id === targetId);
+      if (hasMatch) {
+        return {
+          ...incoming,
+          members: incoming.members.map((m) => ({ ...m, isSelf: m.id === targetId })),
+        };
+      }
+      // Preserve prior local self-member ID from same browser DB only if no explicit room-self mapping existed
+      const existingSelf = incoming.members.find((m) => m.isSelf);
+      if (existingSelf) {
+        return incoming;
+      }
+      return {
+        ...incoming,
+        members: incoming.members.map((m) => ({ ...m, isSelf: false })),
+      };
+    };
+
+    const syncSharedTimerFromRoom = (incoming: LocalRoomRecord) => {
+      if (incoming.timerUpdatedAt && incoming.timerUpdatedAt !== lastTimerSyncAtRef.current) {
+        lastTimerSyncAtRef.current = incoming.timerUpdatedAt;
+        const baseSecs = incoming.timerSecondsLeft ?? incoming.durationMinutes * 60;
+        if (incoming.timerRunning) {
+          const elapsed = Math.max(0, Math.floor((Date.now() - new Date(incoming.timerUpdatedAt).getTime()) / 1000));
+          const adjusted = Math.max(0, baseSecs - elapsed);
+          setSecondsLeft(adjusted);
+          setRunning(adjusted > 0);
+        } else {
+          setSecondsLeft(baseSecs);
+          setRunning(false);
+        }
+      }
+    };
+
+    const hydrateRoomState = (rawRoom: LocalRoomRecord) => {
+      const r = applyLocalIdentity(rawRoom);
       setRoom(r);
-      setSecondsLeft((prev) => (prev === 25 * 60 ? r.durationMinutes * 60 : prev));
+      roomRef.current = r;
+      if (r.timerUpdatedAt) {
+        syncSharedTimerFromRoom(r);
+      } else {
+        setSecondsLeft((prev) => (prev === 25 * 60 ? r.durationMinutes * 60 : prev));
+      }
       if (r.syllabusTitle) setSyllabusTitle(r.syllabusTitle);
       if (r.syllabusRaw) setSyllabusRaw(r.syllabusRaw);
       if (r.examDate) setExamDate(r.examDate);
@@ -92,6 +159,19 @@ export default function RoomDetailPage() {
       .get(roomId)
       .then((r) => {
         if (r) {
+          // If this room was created locally on this browser before per-room selfMemberId existed, adopt local self id
+          const localSelf = r.members.find((m) => m.isSelf);
+          if (localSelf && !r.members.some((m) => m.id === selfMemberIdRef.current)) {
+            selfMemberIdRef.current = localSelf.id;
+            try {
+              window.localStorage.setItem(
+                `doit-ai:room-self:${roomId}`,
+                JSON.stringify({ memberId: localSelf.id, alias: localSelf.alias })
+              );
+            } catch {
+              // ignore
+            }
+          }
           hydrateRoomState(r);
           // Also ensure server registry holds this room when visiting directly
           void fetch('/api/rooms/shared', {
@@ -101,13 +181,37 @@ export default function RoomDetailPage() {
           }).catch(() => undefined);
           return;
         }
-        // If opened in another browser or incognito, fetch from shared server store
+        // If opened directly via URL in another browser or incognito, fetch & auto-register distinct self member
         void fetch(`/api/rooms/shared?id=${encodeURIComponent(roomId)}`)
           .then((res) => res.json())
           .then(async (json: { ok: boolean; data?: { room: LocalRoomRecord } }) => {
             if (json.ok && json.data?.room) {
-              await db.rooms.put(json.data.room);
-              hydrateRoomState(json.data.room);
+              const remoteRoom = json.data.room;
+              const alreadyIn = remoteRoom.members.some((m) => m.id === selfMemberIdRef.current);
+              if (!alreadyIn && !autoJoinedDirectRef.current) {
+                autoJoinedDirectRef.current = true;
+                const fallbackAlias = profile?.displayName?.trim() || 'Guest';
+                const joinRes = await fetch('/api/rooms/shared', {
+                  method: 'POST',
+                  headers: { 'Content-Type': 'application/json' },
+                  body: JSON.stringify({
+                    action: 'join',
+                    inviteCode: remoteRoom.inviteCode,
+                    alias: fallbackAlias,
+                    memberId: selfMemberIdRef.current,
+                  }),
+                });
+                const joinJson = (await joinRes.json()) as { ok: boolean; data?: { room: LocalRoomRecord } };
+                if (joinJson.ok && joinJson.data?.room) {
+                  const normalized = applyLocalIdentity(joinJson.data.room);
+                  await db.rooms.put(normalized);
+                  hydrateRoomState(normalized);
+                  return;
+                }
+              }
+              const normalized = applyLocalIdentity(remoteRoom);
+              await db.rooms.put(normalized);
+              hydrateRoomState(normalized);
             }
           })
           .catch(() => undefined);
@@ -119,20 +223,28 @@ export default function RoomDetailPage() {
         .then((res) => res.json())
         .then(async (json: { ok: boolean; data?: { room: LocalRoomRecord } }) => {
           if (json.ok && json.data?.room) {
-            const incoming = json.data.room;
+            const incoming = applyLocalIdentity(json.data.room);
+            syncSharedTimerFromRoom(incoming);
             const cur = roomRef.current;
             const incomingMsgLen = incoming.messages?.length ?? 0;
             const curMsgLen = cur?.messages?.length ?? 0;
-            const incomingMemLen = incoming.members?.length ?? 0;
-            const curMemLen = cur?.members?.length ?? 0;
-            if (!cur || incomingMsgLen !== curMsgLen || incomingMemLen !== curMemLen || incoming.syllabusTitle !== cur.syllabusTitle) {
+            const incomingMembersSig = JSON.stringify(incoming.members.map((m) => [m.id, m.status, m.ready, m.alias, m.isSelf]));
+            const curMembersSig = JSON.stringify(cur?.members.map((m) => [m.id, m.status, m.ready, m.alias, m.isSelf]) ?? []);
+            if (
+              !cur ||
+              incomingMsgLen !== curMsgLen ||
+              incomingMembersSig !== curMembersSig ||
+              incoming.syllabusTitle !== cur.syllabusTitle ||
+              incoming.timerUpdatedAt !== cur.timerUpdatedAt
+            ) {
               await db.rooms.put(incoming);
               setRoom(incoming);
+              roomRef.current = incoming;
             }
           }
         })
         .catch(() => undefined);
-    }, 3000);
+    }, 1800);
 
     let bc: BroadcastChannel | null = null;
     try {
@@ -146,7 +258,9 @@ export default function RoomDetailPage() {
           room?: LocalRoomRecord;
         };
         if (msg.room && msg.room.id === roomId) {
-          setRoom(msg.room);
+          const normalized = applyLocalIdentity(msg.room);
+          setRoom(normalized);
+          roomRef.current = normalized;
           if (msg.type === 'ROOM_CHAT') {
             sfx.play('chat');
           }
@@ -164,6 +278,7 @@ export default function RoomDetailPage() {
       clearInterval(pollId);
       bc?.close();
     };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [roomId]);
 
   useEffect(() => {
@@ -269,7 +384,44 @@ export default function RoomDetailPage() {
     }
   }, [mikoRoomVoice, profile?.language, profile?.preferences.mikoName, running, secondsLeft]);
 
-  const broadcastTimer = (nextRunning: boolean, nextSeconds: number) => {
+  const syncTimerAcrossBrowsers = async (
+    nextRunning: boolean,
+    nextSeconds: number,
+    memberStatus: 'studying' | 'ready' | 'idle',
+    activeTopic?: string,
+    announceText?: string
+  ) => {
+    const cur = roomRef.current ?? room;
+    if (!cur) return;
+    const nowIso = new Date().toISOString();
+    lastTimerSyncAtRef.current = nowIso;
+
+    const nextMembers = cur.members.map((m) =>
+      m.isSelf ? { ...m, status: memberStatus, ready: memberStatus !== 'idle', activeTopic: activeTopic ?? m.activeTopic } : m
+    );
+    const nextMessages = announceText
+      ? [
+          ...(cur.messages ?? []),
+          {
+            id: createId('msg'),
+            senderAlias: 'MIKO Room Bot',
+            content: announceText,
+            channel: 'lounge' as const,
+            kind: 'system' as const,
+            createdAt: nowIso,
+          },
+        ].slice(-60)
+      : cur.messages;
+
+    const updated: LocalRoomRecord = {
+      ...cur,
+      members: nextMembers,
+      messages: nextMessages,
+      timerRunning: nextRunning,
+      timerSecondsLeft: nextSeconds,
+      timerUpdatedAt: nowIso,
+    };
+
     try {
       const bc = new BroadcastChannel('doit-ai-rooms');
       bc.postMessage({ type: 'TIMER_SYNC', roomId, running: nextRunning, secondsLeft: nextSeconds });
@@ -277,6 +429,11 @@ export default function RoomDetailPage() {
     } catch {
       // ignore
     }
+
+    await db.rooms.put(updated);
+    setRoom(updated);
+    roomRef.current = updated;
+    broadcastRoom(updated, announceText ? 'ROOM_CHAT' : 'ROOM_UPDATED');
   };
 
   const selfAlias =
@@ -976,14 +1133,15 @@ export default function RoomDetailPage() {
                       const next = !running;
                       sfx.play(next ? 'start' : 'pause');
                       setRunning(next);
-                      broadcastTimer(next, secondsLeft);
-                      updateMemberStatus(next ? 'studying' : 'ready', room.syllabusTitle);
-                      if (next) {
-                        void sendMessage(
-                          `${selfAlias} started a ${room.durationMinutes}m synced sprint! MIKO will check in halfway — drop questions with ? or @MIKO anytime.`,
-                          'system'
-                        );
-                      }
+                      void syncTimerAcrossBrowsers(
+                        next,
+                        secondsLeft,
+                        next ? 'studying' : 'ready',
+                        room.syllabusTitle,
+                        next
+                          ? `${selfAlias} started a ${room.durationMinutes}m synced sprint! MIKO will check in halfway — drop questions with ? or @MIKO anytime.`
+                          : undefined
+                      );
                     }}
                     className="w-full"
                   >

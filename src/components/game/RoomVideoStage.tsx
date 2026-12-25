@@ -56,11 +56,46 @@ interface SpeechRecLike {
 }
 
 type RtcSignalPayload =
-  | { type: 'HELLO'; roomId: string; from: string; alias: string; hasVideo: boolean; hasAudio: boolean }
-  | { type: 'BYE'; roomId: string; from: string }
-  | { type: 'OFFER'; roomId: string; from: string; to: string; alias: string; sdp: RTCSessionDescriptionInit }
-  | { type: 'ANSWER'; roomId: string; from: string; to: string; sdp: RTCSessionDescriptionInit }
-  | { type: 'ICE'; roomId: string; from: string; to: string; candidate: RTCIceCandidateInit };
+  | {
+      sigId?: string;
+      type: 'HELLO';
+      roomId: string;
+      from: string;
+      alias: string;
+      hasVideo: boolean;
+      hasAudio: boolean;
+    }
+  | { sigId?: string; type: 'BYE'; roomId: string; from: string }
+  | {
+      sigId?: string;
+      type: 'OFFER';
+      roomId: string;
+      from: string;
+      to: string;
+      alias: string;
+      hasVideo?: boolean;
+      hasAudio?: boolean;
+      sdp: RTCSessionDescriptionInit;
+    }
+  | {
+      sigId?: string;
+      type: 'ANSWER';
+      roomId: string;
+      from: string;
+      to: string;
+      alias?: string;
+      hasVideo?: boolean;
+      hasAudio?: boolean;
+      sdp: RTCSessionDescriptionInit;
+    }
+  | {
+      sigId?: string;
+      type: 'ICE';
+      roomId: string;
+      from: string;
+      to: string;
+      candidate: RTCIceCandidateInit;
+    };
 
 function RemoteVideoCard({ peer }: { peer: RemotePeerTile }) {
   const videoRef = useRef<HTMLVideoElement | null>(null);
@@ -74,7 +109,7 @@ function RemoteVideoCard({ peer }: { peer: RemotePeerTile }) {
     } else {
       el.srcObject = null;
     }
-  }, [peer.stream]);
+  }, [peer.stream, peer.hasVideo, peer.hasAudio]);
 
   const showVideo = Boolean(peer.stream && peer.stream.getVideoTracks().length > 0 && peer.hasVideo);
 
@@ -85,7 +120,7 @@ function RemoteVideoCard({ peer }: { peer: RemotePeerTile }) {
           ref={videoRef}
           autoPlay
           playsInline
-          className={`w-full h-full object-cover ${showVideo ? 'block' : 'hidden'}`}
+          className={`w-full h-full object-cover scale-x-[-1] ${showVideo ? 'block' : 'hidden'}`}
         />
       )}
       {!showVideo && (
@@ -146,9 +181,23 @@ export function RoomVideoStage({
   const localStreamRef = useRef<MediaStream | null>(null);
   const peerIdRef = useRef<string>('');
   const pcsRef = useRef<Map<string, RTCPeerConnection>>(new Map());
+  const remoteMetaRef = useRef<Map<string, { alias: string; hasVideo: boolean; hasAudio: boolean }>>(new Map());
+  const pendingIceRef = useRef<Map<string, RTCIceCandidateInit[]>>(new Map());
+  const makingOfferRef = useRef<Set<string>>(new Set());
+  const seenSignalIdsRef = useRef<Set<string>>(new Set());
+  const sinceSeqRef = useRef<number>(0);
   const bcRef = useRef<BroadcastChannel | null>(null);
+  const camOnRef = useRef(camOn);
+  const micOnRef = useRef(micOn);
+  const selfAliasRef = useRef(selfAlias);
   const onUtteranceRef = useRef(onDiscussionUtterance);
   const echoCooldownUntilRef = useRef<number>(0);
+
+  useEffect(() => {
+    camOnRef.current = camOn;
+    micOnRef.current = micOn;
+    selfAliasRef.current = selfAlias;
+  }, [camOn, micOn, selfAlias]);
 
   useEffect(() => {
     onUtteranceRef.current = onDiscussionUtterance;
@@ -160,6 +209,24 @@ export function RoomVideoStage({
       echoCooldownUntilRef.current = Date.now() + 650;
     }
   }, [mikoSpeaking]);
+
+  const sendSignal = useCallback((payload: RtcSignalPayload) => {
+    const full: RtcSignalPayload = {
+      ...payload,
+      sigId: payload.sigId ?? `sig-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
+    };
+    try {
+      bcRef.current?.postMessage(full);
+    } catch {
+      // ignore BroadcastChannel error
+    }
+    void fetch('/api/rooms/rtc', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(full),
+      keepalive: full.type === 'BYE',
+    }).catch(() => undefined);
+  }, []);
 
   const stopLocalMedia = useCallback(() => {
     if (localStreamRef.current) {
@@ -186,7 +253,43 @@ export function RoomVideoStage({
       }
     });
     pcsRef.current.clear();
+    remoteMetaRef.current.clear();
+    pendingIceRef.current.clear();
+    makingOfferRef.current.clear();
     setRemotePeers([]);
+  }, []);
+
+  const attachLocalTracksToPc = useCallback(
+    async (pc: RTCPeerConnection, stream: MediaStream | null, ensureRecvTransceivers: boolean) => {
+      for (const kind of ['video', 'audio'] as const) {
+        const track = stream?.getTracks().find((t) => t.kind === kind) ?? null;
+        const transceiver = pc
+          .getTransceivers()
+          .find((t) => t.receiver.track?.kind === kind || t.sender.track?.kind === kind);
+        if (transceiver) {
+          await transceiver.sender.replaceTrack(track).catch(() => undefined);
+          try {
+            transceiver.direction = track ? 'sendrecv' : 'recvonly';
+          } catch {
+            // ignore on closing PCs
+          }
+        } else if (track && stream) {
+          pc.addTrack(track, stream);
+        } else if (ensureRecvTransceivers) {
+          pc.addTransceiver(kind, { direction: 'recvonly' });
+        }
+      }
+    },
+    []
+  );
+
+  const flushPendingIce = useCallback(async (remoteId: string, pc: RTCPeerConnection) => {
+    const queued = pendingIceRef.current.get(remoteId);
+    if (!queued?.length) return;
+    pendingIceRef.current.delete(remoteId);
+    for (const candidate of queued) {
+      await pc.addIceCandidate(new RTCIceCandidate(candidate)).catch(() => undefined);
+    }
   }, []);
 
   const createPeerConn = useCallback(
@@ -194,33 +297,56 @@ export function RoomVideoStage({
       const existing = pcsRef.current.get(remoteId);
       if (existing) return existing;
 
+      remoteMetaRef.current.set(remoteId, { alias: remoteAlias, hasVideo, hasAudio });
+
       const pc = new RTCPeerConnection({
         iceServers: [{ urls: 'stun:stun.l.google.com:19302' }],
       });
 
-      if (localStreamRef.current) {
-        localStreamRef.current.getTracks().forEach((track) => {
-          pc.addTrack(track, localStreamRef.current!);
-        });
-      }
-
       pc.onicecandidate = (ev) => {
-        if (ev.candidate && bcRef.current) {
-          bcRef.current.postMessage({
+        if (ev.candidate) {
+          sendSignal({
             type: 'ICE',
             roomId,
             from: peerIdRef.current,
             to: remoteId,
             candidate: ev.candidate.toJSON(),
-          } satisfies RtcSignalPayload);
+          });
         }
       };
 
       pc.ontrack = (ev) => {
-        const stream = ev.streams[0] ?? new MediaStream([ev.track]);
+        const baseStream = ev.streams[0];
+        const freshStream = baseStream ? new MediaStream(baseStream.getTracks()) : new MediaStream([ev.track]);
+        const meta = remoteMetaRef.current.get(remoteId);
+        const itemAlias = meta?.alias || remoteAlias;
+        const itemHasVideo = meta?.hasVideo ?? (ev.track.kind === 'video' ? true : hasVideo);
+        const itemHasAudio = meta?.hasAudio ?? (ev.track.kind === 'audio' ? true : hasAudio);
+
         setRemotePeers((prev) => {
           const idx = prev.findIndex((p) => p.peerId === remoteId);
-          const item: RemotePeerTile = { peerId: remoteId, alias: remoteAlias, stream, hasVideo, hasAudio };
+          const prevItem = idx >= 0 ? prev[idx] : null;
+          const combinedTracks = prevItem?.stream
+            ? new MediaStream([
+                ...prevItem.stream.getTracks().filter((t) => t.id !== ev.track.id && t.readyState === 'live'),
+                ...(baseStream ? baseStream.getTracks() : [ev.track]),
+              ])
+            : freshStream;
+          const uniqueTracks: MediaStreamTrack[] = [];
+          const seenTrackIds = new Set<string>();
+          combinedTracks.getTracks().forEach((t) => {
+            if (!seenTrackIds.has(t.id)) {
+              seenTrackIds.add(t.id);
+              uniqueTracks.push(t);
+            }
+          });
+          const item: RemotePeerTile = {
+            peerId: remoteId,
+            alias: itemAlias,
+            stream: new MediaStream(uniqueTracks),
+            hasVideo: ev.track.kind === 'video' ? (meta?.hasVideo ?? true) : (prevItem?.hasVideo ?? itemHasVideo),
+            hasAudio: ev.track.kind === 'audio' ? (meta?.hasAudio ?? true) : (prevItem?.hasAudio ?? itemHasAudio),
+          };
           if (idx >= 0) {
             const next = [...prev];
             next[idx] = item;
@@ -233,21 +359,67 @@ export function RoomVideoStage({
       pcsRef.current.set(remoteId, pc);
       return pc;
     },
-    [roomId]
+    [roomId, sendSignal]
+  );
+
+  const sendOfferToPeer = useCallback(
+    async (remoteId: string) => {
+      const meta = remoteMetaRef.current.get(remoteId) ?? {
+        alias: 'Scholar',
+        hasVideo: false,
+        hasAudio: false,
+      };
+      const pc = createPeerConn(remoteId, meta.alias, meta.hasVideo, meta.hasAudio);
+      if (pc.signalingState !== 'stable' || makingOfferRef.current.has(remoteId)) return;
+
+      makingOfferRef.current.add(remoteId);
+      try {
+        await attachLocalTracksToPc(pc, localStreamRef.current, true);
+        const offer = await pc.createOffer();
+        await pc.setLocalDescription(offer);
+        sendSignal({
+          type: 'OFFER',
+          roomId,
+          from: peerIdRef.current,
+          to: remoteId,
+          alias: selfAliasRef.current,
+          hasVideo: camOnRef.current,
+          hasAudio: micOnRef.current,
+          sdp: offer,
+        });
+      } catch {
+        // ignore transient signaling error during unmount
+      } finally {
+        makingOfferRef.current.delete(remoteId);
+      }
+    },
+    [attachLocalTracksToPc, createPeerConn, roomId, sendSignal]
   );
 
   // Sync local MediaStream tracks cleanly when Cam / Mic toggles change
   useEffect(() => {
-    if (!camOn && !micOn) {
-      stopLocalMedia();
-      if (bcRef.current) {
-        bcRef.current.postMessage({ type: 'BYE', roomId, from: peerIdRef.current } satisfies RtcSignalPayload);
-      }
-      return;
-    }
-
     let cancelled = false;
     async function acquire() {
+      if (!camOn && !micOn) {
+        stopLocalMedia();
+        for (const [remoteId, pc] of pcsRef.current.entries()) {
+          await attachLocalTracksToPc(pc, null, false);
+          if (pc.signalingState === 'stable') {
+            void sendOfferToPeer(remoteId);
+          }
+        }
+        sendSignal({
+          type: 'HELLO',
+          roomId,
+          from: peerIdRef.current,
+          alias: selfAlias,
+          hasVideo: false,
+          hasAudio: false,
+        });
+        setMediaNote('Opt-in Discord Stage: click Live Cam or Live Audio to stream across browsers & discuss with MIKO.');
+        return;
+      }
+
       if (!navigator.mediaDevices?.getUserMedia) {
         setMediaNote('Webcam/microphone API unavailable in this browser context.');
         setCamOn(false);
@@ -272,35 +444,28 @@ export function RoomVideoStage({
           localVideoRef.current.play().catch(() => undefined);
         }
 
-        // Attach tracks to active RTCPeerConnections cleanly
-        pcsRef.current.forEach((pc) => {
-          const senders = pc.getSenders();
-          stream.getTracks().forEach((track) => {
-            const match = senders.find((s) => s.track?.kind === track.kind);
-            if (match) {
-              match.replaceTrack(track).catch(() => undefined);
-            } else {
-              pc.addTrack(track, stream);
-            }
-          });
-        });
+        // Attach tracks to active RTCPeerConnections cleanly and renegotiate offers
+        for (const [remoteId, pc] of pcsRef.current.entries()) {
+          await attachLocalTracksToPc(pc, stream, false);
+          await sendOfferToPeer(remoteId);
+        }
 
         setMediaNote(
           camOn && micOn
-            ? 'Live Cam + Audio active — broadcasting cleanly across joined tabs.'
+            ? 'Live Cam + Audio active — streaming across joined browsers.'
             : camOn
               ? 'Live Cam active on stage.'
               : 'Live Audio Mic active on stage.'
         );
 
-        bcRef.current?.postMessage({
+        sendSignal({
           type: 'HELLO',
           roomId,
           from: peerIdRef.current,
           alias: selfAlias,
           hasVideo: camOn,
           hasAudio: micOn,
-        } satisfies RtcSignalPayload);
+        });
       } catch {
         setMediaNote('Camera or microphone unavailable or permission denied — AI chat & sprint timer stay live.');
         if (camOn) setCamOn(false);
@@ -313,102 +478,223 @@ export function RoomVideoStage({
     return () => {
       cancelled = true;
     };
-  }, [camOn, micOn, roomId, selfAlias, stopLocalMedia]);
+  }, [attachLocalTracksToPc, camOn, micOn, roomId, selfAlias, sendOfferToPeer, sendSignal, stopLocalMedia]);
 
-  // WebRTC BroadcastChannel signaling for real multi-tab "all cams" live video + audio
+  // Dual WebRTC signaling: BroadcastChannel (same-browser instant) + /api/rooms/rtc (cross-browser / Incognito)
   useEffect(() => {
     if (!peerIdRef.current) {
-      peerIdRef.current = `peer-${Math.random().toString(36).slice(2, 9)}`;
+      peerIdRef.current = `peer-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`;
     }
+    const peerId = peerIdRef.current;
+    let active = true;
+
+    const handleSignal = async (msg: RtcSignalPayload) => {
+      if (!active || !msg || msg.roomId !== roomId || msg.from === peerId) return;
+      if (msg.sigId) {
+        if (seenSignalIdsRef.current.has(msg.sigId)) return;
+        seenSignalIdsRef.current.add(msg.sigId);
+        if (seenSignalIdsRef.current.size > 500) {
+          const oldest = seenSignalIdsRef.current.values().next().value;
+          if (oldest) seenSignalIdsRef.current.delete(oldest);
+        }
+      }
+
+      if (msg.type === 'BYE') {
+        const pc = pcsRef.current.get(msg.from);
+        pc?.close();
+        pcsRef.current.delete(msg.from);
+        remoteMetaRef.current.delete(msg.from);
+        pendingIceRef.current.delete(msg.from);
+        setRemotePeers((prev) => prev.filter((p) => p.peerId !== msg.from));
+        return;
+      }
+
+      if (msg.type === 'HELLO') {
+        remoteMetaRef.current.set(msg.from, {
+          alias: msg.alias,
+          hasVideo: msg.hasVideo,
+          hasAudio: msg.hasAudio,
+        });
+
+        setRemotePeers((prev) => {
+          if (prev.some((p) => p.peerId === msg.from)) {
+            return prev.map((p) =>
+              p.peerId === msg.from
+                ? { ...p, hasVideo: msg.hasVideo, hasAudio: msg.hasAudio, alias: msg.alias }
+                : p
+            );
+          }
+          return [
+            ...prev,
+            { peerId: msg.from, alias: msg.alias, stream: null, hasVideo: msg.hasVideo, hasAudio: msg.hasAudio },
+          ];
+        });
+
+        // Higher peerId always initiates (even when local cam/mic is off, using recvonly transceivers!)
+        if (peerId > msg.from && !pcsRef.current.has(msg.from)) {
+          await sendOfferToPeer(msg.from);
+        }
+        return;
+      }
+
+      if (msg.to !== peerId) return;
+
+      if (msg.type === 'OFFER') {
+        const prevMeta = remoteMetaRef.current.get(msg.from);
+        const nextMeta = {
+          alias: msg.alias || prevMeta?.alias || 'Scholar',
+          hasVideo: msg.hasVideo ?? prevMeta?.hasVideo ?? false,
+          hasAudio: msg.hasAudio ?? prevMeta?.hasAudio ?? false,
+        };
+        remoteMetaRef.current.set(msg.from, nextMeta);
+        setRemotePeers((prev) => {
+          if (prev.some((p) => p.peerId === msg.from)) {
+            return prev.map((p) =>
+              p.peerId === msg.from
+                ? { ...p, alias: nextMeta.alias, hasVideo: nextMeta.hasVideo, hasAudio: nextMeta.hasAudio }
+                : p
+            );
+          }
+          return [
+            ...prev,
+            { peerId: msg.from, alias: nextMeta.alias, stream: null, hasVideo: nextMeta.hasVideo, hasAudio: nextMeta.hasAudio },
+          ];
+        });
+
+        const pc = createPeerConn(msg.from, nextMeta.alias, nextMeta.hasVideo, nextMeta.hasAudio);
+        const polite = peerId < msg.from;
+        const collision = makingOfferRef.current.has(msg.from) || pc.signalingState !== 'stable';
+        if (collision) {
+          if (!polite) return;
+          await pc.setLocalDescription({ type: 'rollback' }).catch(() => undefined);
+        }
+
+        await pc.setRemoteDescription(new RTCSessionDescription(msg.sdp));
+        await flushPendingIce(msg.from, pc);
+        await attachLocalTracksToPc(pc, localStreamRef.current, false);
+        const answer = await pc.createAnswer();
+        await pc.setLocalDescription(answer);
+        sendSignal({
+          type: 'ANSWER',
+          roomId,
+          from: peerId,
+          to: msg.from,
+          alias: selfAliasRef.current,
+          hasVideo: camOnRef.current,
+          hasAudio: micOnRef.current,
+          sdp: answer,
+        });
+      } else if (msg.type === 'ANSWER') {
+        const prevMeta = remoteMetaRef.current.get(msg.from);
+        if (prevMeta || msg.alias) {
+          const nextMeta = {
+            alias: msg.alias || prevMeta?.alias || 'Scholar',
+            hasVideo: msg.hasVideo ?? prevMeta?.hasVideo ?? false,
+            hasAudio: msg.hasAudio ?? prevMeta?.hasAudio ?? false,
+          };
+          remoteMetaRef.current.set(msg.from, nextMeta);
+          setRemotePeers((prev) =>
+            prev.map((p) =>
+              p.peerId === msg.from
+                ? { ...p, alias: nextMeta.alias, hasVideo: nextMeta.hasVideo, hasAudio: nextMeta.hasAudio }
+                : p
+            )
+          );
+        }
+        const pc = pcsRef.current.get(msg.from);
+        if (pc && pc.signalingState === 'have-local-offer') {
+          await pc.setRemoteDescription(new RTCSessionDescription(msg.sdp));
+          await flushPendingIce(msg.from, pc);
+        }
+      } else if (msg.type === 'ICE') {
+        const pc = pcsRef.current.get(msg.from);
+        if (!pc || !pc.remoteDescription) {
+          const list = pendingIceRef.current.get(msg.from) ?? [];
+          list.push(msg.candidate);
+          pendingIceRef.current.set(msg.from, list);
+        } else {
+          pc.addIceCandidate(new RTCIceCandidate(msg.candidate)).catch(() => undefined);
+        }
+      }
+    };
+
     let bc: BroadcastChannel | null = null;
     try {
       bc = new BroadcastChannel(`doit-ai-rtc-${roomId}`);
       bcRef.current = bc;
-      bc.onmessage = async (ev) => {
-        const msg = ev.data as RtcSignalPayload;
-        if (!msg || msg.roomId !== roomId || msg.from === peerIdRef.current) return;
-
-        if (msg.type === 'BYE') {
-          const pc = pcsRef.current.get(msg.from);
-          pc?.close();
-          pcsRef.current.delete(msg.from);
-          setRemotePeers((prev) => prev.filter((p) => p.peerId !== msg.from));
-          return;
-        }
-
-        if (msg.type === 'HELLO') {
-          setRemotePeers((prev) => {
-            if (prev.some((p) => p.peerId === msg.from)) {
-              return prev.map((p) =>
-                p.peerId === msg.from ? { ...p, hasVideo: msg.hasVideo, hasAudio: msg.hasAudio, alias: msg.alias } : p
-              );
-            }
-            return [
-              ...prev,
-              { peerId: msg.from, alias: msg.alias, stream: null, hasVideo: msg.hasVideo, hasAudio: msg.hasAudio },
-            ];
-          });
-
-          // Higher peerId initiates WebRTC offer cleanly to avoid glare
-          if (peerIdRef.current > msg.from && localStreamRef.current) {
-            const pc = createPeerConn(msg.from, msg.alias, msg.hasVideo, msg.hasAudio);
-            const offer = await pc.createOffer();
-            await pc.setLocalDescription(offer);
-            bc?.postMessage({
-              type: 'OFFER',
-              roomId,
-              from: peerIdRef.current,
-              to: msg.from,
-              alias: selfAlias,
-              sdp: offer,
-            } satisfies RtcSignalPayload);
-          }
-          return;
-        }
-
-        if (msg.to !== peerIdRef.current) return;
-
-        if (msg.type === 'OFFER') {
-          const pc = createPeerConn(msg.from, msg.alias, true, true);
-          await pc.setRemoteDescription(new RTCSessionDescription(msg.sdp));
-          const answer = await pc.createAnswer();
-          await pc.setLocalDescription(answer);
-          bc?.postMessage({
-            type: 'ANSWER',
-            roomId,
-            from: peerIdRef.current,
-            to: msg.from,
-            sdp: answer,
-          } satisfies RtcSignalPayload);
-        } else if (msg.type === 'ANSWER') {
-          const pc = pcsRef.current.get(msg.from);
-          if (pc) {
-            await pc.setRemoteDescription(new RTCSessionDescription(msg.sdp));
-          }
-        } else if (msg.type === 'ICE') {
-          const pc = pcsRef.current.get(msg.from);
-          if (pc) {
-            pc.addIceCandidate(new RTCIceCandidate(msg.candidate)).catch(() => undefined);
-          }
-        }
+      bc.onmessage = (ev) => {
+        void handleSignal(ev.data as RtcSignalPayload);
       };
-
-      bc.postMessage({
-        type: 'HELLO',
-        roomId,
-        from: peerIdRef.current,
-        alias: selfAlias,
-        hasVideo: camOn,
-        hasAudio: micOn,
-      } satisfies RtcSignalPayload);
     } catch {
       bc = null;
     }
 
-    const peerId = peerIdRef.current;
-    return () => {
+    // Announce presence immediately on both BroadcastChannel and HTTP relay
+    sendSignal({
+      type: 'HELLO',
+      roomId,
+      from: peerId,
+      alias: selfAliasRef.current,
+      hasVideo: camOnRef.current,
+      hasAudio: micOnRef.current,
+    });
+
+    const pollHttpSignals = async () => {
       try {
-        bc?.postMessage({ type: 'BYE', roomId, from: peerId } satisfies RtcSignalPayload);
+        const res = await fetch(
+          `/api/rooms/rtc?roomId=${encodeURIComponent(roomId)}&peerId=${encodeURIComponent(peerId)}&since=${sinceSeqRef.current}`
+        );
+        if (!res.ok) return;
+        const json = (await res.json()) as {
+          ok: boolean;
+          data?: {
+            latestSeq: number;
+            events: RtcSignalPayload[];
+            peers: Array<{ peerId: string; alias: string; hasVideo: boolean; hasAudio: boolean }>;
+          };
+        };
+        if (!active || !json.ok || !json.data) return;
+
+        // Discover active peers currently live in this room (even before a fresh HELLO)
+        for (const p of json.data.peers) {
+          await handleSignal({
+            type: 'HELLO',
+            roomId,
+            from: p.peerId,
+            alias: p.alias,
+            hasVideo: p.hasVideo,
+            hasAudio: p.hasAudio,
+          });
+        }
+
+        sinceSeqRef.current = Math.max(sinceSeqRef.current, json.data.latestSeq);
+        for (const ev of json.data.events) {
+          await handleSignal(ev);
+        }
+      } catch {
+        // ignore transient poll failure
+      }
+    };
+
+    void pollHttpSignals();
+    const pollTimer = setInterval(() => void pollHttpSignals(), 650);
+    const heartbeatTimer = setInterval(() => {
+      sendSignal({
+        type: 'HELLO',
+        roomId,
+        from: peerId,
+        alias: selfAliasRef.current,
+        hasVideo: camOnRef.current,
+        hasAudio: micOnRef.current,
+      });
+    }, 6000);
+
+    return () => {
+      active = false;
+      clearInterval(pollTimer);
+      clearInterval(heartbeatTimer);
+      sendSignal({ type: 'BYE', roomId, from: peerId });
+      try {
         bc?.close();
       } catch {
         // ignore
