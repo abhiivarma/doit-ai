@@ -1,5 +1,5 @@
-import zlib from 'node:zlib';
 import { budgetGuard } from '@/lib/server/budget';
+import { extractSarvamPagesFromZip, type ParsedDocAiPage } from '@/lib/server/docAiZip';
 import { validateServerBufferSignature } from '@/lib/server/files';
 import {
   apiFailure,
@@ -11,45 +11,6 @@ import {
 } from '@/lib/server/limits';
 
 const MAX_OCR_BYTES = 8 * 1024 * 1024;
-
-function extractMarkdownFromZip(zipBuf: Buffer): string[] {
-  const texts: string[] = [];
-  let offset = 0;
-  // Walk local file headers (PK\x03\x04) cleanly without external zip deps
-  while (offset + 30 < zipBuf.length) {
-    if (
-      zipBuf[offset] !== 0x50 ||
-      zipBuf[offset + 1] !== 0x4b ||
-      zipBuf[offset + 2] !== 0x03 ||
-      zipBuf[offset + 3] !== 0x04
-    ) {
-      break;
-    }
-    const method = zipBuf.readUInt16LE(offset + 8);
-    const compSize = zipBuf.readUInt32LE(offset + 18);
-    const nameLen = zipBuf.readUInt16LE(offset + 26);
-    const extraLen = zipBuf.readUInt16LE(offset + 28);
-    const name = zipBuf.toString('utf8', offset + 30, offset + 30 + nameLen).toLowerCase();
-    const dataStart = offset + 30 + nameLen + extraLen;
-    const dataEnd = dataStart + compSize;
-    if (dataEnd > zipBuf.length || compSize === 0) break;
-
-    if (name.endsWith('.md') || name.endsWith('.txt') || name.endsWith('.json')) {
-      try {
-        const raw = zipBuf.subarray(dataStart, dataEnd);
-        const inflated = method === 8 ? zlib.inflateRawSync(raw) : method === 0 ? raw : null;
-        if (inflated) {
-          const text = inflated.toString('utf8').trim();
-          if (text) texts.push(text);
-        }
-      } catch {
-        // skip unreadable entry
-      }
-    }
-    offset = dataEnd;
-  }
-  return texts;
-}
 
 export async function POST(req: Request) {
   const requestId = getRequestId();
@@ -69,6 +30,8 @@ export async function POST(req: Request) {
 
   const file = formData.get('file');
   const confirmedCloudOcr = formData.get('confirmCloudOcr') === 'true';
+  const rawLang = String(formData.get('language') ?? 'en-IN');
+  const targetLanguage = rawLang === 'te-IN' ? 'te-IN' : 'en-IN';
 
   if (!(file instanceof Blob)) {
     return apiFailure('INVALID_INPUT', 'Missing uploaded document or image', requestId, 400);
@@ -77,16 +40,22 @@ export async function POST(req: Request) {
     return apiFailure('INVALID_INPUT', 'File must be <= 8 MB', requestId, 400);
   }
 
+  const filename = (file as File).name || 'upload.pdf';
   const buf = Buffer.from(await file.arrayBuffer());
-  const sig = validateServerBufferSignature(buf, file.type || 'application/octet-stream');
+  const sig = validateServerBufferSignature(buf, file.type || 'application/octet-stream', filename);
   if (!sig.valid || sig.kind === 'audio') {
-    return apiFailure('INVALID_INPUT', sig.reason ?? 'Only PDF, JPEG, PNG, or WEBP files are supported.', requestId, 400);
+    return apiFailure(
+      'INVALID_INPUT',
+      sig.reason ?? 'Supported Sarvam Document Reader formats: PDF, DOCX, ZIP, JPEG, PNG, WEBP, or TIFF.',
+      requestId,
+      400
+    );
   }
 
   if (!confirmedCloudOcr) {
     return apiFailure(
       'INVALID_INPUT',
-      'Cloud OCR requires explicit learner confirmation before processing.',
+      'Sarvam Document Reader requires explicit confirmation before processing.',
       requestId,
       400
     );
@@ -110,11 +79,20 @@ export async function POST(req: Request) {
   }
 
   try {
+    const mimeByKind: Record<string, string> = {
+      pdf: 'application/pdf',
+      png: 'image/png',
+      jpeg: 'image/jpeg',
+      webp: 'image/webp',
+      tiff: 'image/tiff',
+      docx: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+      zip: 'application/zip',
+    };
     const ext = sig.kind === 'jpeg' ? 'jpg' : sig.kind;
-    const filename = (file as File).name || `upload.${ext}`;
+    const uploadName = filename.includes('.') ? filename : `upload.${ext}`;
     const form = new FormData();
-    form.append('file', new Blob([buf], { type: file.type || `image/${ext}` }), filename);
-    form.append('language', 'en-IN');
+    form.append('file', new Blob([buf], { type: file.type || mimeByKind[sig.kind] || 'application/octet-stream' }), uploadName);
+    form.append('language', targetLanguage);
     form.append('output_format', 'md');
 
     const startRes = await fetch('https://api.sarvam.ai/doc-ai/v1/job/parse', {
@@ -136,78 +114,85 @@ export async function POST(req: Request) {
       return apiFailure('UPSTREAM_ERROR', 'Missing Document AI job handle.', requestId, 502, true);
     }
 
-    for (let attempt = 0; attempt < 12; attempt += 1) {
-      await new Promise((r) => setTimeout(r, 1100));
+    for (let attempt = 0; attempt < 20; attempt += 1) {
+      await new Promise((r) => setTimeout(r, 1000));
       const statusRes = await fetch(`https://api.sarvam.ai/doc-ai/v1/job/${encodeURIComponent(jobId)}/status`, {
         headers: { 'api-subscription-key': process.env.SARVAM_API_KEY! },
         signal: AbortSignal.timeout(8_000),
       });
       if (!statusRes.ok) continue;
-      const statusJson = (await statusRes.json()) as { status?: string };
-      if (statusJson.status === 'completed' || statusJson.status === 'partially_completed') {
-        const pages: Array<{ page: number; text: string; uncertain: boolean }> = [];
+      const statusJson = (await statusRes.json()) as {
+        status?: string;
+        job_state?: string;
+        usage?: { pages_processed?: number };
+      };
+      const jobState = (statusJson.status ?? statusJson.job_state ?? '').toLowerCase();
 
-        const resultRes = await fetch(`https://api.sarvam.ai/doc-ai/v1/job/${encodeURIComponent(jobId)}/results`, {
+      if (jobState === 'completed' || jobState === 'partially_completed') {
+        let pages: ParsedDocAiPage[] = [];
+
+        const dlRes = await fetch(`https://api.sarvam.ai/doc-ai/v1/job/${encodeURIComponent(jobId)}/download-url`, {
           headers: { 'api-subscription-key': process.env.SARVAM_API_KEY! },
           signal: AbortSignal.timeout(8_000),
         });
-        if (resultRes.ok) {
-          const rj = (await resultRes.json()) as {
-            pages?: Array<{ page?: number; text?: string; markdown?: string }>;
-            markdown?: string;
-            text?: string;
-          };
-          if (Array.isArray(rj.pages)) {
-            rj.pages.forEach((p, idx) => {
-              const t = (p.markdown ?? p.text ?? '').trim();
-              if (t) pages.push({ page: p.page ?? idx + 1, text: t, uncertain: t.length < 15 });
-            });
-          } else if (rj.markdown || rj.text) {
-            const t = (rj.markdown ?? rj.text ?? '').trim();
-            if (t) pages.push({ page: 1, text: t, uncertain: t.length < 15 });
+        if (dlRes.ok) {
+          const dlJson = (await dlRes.json()) as { download_url?: string; url?: string };
+          const dlUrl = dlJson.download_url || dlJson.url;
+          if (dlUrl) {
+            const binRes = await fetch(dlUrl, { signal: AbortSignal.timeout(12_000) });
+            if (binRes.ok) {
+              const binBuf = Buffer.from(await binRes.arrayBuffer());
+              pages = extractSarvamPagesFromZip(binBuf);
+            }
           }
         }
 
         if (pages.length === 0) {
-          const dlRes = await fetch(`https://api.sarvam.ai/doc-ai/v1/job/${encodeURIComponent(jobId)}/download-url`, {
+          const resultRes = await fetch(`https://api.sarvam.ai/doc-ai/v1/job/${encodeURIComponent(jobId)}/results`, {
             headers: { 'api-subscription-key': process.env.SARVAM_API_KEY! },
             signal: AbortSignal.timeout(8_000),
           });
-          if (dlRes.ok) {
-            const dlJson = (await dlRes.json()) as { download_url?: string; url?: string };
-            const dlUrl = dlJson.download_url || dlJson.url;
-            if (dlUrl) {
-              const binRes = await fetch(dlUrl, { signal: AbortSignal.timeout(10_000) });
-              if (binRes.ok) {
-                const binBuf = Buffer.from(await binRes.arrayBuffer());
-                const mdTexts = extractMarkdownFromZip(binBuf);
-                mdTexts.forEach((t, idx) => {
-                  pages.push({ page: idx + 1, text: t, uncertain: t.length < 15 });
-                });
-              }
+          if (resultRes.ok) {
+            const rj = (await resultRes.json()) as {
+              pages?: Array<{ page?: number; text?: string; markdown?: string }>;
+              markdown?: string;
+              text?: string;
+            };
+            if (Array.isArray(rj.pages)) {
+              rj.pages.forEach((p, idx) => {
+                const t = (p.markdown ?? p.text ?? '').trim();
+                if (t) pages.push({ page: p.page ?? idx + 1, text: t, uncertain: t.length < 15 });
+              });
+            } else if (rj.markdown || rj.text) {
+              const t = (rj.markdown ?? rj.text ?? '').trim();
+              if (t) pages.push({ page: 1, text: t, uncertain: t.length < 15 });
             }
           }
         }
 
         if (pages.length > 0) {
-          budgetGuard.reconcile(requestId, est);
+          const actualPages = Math.max(1, statusJson.usage?.pages_processed ?? pages.length);
+          budgetGuard.reconcile(
+            requestId,
+            budgetGuard.estimateUpperBoundInr('doc_ai', { pages: actualPages })
+          );
           return apiSuccess({ mode: 'live_sarvam' as const, pages }, requestId);
         }
         break;
       }
-      if (statusJson.status === 'failed' || statusJson.status === 'rejected') break;
+      if (jobState === 'failed' || jobState === 'rejected') break;
     }
 
     budgetGuard.release(requestId);
     return apiFailure(
       'UPSTREAM_TIMEOUT',
-      'Document AI could not read text from this image cleanly. Try cropping closer or typing key points below.',
+      'Sarvam Document Reader could not extract text cleanly from this file. Try cropping closer or pasting key points.',
       requestId,
       502,
       true
     );
   } catch {
     budgetGuard.release(requestId);
-    return apiFailure('UPSTREAM_ERROR', 'Cloud OCR failed. Use manual paste or digital PDF instead.', requestId, 502, true);
+    return apiFailure('UPSTREAM_ERROR', 'Sarvam Document Reader failed. Use manual paste or local PDF instead.', requestId, 502, true);
   }
 }

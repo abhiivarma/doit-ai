@@ -70,7 +70,7 @@ export default function ProgressPage() {
     <AppShell>
       <div className="space-y-6">
         <header>
-          <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#3FB950]">
+          <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#27A644]">
             <BarChart3 className="w-3.5 h-3.5" />
             Honest Learning Telemetry
           </span>
@@ -86,7 +86,7 @@ export default function ProgressPage() {
         <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
           <div className="rounded-[12px] bg-[#0F1011] border border-[#23252A] p-4 space-y-1">
             <span className="inline-flex items-center gap-1.5 text-xs text-[#8A8F98]">
-              <Clock className="w-3.5 h-3.5 text-[#3FB950]" />
+              <Clock className="w-3.5 h-3.5 text-[#27A644]" />
               Focus Minutes
             </span>
             <p className="font-timer text-2xl font-bold text-[#F7F8F8] tabular-nums">
@@ -96,7 +96,7 @@ export default function ProgressPage() {
 
           <div className="rounded-[12px] bg-[#0F1011] border border-[#23252A] p-4 space-y-1">
             <span className="inline-flex items-center gap-1.5 text-xs text-[#8A8F98]">
-              <CheckCircle2 className="w-3.5 h-3.5 text-[#3FB950]" />
+              <CheckCircle2 className="w-3.5 h-3.5 text-[#27A644]" />
               Tasks Completed
             </span>
             <p className="font-timer text-2xl font-bold text-[#F7F8F8] tabular-nums">
@@ -106,7 +106,7 @@ export default function ProgressPage() {
 
           <div className="rounded-[12px] bg-[#0F1011] border border-[#23252A] p-4 space-y-1">
             <span className="inline-flex items-center gap-1.5 text-xs text-[#8A8F98]">
-              <Target className="w-3.5 h-3.5 text-[#8DD6FF]" />
+              <Target className="w-3.5 h-3.5 text-[#D0D6E0]" />
               Verified Recall Avg
             </span>
             <p className="font-timer text-2xl font-bold text-[#F7F8F8] tabular-nums">

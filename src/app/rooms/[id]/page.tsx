@@ -30,8 +30,7 @@ import { RoomBoard } from '@/components/game/RoomBoard';
 import { RoomVideoStage } from '@/components/game/RoomVideoStage';
 import { useApp } from '@/components/providers/AppProvider';
 import { formatDurationClock } from '@/features/session/clock';
-import { extractMaterialLocally } from '@/features/learning/extract';
-import { extractTranscriptFromMediaFile } from '@/features/learning/videoExtract';
+import { readDocumentWithSarvamOrLocal } from '@/features/learning/docReader';
 import { chunkExtractedPages } from '@/features/learning/chunk';
 import { buildDatedExamTimetable } from '@/features/learning/planner';
 import type { SeparatedQuestionItem } from '@/features/learning/questionSplit';
@@ -759,61 +758,24 @@ export default function RoomDetailPage() {
     }
 
     setExtracting(true);
-    setExtractNote('Analyzing uploaded media & extracting content...');
+    setExtractNote('Reading uploaded document via Sarvam Document Reader...');
     try {
-      // 1. Video / Audio upload -> extract transcript via Sarvam STT / Video frame OCR & auto-submit!
-      if (file.type.startsWith('video/') || file.type.startsWith('audio/')) {
-        setExtractNote('Decoding video/audio track and transcribing with Sarvam AI...');
-        const mediaRes = await extractTranscriptFromMediaFile(file, {
-          language: profile?.language ?? 'en-IN',
-          cloudOcrEnabled: capabilities.cloudOcrEnabled,
-          liveSarvamReady: capabilities.liveSarvamReady,
-        });
-        if (mediaRes.ok && mediaRes.text.trim()) {
-          setSyllabusRaw(mediaRes.text);
-          setExtractNote(`${mediaRes.note} Separating questions and submitting automatically...`);
-          await generateRoomScheduleFromText(mediaRes.text, derivedTitle, file.name);
-          return;
-        }
-        setExtractNote(mediaRes.note);
-        return;
-      }
-
-      // 2. PDF / TXT / MD -> local extraction + auto-analyze & auto-submit cleanly
-      const localRes = await extractMaterialLocally(file);
-      if (localRes.ok && localRes.pages.length > 0) {
-        const joined = localRes.pages.map((p) => `[Page ${p.page}]\n${p.text}`).join('\n\n');
+      const readRes = await readDocumentWithSarvamOrLocal(file, {
+        preferSarvamReader: true,
+        cloudOcrEnabled: capabilities.cloudOcrEnabled,
+        liveSarvamReady: capabilities.liveSarvamReady,
+        language: profile?.language ?? 'en-IN',
+      });
+      if (readRes.ok && readRes.pages.length > 0) {
+        const joined = readRes.pages.map((p) => `[Page ${p.page}]\n${p.text}`).join('\n\n');
         setSyllabusRaw(joined);
-        setExtractNote(`Extracted ${localRes.pages.length} page(s). Separating questions and building timetable automatically...`);
+        setExtractNote(
+          `${readRes.usedSarvamDocAi ? 'Sarvam Document Reader parsed' : 'Extracted'} ${readRes.pages.length} page(s). Building timetable & ordered questions...`
+        );
         await generateRoomScheduleFromText(joined, derivedTitle, file.name);
         return;
       }
-
-      // 3. Image / scanned PDF -> Sarvam Document AI OCR + auto-analyze & auto-submit
-      if (localRes.isImage || file.type === 'application/pdf') {
-        if (capabilities.cloudOcrEnabled && capabilities.liveSarvamReady) {
-          setExtractNote('Scanning image/PDF with Sarvam Document AI...');
-          const fd = new FormData();
-          fd.append('file', file);
-          fd.append('confirmCloudOcr', 'true');
-          const ocrRes = await fetch('/api/materials/extract', { method: 'POST', body: fd });
-          const ocrJson = (await ocrRes.json()) as {
-            ok: boolean;
-            data?: { pages: Array<{ page: number; text: string }> };
-            error?: { message: string };
-          };
-          if (ocrJson.ok && ocrJson.data?.pages?.length) {
-            const joined = ocrJson.data.pages.map((p) => p.text).join('\n\n');
-            setSyllabusRaw(joined);
-            setExtractNote(`Scanned ${ocrJson.data.pages.length} page(s) via Sarvam Document AI! Auto-separating questions & submitting...`);
-            await generateRoomScheduleFromText(joined, derivedTitle, file.name);
-            return;
-          }
-          setExtractNote(ocrJson.error?.message ?? 'Type or paste key chapters below.');
-        } else {
-          setExtractNote('File ready — paste chapters or questions below to analyze & auto-build timetable.');
-        }
-      }
+      setExtractNote(readRes.note ?? 'Could not parse document automatically.');
     } finally {
       setExtracting(false);
     }
@@ -828,11 +790,11 @@ export default function RoomDetailPage() {
     <AppShell>
       <div className="max-w-6xl mx-auto space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <Link href="/rooms" className="inline-flex items-center gap-1.5 text-xs text-[#8DD6FF] hover:underline">
+          <Link href="/rooms" className="inline-flex items-center gap-1.5 text-xs text-[#D0D6E0] hover:underline">
             <ArrowLeft className="w-3.5 h-3.5" />
             Back to Study Rooms
           </Link>
-          <span className="text-[11px] font-medium text-[#3FB950] uppercase tracking-wider">
+          <span className="text-[11px] font-medium text-[#27A644] uppercase tracking-wider">
             Live Synchronized Sprint
           </span>
         </div>
@@ -897,7 +859,7 @@ export default function RoomDetailPage() {
                 <div className="flex items-center justify-between gap-2 text-xs text-[#8A8F98]">
                   <span>Code:</span>
                   <div className="flex items-center gap-1.5">
-                    <code className="font-mono font-bold px-1.5 py-0.5 rounded bg-[#141516] border border-[#23252A] text-[#8DD6FF]">
+                    <code className="font-mono font-bold px-1.5 py-0.5 rounded bg-[#141516] border border-[#23252A] text-[#D0D6E0]">
                       {room.inviteCode}
                     </code>
                     <button
@@ -906,7 +868,7 @@ export default function RoomDetailPage() {
                       aria-label="Copy room invite code"
                       className="text-[#8A8F98] hover:text-[#F7F8F8]"
                     >
-                      {copied ? <Check className="w-3.5 h-3.5 text-[#3FB950]" /> : <Copy className="w-3.5 h-3.5" />}
+                      {copied ? <Check className="w-3.5 h-3.5 text-[#27A644]" /> : <Copy className="w-3.5 h-3.5" />}
                     </button>
                   </div>
                 </div>
@@ -934,11 +896,11 @@ export default function RoomDetailPage() {
                       }}
                       className={`w-full flex items-center gap-2 px-2.5 py-2 rounded-[7px] text-xs font-medium transition ${
                         active
-                          ? 'bg-[#161B22] text-[#F7F8F8] border border-[#30363D]'
+                          ? 'bg-[#141516] text-[#F7F8F8] border border-[#23252A]'
                           : 'text-[#8A8F98] hover:bg-[#141516] hover:text-[#F7F8F8]'
                       }`}
                     >
-                      <Icon className="w-3.5 h-3.5 text-[#8DD6FF] shrink-0" />
+                      <Icon className="w-3.5 h-3.5 text-[#D0D6E0] shrink-0" />
                       <span className="truncate">{c.label}</span>
                     </button>
                   );
@@ -946,14 +908,14 @@ export default function RoomDetailPage() {
               </div>
 
               {/* Voice / Sprint Connected Box (Discord Voice-Channel Style) */}
-              <div className="rounded-[10px] bg-[#0D1117] border border-[#30363D] p-3 space-y-3">
+              <div className="rounded-[10px] bg-[#0F1011] border border-[#23252A] p-3 space-y-3">
                 <div className="flex items-center justify-between text-[11px]">
-                  <span className="inline-flex items-center gap-1.5 font-semibold text-[#3FB950]">
+                  <span className="inline-flex items-center gap-1.5 font-semibold text-[#27A644]">
                     <Headphones className="w-3.5 h-3.5" />
                     Focus Sprint Audio
                   </span>
                   <span className="font-timer font-bold text-sm text-[#F7F8F8] tabular-nums inline-flex items-center gap-1">
-                    <Timer className="w-3.5 h-3.5 text-[#3FB950]" />
+                    <Timer className="w-3.5 h-3.5 text-[#27A644]" />
                     {formatDurationClock(secondsLeft)}
                   </span>
                 </div>
@@ -982,7 +944,7 @@ export default function RoomDetailPage() {
                     {running ? 'Pause Sprint' : 'Start Synced Sprint'}
                   </Button>
                   <Button size="sm" variant="secondary" onClick={toggleReady} className="w-full">
-                    <CheckCircle2 className="w-3.5 h-3.5 text-[#3FB950]" />
+                    <CheckCircle2 className="w-3.5 h-3.5 text-[#27A644]" />
                     Toggle Ready
                   </Button>
                   <button
@@ -993,7 +955,7 @@ export default function RoomDetailPage() {
                     }}
                     className={`w-full inline-flex items-center justify-center gap-1.5 px-2.5 py-1.5 rounded-[7px] border text-[11px] font-medium transition ${
                       mikoRoomVoice
-                        ? 'bg-[#238636]/15 border-[#3FB950]/45 text-[#3FB950]'
+                        ? 'bg-[#27A644]/15 border-[#27A644]/45 text-[#27A644]'
                         : 'bg-[#141516] border-[#23252A] text-[#8A8F98]'
                     }`}
                   >
@@ -1005,12 +967,12 @@ export default function RoomDetailPage() {
             </aside>
 
             {/* CENTER DISCORD CHANNEL WORKSPACE */}
-            <section className="rounded-[12px] bg-[#0D1117] border border-[#30363D] min-w-0 flex flex-col">
+            <section className="rounded-[12px] bg-[#0F1011] border border-[#23252A] min-w-0 flex flex-col">
               {/* Channel Header Bar */}
-              <div className="px-4 py-3 border-b border-[#30363D] bg-[#161B22] flex flex-wrap items-center justify-between gap-2 rounded-t-[12px]">
+              <div className="px-4 py-3 border-b border-[#23252A] bg-[#141516] flex flex-wrap items-center justify-between gap-2 rounded-t-[12px]">
                 <div className="flex items-center gap-2 min-w-0">
-                  <Hash className="w-4 h-4 text-[#8DD6FF] shrink-0" />
-                  <h2 className="font-heading text-sm font-semibold text-[#F0F6FC] truncate">
+                  <Hash className="w-4 h-4 text-[#D0D6E0] shrink-0" />
+                  <h2 className="font-heading text-sm font-semibold text-[#F7F8F8] truncate">
                     {channel === 'lounge'
                       ? 'study-lounge'
                       : channel === 'syllabus-timetable'
@@ -1019,7 +981,7 @@ export default function RoomDetailPage() {
                   </h2>
                 </div>
                 {room.timetable && (
-                  <span className="text-[11px] font-timer text-[#3FB950] inline-flex items-center gap-1">
+                  <span className="text-[11px] font-timer text-[#27A644] inline-flex items-center gap-1">
                     <CalendarClock className="w-3.5 h-3.5" />
                     {room.timetable.remainingLabel}
                   </span>
@@ -1035,17 +997,17 @@ export default function RoomDetailPage() {
                         key={m.id}
                         className={`rounded-[9px] px-3.5 py-2.5 text-xs space-y-1.5 border ${
                           m.kind === 'miko'
-                            ? 'bg-[#1F6FEB]/12 border-[#58A6FF]/40 text-[#F0F6FC]'
+                            ? 'bg-[#1F6FEB]/12 border-[#5E6AD2]/40 text-[#F7F8F8]'
                             : m.kind === 'timetable'
-                              ? 'bg-[#238636]/15 border-[#3FB950]/45 text-[#F0F6FC]'
+                              ? 'bg-[#27A644]/15 border-[#27A644]/45 text-[#F7F8F8]'
                               : m.kind === 'system'
-                                ? 'bg-[#161B22] border-[#30363D] text-[#9198A1]'
-                                : 'bg-[#08090A]/80 border-[#23252A] text-[#F0F6FC]'
+                                ? 'bg-[#141516] border-[#23252A] text-[#8A8F98]'
+                                : 'bg-[#08090A]/80 border-[#23252A] text-[#F7F8F8]'
                         }`}
                       >
                         <div className="flex items-center justify-between gap-2">
-                          <span className="font-semibold text-[#8DD6FF] inline-flex items-center gap-1.5">
-                            {m.kind === 'miko' && <Bot className="w-3.5 h-3.5 text-[#3FB950]" />}
+                          <span className="font-semibold text-[#D0D6E0] inline-flex items-center gap-1.5">
+                            {m.kind === 'miko' && <Bot className="w-3.5 h-3.5 text-[#27A644]" />}
                             {m.senderAlias}
                           </span>
                           <span className="text-[10px] text-[#62666D] font-timer">
@@ -1054,12 +1016,12 @@ export default function RoomDetailPage() {
                         </div>
                         <p className="leading-relaxed whitespace-pre-wrap">{m.content}</p>
                         {m.workedExample && (
-                          <div className="rounded-[7px] bg-[#0D1117] border border-[#30363D] p-2.5 text-[11px] text-[#3FB950]">
+                          <div className="rounded-[7px] bg-[#0F1011] border border-[#23252A] p-2.5 text-[11px] text-[#27A644]">
                             <strong>Example:</strong> <span className="text-[#D0D6E0]">{m.workedExample}</span>
                           </div>
                         )}
                         {m.checkQuestion && (
-                          <p className="text-[11px] text-[#8DD6FF]">
+                          <p className="text-[11px] text-[#D0D6E0]">
                             <strong>MIKO Check:</strong> {m.checkQuestion}
                           </p>
                         )}
@@ -1075,7 +1037,7 @@ export default function RoomDetailPage() {
                               sfx.play('tab');
                               setChannel('exam-schedule');
                             }}
-                            className="mt-1 inline-flex items-center gap-1 text-[11px] font-semibold text-[#3FB950] hover:underline"
+                            className="mt-1 inline-flex items-center gap-1 text-[11px] font-semibold text-[#27A644] hover:underline"
                           >
                             View Shared Exam Timetable →
                           </button>
@@ -1083,25 +1045,26 @@ export default function RoomDetailPage() {
                       </div>
                     ))}
                     {askingMiko && (
-                      <div className="rounded-[9px] px-3.5 py-2 text-xs bg-[#161B22] border border-[#30363D] text-[#8DD6FF] inline-flex items-center gap-2">
+                      <div className="rounded-[9px] px-3.5 py-2 text-xs bg-[#141516] border border-[#23252A] text-[#D0D6E0] inline-flex items-center gap-2">
                         <Loader2 className="w-3.5 h-3.5 animate-spin" />
                         {profile?.preferences.mikoName ?? 'MIKO'} is typing an answer...
                       </div>
                     )}
                   </div>
 
-                  {/* Quick accountability chips + Discord input bar */}
+                  {/* Quick classroom actions + Discord input bar */}
                   <div className="flex flex-wrap gap-1.5">
                     {[
+                      'Explain this topic in class step by step!',
+                      'Ask our class a direct question now!',
                       'Starting a focused block now!',
                       'Finished 1 topic — moving to recall check',
-                      'MIKO, give our group a quick check question!',
                     ].map((quick) => (
                       <button
                         key={quick}
                         type="button"
                         onClick={() => sendMessage(quick, 'chat')}
-                        className="px-2.5 py-1 rounded-full bg-[#161B22] border border-[#30363D] hover:border-[#8DD6FF] text-[11px] text-[#9198A1] hover:text-[#F0F6FC] transition"
+                        className="px-2.5 py-1 rounded-full bg-[#141516] border border-[#23252A] hover:border-[#D0D6E0] text-[11px] text-[#8A8F98] hover:text-[#F7F8F8] transition"
                       >
                         {quick}
                       </button>
@@ -1113,7 +1076,7 @@ export default function RoomDetailPage() {
                       value={chatInput}
                       onChange={(e) => setChatInput(e.target.value)}
                       placeholder="Message #study-lounge or ask a question (? / @MIKO)..."
-                      className="flex-1 min-w-[200px] rounded-[8px] bg-[#08090A] border border-[#30363D] px-3 py-2 text-sm text-[#F0F6FC] placeholder:text-[#62666D]"
+                      className="flex-1 min-w-[200px] rounded-[8px] bg-[#08090A] border border-[#23252A] px-3 py-2 text-sm text-[#F7F8F8] placeholder:text-[#62666D]"
                     />
                     <Button type="submit" variant="mint" size="sm" disabled={askingMiko}>
                       <Send className="w-3.5 h-3.5" />
@@ -1131,7 +1094,7 @@ export default function RoomDetailPage() {
                         e.preventDefault();
                       }}
                     >
-                      <Bot className="w-3.5 h-3.5 text-[#8DD6FF]" />
+                      <Bot className="w-3.5 h-3.5 text-[#D0D6E0]" />
                       Ask MIKO
                     </Button>
                   </form>
@@ -1143,40 +1106,40 @@ export default function RoomDetailPage() {
                 <form onSubmit={handleBuildRoomTimetable} className="p-4 space-y-4">
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <div className="space-y-0.5">
-                      <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#3FB950]">
+                      <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#27A644]">
                         <Sparkles className="w-3.5 h-3.5" />
                         Upload Syllabus &amp; Generate Exam Timetable
                       </span>
-                      <p className="text-xs text-[#9198A1]">
+                      <p className="text-xs text-[#8A8F98]">
                         Pick your Exam Date &amp; Time — MIKO distributes topics evenly and reserves final days for revision.
                       </p>
                     </div>
 
-                    <label className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-[7px] bg-[#161B22] border border-[#30363D] hover:border-[#8DD6FF] text-xs font-medium text-[#8DD6FF] cursor-pointer">
+                    <label className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-[7px] bg-[#141516] border border-[#23252A] hover:border-[#D0D6E0] text-xs font-medium text-[#D0D6E0] cursor-pointer">
                       {extracting ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Upload className="w-3.5 h-3.5" />}
                       Upload Video / PDF / Image (Auto-Submit)
                       <input
                         type="file"
-                        accept="video/*,audio/*,image/*,.pdf,.txt,.md"
+                        accept="video/*,audio/*,image/*,.pdf,.docx,.zip,.tif,.tiff,.txt,.md"
                         className="hidden"
                         onChange={handleSyllabusFileUpload}
                       />
                     </label>
                   </div>
 
-                  {extractNote && <p className="text-xs text-[#3FB950]">{extractNote}</p>}
+                  {extractNote && <p className="text-xs text-[#27A644]">{extractNote}</p>}
 
                   <div className="grid sm:grid-cols-2 gap-3">
-                    <label className="block text-xs font-medium text-[#F0F6FC]">
+                    <label className="block text-xs font-medium text-[#F7F8F8]">
                       Subject / Exam Title
                       <input
                         value={syllabusTitle}
                         onChange={(e) => setSyllabusTitle(e.target.value)}
                         placeholder="e.g., Organic Chemistry End-Sem Exam"
-                        className="mt-1 w-full rounded-[8px] bg-[#08090A] border border-[#30363D] px-3 py-2 text-sm text-[#F0F6FC]"
+                        className="mt-1 w-full rounded-[8px] bg-[#08090A] border border-[#23252A] px-3 py-2 text-sm text-[#F7F8F8]"
                       />
                     </label>
-                    <label className="block text-xs font-medium text-[#F0F6FC]">
+                    <label className="block text-xs font-medium text-[#F7F8F8]">
                       Daily Study Budget (minutes/day)
                       <input
                         type="number"
@@ -1184,35 +1147,35 @@ export default function RoomDetailPage() {
                         max={480}
                         value={dailyMinutes}
                         onChange={(e) => setDailyMinutes(Number(e.target.value))}
-                        className="mt-1 w-full rounded-[8px] bg-[#08090A] border border-[#30363D] px-3 py-2 text-sm text-[#F0F6FC] font-timer"
+                        className="mt-1 w-full rounded-[8px] bg-[#08090A] border border-[#23252A] px-3 py-2 text-sm text-[#F7F8F8] font-timer"
                       />
                     </label>
-                    <label className="block text-xs font-medium text-[#F0F6FC]">
+                    <label className="block text-xs font-medium text-[#F7F8F8]">
                       Exam Date
                       <input
                         type="date"
                         value={examDate}
                         onChange={(e) => setExamDate(e.target.value)}
-                        className="mt-1 w-full rounded-[8px] bg-[#08090A] border border-[#30363D] px-3 py-2 text-sm text-[#F0F6FC] font-timer"
+                        className="mt-1 w-full rounded-[8px] bg-[#08090A] border border-[#23252A] px-3 py-2 text-sm text-[#F7F8F8] font-timer"
                       />
                     </label>
                     <div className="grid grid-cols-2 gap-2">
-                      <label className="block text-xs font-medium text-[#F0F6FC]">
+                      <label className="block text-xs font-medium text-[#F7F8F8]">
                         Exam Time
                         <input
                           type="time"
                           value={examTime}
                           onChange={(e) => setExamTime(e.target.value)}
-                          className="mt-1 w-full rounded-[8px] bg-[#08090A] border border-[#30363D] px-2.5 py-2 text-sm text-[#F0F6FC] font-timer"
+                          className="mt-1 w-full rounded-[8px] bg-[#08090A] border border-[#23252A] px-2.5 py-2 text-sm text-[#F7F8F8] font-timer"
                         />
                       </label>
-                      <label className="block text-xs font-medium text-[#F0F6FC]">
+                      <label className="block text-xs font-medium text-[#F7F8F8]">
                         Study Start Time
                         <input
                           type="time"
                           value={dailyStartTime}
                           onChange={(e) => setDailyStartTime(e.target.value)}
-                          className="mt-1 w-full rounded-[8px] bg-[#08090A] border border-[#30363D] px-2.5 py-2 text-sm text-[#F0F6FC] font-timer"
+                          className="mt-1 w-full rounded-[8px] bg-[#08090A] border border-[#23252A] px-2.5 py-2 text-sm text-[#F7F8F8] font-timer"
                         />
                       </label>
                     </div>
@@ -1223,7 +1186,7 @@ export default function RoomDetailPage() {
                     onChange={(e) => setSyllabusRaw(e.target.value)}
                     rows={5}
                     placeholder="Paste syllabus chapters/topics here or upload a file above..."
-                    className="w-full rounded-[8px] bg-[#08090A] border border-[#30363D] p-3 text-sm text-[#F0F6FC] placeholder:text-[#62666D]"
+                    className="w-full rounded-[8px] bg-[#08090A] border border-[#23252A] p-3 text-sm text-[#F7F8F8] placeholder:text-[#62666D]"
                   />
 
                   <div className="flex justify-end">
@@ -1238,11 +1201,11 @@ export default function RoomDetailPage() {
               {channel === 'exam-schedule' && (
                 <div className="p-4 space-y-4">
                   {!room.timetable ? (
-                    <div className="rounded-[10px] bg-[#161B22] border border-[#30363D] p-6 text-center space-y-3">
-                      <MessageSquare className="w-6 h-6 text-[#8DD6FF] mx-auto" />
-                      <p className="text-sm font-medium text-[#F0F6FC]">No room timetable generated yet</p>
-                      <p className="text-xs text-[#9198A1]">
-                        Upload your syllabus and enter an Exam Date &amp; Time in <strong className="text-[#8DD6FF]">#syllabus-timetable</strong>.
+                    <div className="rounded-[10px] bg-[#141516] border border-[#23252A] p-6 text-center space-y-3">
+                      <MessageSquare className="w-6 h-6 text-[#D0D6E0] mx-auto" />
+                      <p className="text-sm font-medium text-[#F7F8F8]">No room timetable generated yet</p>
+                      <p className="text-xs text-[#8A8F98]">
+                        Upload your syllabus and enter an Exam Date &amp; Time in <strong className="text-[#D0D6E0]">#syllabus-timetable</strong>.
                       </p>
                       <Button
                         size="sm"
@@ -1259,10 +1222,10 @@ export default function RoomDetailPage() {
                     <>
                       <div className="flex flex-wrap items-center justify-between gap-2">
                         <div>
-                          <h3 className="font-heading text-base font-semibold text-[#F0F6FC]">
+                          <h3 className="font-heading text-base font-semibold text-[#F7F8F8]">
                             {room.timetable.courseTitle}
                           </h3>
-                          <p className="text-xs text-[#9198A1]">
+                          <p className="text-xs text-[#8A8F98]">
                             {room.timetable.studyDaysCount} study day(s) + {room.timetable.revisionReserveDays} revision reserve day(s) • Daily slot from {room.timetable.preferredStartTime}
                           </p>
                         </div>
@@ -1276,21 +1239,21 @@ export default function RoomDetailPage() {
                       </div>
 
                       {room.separatedQuestions && room.separatedQuestions.length > 0 && (
-                        <div className="rounded-[10px] bg-[#161B22] border border-[#58A6FF]/35 p-3.5 space-y-2.5">
-                          <p className="text-xs font-semibold text-[#8DD6FF]">
+                        <div className="rounded-[10px] bg-[#141516] border border-[#5E6AD2]/35 p-3.5 space-y-2.5">
+                          <p className="text-xs font-semibold text-[#D0D6E0]">
                             AI-Generated Ordered Questions ({room.separatedQuestions.length})
                           </p>
                           <div className="space-y-2">
                             {room.separatedQuestions.map((sq, idx) => (
                               <div
                                 key={sq.id}
-                                className="rounded-[8px] bg-[#0D1117] border border-[#30363D] p-2.5 flex flex-wrap items-center justify-between gap-2 text-xs"
+                                className="rounded-[8px] bg-[#0F1011] border border-[#23252A] p-2.5 flex flex-wrap items-center justify-between gap-2 text-xs"
                               >
                                 <div className="min-w-0">
-                                  <span className="text-[10px] font-semibold uppercase text-[#3FB950]">
+                                  <span className="text-[10px] font-semibold uppercase text-[#27A644]">
                                     Q{sq.order ?? idx + 1} • {sq.topic}
                                   </span>
-                                  <p className="text-[#F0F6FC] mt-0.5">{sq.question}</p>
+                                  <p className="text-[#F7F8F8] mt-0.5">{sq.question}</p>
                                 </div>
                                 <Button
                                   size="sm"
@@ -1314,19 +1277,19 @@ export default function RoomDetailPage() {
                             key={day.dateIso}
                             className={`rounded-[10px] border p-3.5 space-y-2 ${
                               day.isRevisionDay
-                                ? 'bg-[#161B22] border-[#E3B341]/50'
+                                ? 'bg-[#141516] border-[#E3B341]/50'
                                 : 'bg-[#08090A]/80 border-[#23252A]'
                             }`}
                           >
                             <div className="flex items-center justify-between gap-2 text-xs">
-                              <span className="font-semibold text-[#F0F6FC]">
+                              <span className="font-semibold text-[#F7F8F8]">
                                 Day {day.dayNumber} • {day.dayLabel} ({day.dateIso})
                               </span>
                               <span
                                 className={`px-2 py-0.5 rounded-full text-[10px] font-medium ${
                                   day.isRevisionDay
                                     ? 'bg-[#E3B341]/15 text-[#E3B341]'
-                                    : 'bg-[#238636]/20 text-[#3FB950]'
+                                    : 'bg-[#27A644]/20 text-[#27A644]'
                                 }`}
                               >
                                 {day.isRevisionDay ? 'Revision & Backlog Reserve' : `${day.totalMinutes}m planned`}
@@ -1337,14 +1300,14 @@ export default function RoomDetailPage() {
                               {day.slots.map((slot) => (
                                 <div
                                   key={slot.slotId}
-                                  className="rounded-[8px] bg-[#161B22] border border-[#30363D] px-3 py-2 flex flex-wrap items-center justify-between gap-2 text-xs"
+                                  className="rounded-[8px] bg-[#141516] border border-[#23252A] px-3 py-2 flex flex-wrap items-center justify-between gap-2 text-xs"
                                 >
                                   <div className="min-w-0">
-                                    <p className="font-timer text-[11px] text-[#8DD6FF]">
+                                    <p className="font-timer text-[11px] text-[#D0D6E0]">
                                       {slot.startTime}–{slot.endTime} ({slot.plannedMinutes} min)
                                     </p>
-                                    <p className="font-medium text-[#F0F6FC]">{slot.title}</p>
-                                    <p className="text-[11px] text-[#9198A1]">{slot.objective}</p>
+                                    <p className="font-medium text-[#F7F8F8]">{slot.title}</p>
+                                    <p className="text-[11px] text-[#8A8F98]">{slot.objective}</p>
                                   </div>
                                   {slot.taskId && (
                                     <Link href={`/study/${slot.taskId}`}>
@@ -1381,7 +1344,7 @@ export default function RoomDetailPage() {
                       onClick={() => updateMemberStatus(st, room.syllabusTitle)}
                       className={`px-2 py-1.5 rounded-[7px] text-[11px] font-medium capitalize border transition ${
                         room.members.find((m) => m.isSelf)?.status === st
-                          ? 'bg-[#161B22] border-[#3FB950]/50 text-[#3FB950]'
+                          ? 'bg-[#141516] border-[#27A644]/50 text-[#27A644]'
                           : 'bg-[#08090A] border-[#23252A] text-[#8A8F98] hover:text-[#F7F8F8]'
                       }`}
                     >

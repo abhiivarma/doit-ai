@@ -43,10 +43,10 @@ export function Dialog({
       >
         <div className="flex items-start justify-between gap-4 mb-4">
           <div>
-            <h2 id="dialog-title" className="font-heading text-lg font-semibold text-[#F8FAFC]">
+            <h2 id="dialog-title" className="font-heading text-lg font-semibold text-[#F7F8F8]">
               {title}
             </h2>
-            {description && <p className="text-sm text-[#94A3B8] mt-1">{description}</p>}
+            {description && <p className="text-sm text-[#8A8F98] mt-1">{description}</p>}
           </div>
           <button
             type="button"

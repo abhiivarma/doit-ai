@@ -1,29 +1,31 @@
 @import "tailwindcss";
 
 :root {
-  /* Linear Obsidian Neutral Surface Ladder + GitHub Dark Study Surfaces */
+  /* Linear Design System — Near-Black Obsidian Canvas & Four-Step Surface Ladder */
   --bg-canvas: #08090a;
+  --bg-deep: #010102;
   --bg-secondary: #0f1011;
   --bg-elevated: #141516;
-  --bg-elevated-hover: #191a1b;
-  --bg-gh-canvas: #0d1117;
-  --bg-gh-surface: #161b22;
+  --bg-elevated-hover: #18191a;
+  --bg-surface-4: #191a1b;
   --accent-primary: #5e6ad2;
-  --accent-primary-fill: #5e6ad2;
-  --accent-secondary: #8dd6ff;
-  --accent-violet-soft: #9aa5ff;
-  --focus-active: #3fb950;
-  --focus-mint-soft: #56d364;
-  --success: #238636;
+  --accent-primary-hover: #828fff;
+  --accent-primary-focus: #5e69d1;
+  --accent-secondary: #8a8f98;
+  --focus-active: #27a644;
+  --focus-mint-soft: #3fb950;
+  --success: #27a644;
   --xp-gold: #e3b341;
   --warning: #d29922;
   --warning-soft: #f0b45c;
   --distraction: #f85149;
   --text-primary: #f7f8f8;
+  --text-muted: #d0d6e0;
   --text-secondary: #8a8f98;
-  --text-muted: #62666d;
+  --text-tertiary: #62666d;
   --border-subtle: #23252a;
-  --border-gh: #30363d;
+  --border-strong: #34343a;
+  --border-tertiary: #3e3e44;
 }
 
 @theme inline {

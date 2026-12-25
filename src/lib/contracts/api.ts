@@ -65,6 +65,16 @@ export const TeachRequestSchema = z.object({
   topicTitle: z.string().min(1).max(200),
   language: z.enum(['en-IN', 'te-IN', 'mixed-te-en']).default('en-IN'),
   romanizedCaptions: z.boolean().default(true),
+  callMode: z.boolean().default(false),
+  conversationHistory: z
+    .array(
+      z.object({
+        role: z.enum(['learner', 'miko']),
+        text: z.string().min(1).max(400),
+      })
+    )
+    .max(8)
+    .optional(),
   chunks: z
     .array(
       z.object({

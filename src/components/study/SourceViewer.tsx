@@ -22,7 +22,7 @@ export function SourceViewer({
 
   if (orderedChunks.length === 0) {
     return (
-      <div className="rounded-[12px] bg-[#0D1117] border border-[#30363D] p-6 text-center text-sm text-[#9198A1]">
+      <div className="rounded-[12px] bg-[#0F1011] border border-[#23252A] p-6 text-center text-sm text-[#8A8F98]">
         <FileText className="w-6 h-6 mx-auto mb-2 text-[#62666D]" />
         <p>No source material linked yet. Upload an image, PDF, or notes in Materials or My Courses to view passages here.</p>
       </div>
@@ -40,10 +40,10 @@ export function SourceViewer({
     orderedChunks[0];
 
   return (
-    <div className="rounded-[12px] bg-[#0D1117] border border-[#30363D] overflow-hidden flex flex-col">
-      <div className="flex flex-wrap items-center justify-between gap-2 px-4 py-2.5 border-b border-[#30363D] bg-[#161B22]">
+    <div className="rounded-[12px] bg-[#0F1011] border border-[#23252A] overflow-hidden flex flex-col">
+      <div className="flex flex-wrap items-center justify-between gap-2 px-4 py-2.5 border-b border-[#23252A] bg-[#141516]">
         <div className="flex items-center gap-2 overflow-x-auto">
-          <BookOpen className="w-4 h-4 text-[#8DD6FF] shrink-0" />
+          <BookOpen className="w-4 h-4 text-[#D0D6E0] shrink-0" />
           {orderedChunks.map((c) => (
             <button
               key={c.id}
@@ -51,8 +51,8 @@ export function SourceViewer({
               onClick={() => setSelection({ forActiveCode: activeSourceCode, chunkId: c.id })}
               className={`px-2.5 py-1 rounded-[7px] text-xs font-medium whitespace-nowrap transition ${
                 c.id === current.id
-                  ? 'bg-[#21262D] text-[#F0F6FC] border border-[#30363D]'
-                  : 'bg-transparent text-[#8A8F98] hover:text-[#F0F6FC]'
+                  ? 'bg-[#18191A] text-[#F7F8F8] border border-[#23252A]'
+                  : 'bg-transparent text-[#8A8F98] hover:text-[#F7F8F8]'
               }`}
             >
               {c.sourceCode} • p.{c.page}
@@ -65,16 +65,16 @@ export function SourceViewer({
             type="button"
             onClick={() => setZoom((z) => Math.max(85, z - 15))}
             aria-label="Zoom out source"
-            className="p-1.5 rounded-[7px] bg-[#0D1117] border border-[#30363D] text-[#8A8F98] hover:text-[#F0F6FC]"
+            className="p-1.5 rounded-[7px] bg-[#0F1011] border border-[#23252A] text-[#8A8F98] hover:text-[#F7F8F8]"
           >
             <ZoomOut className="w-3.5 h-3.5" />
           </button>
-          <span className="font-timer text-xs text-[#9198A1] w-11 text-center tabular-nums">{zoom}%</span>
+          <span className="font-timer text-xs text-[#8A8F98] w-11 text-center tabular-nums">{zoom}%</span>
           <button
             type="button"
             onClick={() => setZoom((z) => Math.min(150, z + 15))}
             aria-label="Zoom in source"
-            className="p-1.5 rounded-[7px] bg-[#0D1117] border border-[#30363D] text-[#8A8F98] hover:text-[#F0F6FC]"
+            className="p-1.5 rounded-[7px] bg-[#0F1011] border border-[#23252A] text-[#8A8F98] hover:text-[#F7F8F8]"
           >
             <ZoomIn className="w-3.5 h-3.5" />
           </button>
@@ -82,10 +82,10 @@ export function SourceViewer({
       </div>
 
       <div className="p-5 overflow-auto max-h-[380px]">
-        <div style={{ fontSize: `${(15 * zoom) / 100}px` }} className="space-y-3 leading-relaxed text-[#F0F6FC]">
-          <div className="flex items-center justify-between text-xs text-[#8DD6FF] font-semibold">
+        <div style={{ fontSize: `${(15 * zoom) / 100}px` }} className="space-y-3 leading-relaxed text-[#F7F8F8]">
+          <div className="flex items-center justify-between text-xs text-[#D0D6E0] font-semibold">
             <span>{current.title}</span>
-            <span className="px-2 py-0.5 rounded bg-[#161B22] border border-[#30363D] text-[#3FB950]">
+            <span className="px-2 py-0.5 rounded bg-[#141516] border border-[#23252A] text-[#27A644]">
               Source {current.sourceCode} • Page {current.page}
             </span>
           </div>

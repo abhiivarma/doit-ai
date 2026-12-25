@@ -31,7 +31,7 @@ export default function GlobalError({
           <button
             type="button"
             onClick={reset}
-            className="inline-flex items-center gap-2 rounded-[8px] bg-[#238636] text-white border border-[#3FB950]/45 font-medium px-4 min-h-[40px] text-sm hover:bg-[#2EA043] transition"
+            className="inline-flex items-center gap-2 rounded-[8px] bg-[#F7F8F8] text-[#08090A] border border-white/80 font-medium px-4 min-h-[40px] text-sm hover:bg-[#FFFFFF] transition"
           >
             <RotateCcw className="w-4 h-4" />
             Recover view

@@ -38,7 +38,7 @@ export function FocusStatusBar({
             ? 'bg-[#141516] border-[#23252A] text-[#8A8F98]'
             : camAlert
               ? 'bg-[#F85149]/12 border-[#F85149]/35 text-[#FF7B72]'
-              : 'bg-[#238636]/18 border-[#3FB950]/40 text-[#3FB950]'
+              : 'bg-[#27A644]/18 border-[#27A644]/40 text-[#27A644]'
         }`}
       >
         {camOn ? <Camera className="w-3.5 h-3.5" /> : <CameraOff className="w-3.5 h-3.5" />}
@@ -48,7 +48,7 @@ export function FocusStatusBar({
       <span
         className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full border font-medium ${
           micState === 'listening' || micState === 'wake'
-            ? 'bg-[#238636]/18 border-[#3FB950]/40 text-[#3FB950]'
+            ? 'bg-[#27A644]/18 border-[#27A644]/40 text-[#27A644]'
             : micState === 'denied'
               ? 'bg-[#F85149]/12 border-[#F85149]/35 text-[#FF7B72]'
               : 'bg-[#141516] border-[#23252A] text-[#8A8F98]'
@@ -80,14 +80,14 @@ export function FocusStatusBar({
             : 'bg-[#D29922]/15 border-[#D29922]/40 text-[#F0B45C]'
         }`}
       >
-        {online ? <Wifi className="w-3.5 h-3.5 text-[#3FB950]" /> : <WifiOff className="w-3.5 h-3.5" />}
+        {online ? <Wifi className="w-3.5 h-3.5 text-[#27A644]" /> : <WifiOff className="w-3.5 h-3.5" />}
         <span>{online ? 'Online' : 'Offline'}</span>
       </span>
 
       <span
         className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full border font-medium ${
           mode === 'live_sarvam'
-            ? 'bg-[#238636]/20 border-[#3FB950]/40 text-[#3FB950]'
+            ? 'bg-[#27A644]/20 border-[#27A644]/40 text-[#27A644]'
             : 'bg-[#141516] border-[#23252A] text-[#8A8F98]'
         }`}
       >

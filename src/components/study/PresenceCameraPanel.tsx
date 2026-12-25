@@ -172,8 +172,8 @@ export function PresenceCameraPanel({
           )}
         </div>
         <div className="min-w-0 space-y-1">
-          <div className="flex items-center gap-1.5 text-[10px] font-medium text-[#3FB950]">
-            <span className="w-1.5 h-1.5 rounded-full bg-[#3FB950] animate-pulse" />
+          <div className="flex items-center gap-1.5 text-[10px] font-medium text-[#27A644]">
+            <span className="w-1.5 h-1.5 rounded-full bg-[#27A644] animate-pulse" />
             <span className="truncate">{currentObs.replace(/_/g, ' ')}</span>
           </div>
           <div className="flex items-center gap-1.5">
@@ -201,7 +201,7 @@ export function PresenceCameraPanel({
     <div className="rounded-[12px] bg-[#0F1011] border border-[#23252A] p-4 space-y-3">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex items-center gap-2">
-          <ShieldCheck className="w-4 h-4 text-[#3FB950]" />
+          <ShieldCheck className="w-4 h-4 text-[#27A644]" />
           <div>
             <h3 className="text-xs font-semibold text-[#F7F8F8] uppercase tracking-wider">
               On-Device Presence Check
@@ -250,7 +250,7 @@ export function PresenceCameraPanel({
               playsInline
               className="w-full h-full object-cover scale-x-[-1]"
             />
-            <span className="absolute bottom-1.5 left-1.5 px-2 py-0.5 rounded bg-[#08090A]/85 text-[10px] text-[#3FB950] border border-[#23252A]">
+            <span className="absolute bottom-1.5 left-1.5 px-2 py-0.5 rounded bg-[#08090A]/85 text-[10px] text-[#27A644] border border-[#23252A]">
               {currentObs.replace(/_/g, ' ')}
             </span>
           </div>
@@ -284,7 +284,7 @@ export function PresenceCameraPanel({
 
             {calibratingStep !== null && (
               <div className="rounded-[10px] bg-[#141516] border border-[#23252A] p-2.5 text-xs space-y-1.5">
-                <p className="font-semibold text-[#3FB950]">
+                <p className="font-semibold text-[#27A644]">
                   {CALIBRATION_STEPS[calibratingStep].title}
                 </p>
                 <p className="text-[#8A8F98]">{CALIBRATION_STEPS[calibratingStep].instruction}</p>

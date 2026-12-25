@@ -12,7 +12,7 @@ import {
   getRequestId,
   verifySameOrigin,
 } from '@/lib/server/limits';
-import { TUTOR_SYSTEM_PROMPT } from '@/lib/server/prompts/systemPrompts';
+import { TUTOR_SYSTEM_PROMPT, VOICE_CALL_SYSTEM_PROMPT } from '@/lib/server/prompts/systemPrompts';
 import { callSarvamChat, callSarvamTransliterate, extractJsonBlock } from '@/lib/server/sarvam';
 
 export async function POST(req: Request) {
@@ -36,25 +36,30 @@ export async function POST(req: Request) {
     return apiFailure('INVALID_INPUT', parsed.error.issues[0]?.message ?? 'Invalid teach input', requestId, 400);
   }
 
-  const { question, topicTitle, language, romanizedCaptions, chunks } = parsed.data;
+  const { question, topicTitle, language, romanizedCaptions, callMode, conversationHistory, chunks } = parsed.data;
   const safeChunks = chunks.map((c) => ({
     sourceId: c.sourceId,
     page: c.page,
     excerpt: sanitizeUntrustedText(c.excerpt),
+  }));
+  const safeHistory = (conversationHistory ?? []).map((turn) => ({
+    role: turn.role,
+    text: sanitizeUntrustedText(turn.text).slice(0, 320),
   }));
 
   const snap = budgetGuard.getSnapshot();
   if (snap.aiEnabled && snap.hasKey && snap.remainingInr > 0.05) {
     try {
       const res = await callSarvamChat({
-        systemPrompt: TUTOR_SYSTEM_PROMPT,
+        systemPrompt: callMode ? VOICE_CALL_SYSTEM_PROMPT : TUTOR_SYSTEM_PROMPT,
         userPrompt: JSON.stringify({
           question: sanitizeUntrustedText(question),
           topicTitle,
           language,
+          ...(safeHistory.length > 0 ? { conversationHistory: safeHistory } : {}),
           chunks: safeChunks,
         }),
-        maxTokens: 750,
+        maxTokens: callMode ? 650 : 750,
         requestId,
       });
 
@@ -82,9 +87,13 @@ export async function POST(req: Request) {
                   .join(' ')
               : '';
         const cleanCheck =
-          typeof structured.checkQuestion === 'string' && structured.checkQuestion.trim()
-            ? structured.checkQuestion.trim()
-            : 'Try summarizing this concept in your own words.';
+          callMode
+            ? typeof structured.checkQuestion === 'string'
+              ? structured.checkQuestion.trim()
+              : ''
+            : typeof structured.checkQuestion === 'string' && structured.checkQuestion.trim()
+              ? structured.checkQuestion.trim()
+              : 'Try summarizing this concept in your own words.';
         const rawSteps = Array.isArray(structured.whiteboardSteps) ? structured.whiteboardSteps : [];
         const rawOps = Array.isArray(structured.whiteboardOps) ? structured.whiteboardOps : [];
         const coercedOps = (rawOps.length > 0
@@ -202,8 +211,8 @@ export async function POST(req: Request) {
       ? separated[0].question
       : 'In your own words, what is the key relationship proved in this passage?';
   let whiteboardOps: Array<z.infer<typeof WhiteboardOpSchema>> = [
-    { id: 'wb-1', type: 'text', x: 40, y: 40, content: topicTitle, color: '#F8FAFC', stepIndex: 0 },
-    { id: 'wb-2', type: 'highlight', x: 40, y: 95, content: primary.excerpt.slice(0, 110), color: '#8B5CF6', stepIndex: 1 },
+    { id: 'wb-1', type: 'text', x: 40, y: 40, content: topicTitle, color: '#F7F8F8', stepIndex: 0 },
+    { id: 'wb-2', type: 'highlight', x: 40, y: 95, content: primary.excerpt.slice(0, 110), color: '#5E6AD2', stepIndex: 1 },
   ];
 
   if (isChem) {
@@ -216,10 +225,10 @@ export async function POST(req: Request) {
     workedExample = 'If k = 0.0693 s⁻¹, then t½ = 0.693 / 0.0693 = 10 s — even if you double [A]₀ from 1 M to 2 M, t½ stays 10 s.';
     checkQuestion = 'Which equation shows why doubling [A]₀ leaves first-order half-life unchanged?';
     whiteboardOps = [
-      { id: 'wb-1', type: 'text', x: 36, y: 36, content: '1. Differential Rate Law', color: '#94A3B8', stepIndex: 0 },
-      { id: 'wb-2', type: 'formula', x: 36, y: 74, content: '-\\frac{d[A]}{dt} = k[A]', color: '#4ADEB0', stepIndex: 0 },
-      { id: 'wb-3', type: 'arrow', x: 180, y: 125, content: 'Integrate [A]₀ → [A]ₜ', color: '#8B5CF6', stepIndex: 1 },
-      { id: 'wb-4', type: 'formula', x: 36, y: 165, content: '\\ln\\left(\\frac{[A]_0}{[A]_t}\\right) = kt', color: '#F8FAFC', stepIndex: 1 },
+      { id: 'wb-1', type: 'text', x: 36, y: 36, content: '1. Differential Rate Law', color: '#8A8F98', stepIndex: 0 },
+      { id: 'wb-2', type: 'formula', x: 36, y: 74, content: '-\\frac{d[A]}{dt} = k[A]', color: '#27A644', stepIndex: 0 },
+      { id: 'wb-3', type: 'arrow', x: 180, y: 125, content: 'Integrate [A]₀ → [A]ₜ', color: '#5E6AD2', stepIndex: 1 },
+      { id: 'wb-4', type: 'formula', x: 36, y: 165, content: '\\ln\\left(\\frac{[A]_0}{[A]_t}\\right) = kt', color: '#F7F8F8', stepIndex: 1 },
       { id: 'wb-5', type: 'highlight', x: 36, y: 230, content: 'Set [A]ₜ = [A]₀ / 2  ⇒  t½ = ln(2) / k (independent of [A]₀)', color: '#FBBF24', stepIndex: 2 },
     ];
   } else if (isLigand) {
@@ -227,8 +236,8 @@ export async function POST(req: Request) {
     workedExample = 'In [Co(NH₃)₆]³⁺, each NH₃ donates 1 lone pair from N (monodentate), giving coordination number 6.';
     checkQuestion = 'Why is ethylenediamine (en) classified as a bidentate ligand rather than monodentate?';
     whiteboardOps = [
-      { id: 'wb-1', type: 'shape', x: 40, y: 40, content: 'Ligand (Electron-Pair Donor) ──▶ Central Metal Ion', color: '#4ADEB0', stepIndex: 0 },
-      { id: 'wb-2', type: 'text', x: 40, y: 110, content: 'Monodentate (1 donor): NH₃, Cl⁻, H₂O', color: '#F8FAFC', stepIndex: 1 },
+      { id: 'wb-1', type: 'shape', x: 40, y: 40, content: 'Ligand (Electron-Pair Donor) ──▶ Central Metal Ion', color: '#27A644', stepIndex: 0 },
+      { id: 'wb-2', type: 'text', x: 40, y: 110, content: 'Monodentate (1 donor): NH₃, Cl⁻, H₂O', color: '#F7F8F8', stepIndex: 1 },
       { id: 'wb-3', type: 'text', x: 40, y: 155, content: 'Bidentate (2 donors): ethylenediamine (en), oxalate', color: '#B4A1FF', stepIndex: 2 },
     ];
   } else if (isPython) {
@@ -237,8 +246,31 @@ export async function POST(req: Request) {
     checkQuestion = 'What changes if we replace `items=[]` with `items=None` and initialize inside the function?';
     whiteboardOps = [
       { id: 'wb-1', type: 'text', x: 40, y: 40, content: 'def append_item(val, items=[]):  # evaluated ONCE at def', color: '#FBBF24', stepIndex: 0 },
-      { id: 'wb-2', type: 'highlight', x: 40, y: 100, content: 'Call 1 ("a") -> ["a"]   |   Call 2 ("b") -> ["a", "b"]', color: '#4ADEB0', stepIndex: 1 },
+      { id: 'wb-2', type: 'highlight', x: 40, y: 100, content: 'Call 1 ("a") -> ["a"]   |   Call 2 ("b") -> ["a", "b"]', color: '#27A644', stepIndex: 1 },
     ];
+  }
+
+  if (callMode) {
+    return apiSuccess(
+      {
+        mode: 'practice_demo' as const,
+        explanation: isChem
+          ? 'Yeah, for first-order decay, the half-life stays constant at natural log of 2 divided by k, no matter how much reactant you start with.'
+          : isLigand
+            ? 'Think of a ligand as an electron-pair donor latching onto the central metal ion — monodentate forms one bond, while polydentate ligands form stable rings.'
+            : `Got it — focusing on ${topicTitle}, the main takeaway is how the core mechanism drives the outcome step by step. What part would you like me to break down first?`,
+        workedExample: '',
+        checkQuestion: '',
+        citations: safeChunks.slice(0, 1).map((c) => ({
+          sourceId: c.sourceId,
+          page: c.page,
+          excerpt: c.excerpt,
+        })),
+        romanizedCaption: undefined,
+        whiteboardOps: isChem || isLigand ? whiteboardOps : [],
+      },
+      requestId
+    );
   }
 
   return apiSuccess(

@@ -48,7 +48,7 @@ export function CommandPalette() {
         label: 'Start study session (Half-life demo or Next task)',
         category: 'Focus',
         shortcut: 'S',
-        icon: <Play className="w-4 h-4 text-[#4ADEB0]" />,
+        icon: <Play className="w-4 h-4 text-[#F7F8F8]" />,
         run: () => go('/study/task-ck-02'),
       },
       {
@@ -56,7 +56,7 @@ export function CommandPalette() {
         label: "Open Today's study plan & tasks",
         category: 'Plan',
         shortcut: 'T',
-        icon: <Calendar className="w-4 h-4 text-[#8B5CF6]" />,
+        icon: <Calendar className="w-4 h-4 text-[#8A8F98]" />,
         run: () => go('/today'),
       },
       {
@@ -64,7 +64,7 @@ export function CommandPalette() {
         label: 'Upload textbook, PDF, or study notes',
         category: 'Materials',
         shortcut: 'U',
-        icon: <Upload className="w-4 h-4 text-[#B4A1FF]" />,
+        icon: <Upload className="w-4 h-4 text-[#8A8F98]" />,
         run: () => go('/library'),
       },
       {
@@ -72,49 +72,49 @@ export function CommandPalette() {
         label: 'Ask MIKO AI Tutor & Whiteboard',
         category: 'Tutor',
         shortcut: 'A',
-        icon: <MessageSquare className="w-4 h-4 text-[#4ADEB0]" />,
+        icon: <MessageSquare className="w-4 h-4 text-[#5E6AD2]" />,
         run: () => go('/tutor'),
       },
       {
         id: 'open-timetable',
         label: 'Open AI Timetable & Calendar',
         category: 'Schedule',
-        icon: <Calendar className="w-4 h-4 text-[#FBBF24]" />,
+        icon: <Calendar className="w-4 h-4 text-[#8A8F98]" />,
         run: () => go('/calendar'),
       },
       {
         id: 'start-revision',
         label: 'Start Flashcard & Spaced Revision',
         category: 'Recall',
-        icon: <RotateCcw className="w-4 h-4 text-[#4ADEB0]" />,
+        icon: <RotateCcw className="w-4 h-4 text-[#8A8F98]" />,
         run: () => go('/challenges'),
       },
       {
         id: 'create-room',
         label: 'Create or Join Private Study Room',
         category: 'Multiplayer',
-        icon: <Users className="w-4 h-4 text-[#6366F1]" />,
+        icon: <Users className="w-4 h-4 text-[#8A8F98]" />,
         run: () => go('/rooms'),
       },
       {
         id: 'view-progress',
         label: 'View Study Analytics & Activity Heatmap',
         category: 'Analytics',
-        icon: <BarChart3 className="w-4 h-4 text-[#B4A1FF]" />,
+        icon: <BarChart3 className="w-4 h-4 text-[#8A8F98]" />,
         run: () => go('/progress'),
       },
       {
         id: 'env-bedroom',
         label: 'Switch Study Environment: Cozy Midnight Bedroom',
         category: 'Environment',
-        icon: <Sparkles className="w-4 h-4 text-[#8B5CF6]" />,
+        icon: <Sparkles className="w-4 h-4 text-[#5E6AD2]" />,
         run: () => switchEnv('midnight-bedroom'),
       },
       {
         id: 'env-rainy',
         label: 'Switch Study Environment: Rainy Evening Desk',
         category: 'Environment',
-        icon: <Sparkles className="w-4 h-4 text-[#4ADEB0]" />,
+        icon: <Sparkles className="w-4 h-4 text-[#8A8F98]" />,
         run: () => switchEnv('rainy-desk'),
       },
       {
@@ -128,7 +128,7 @@ export function CommandPalette() {
         id: 'env-minimal',
         label: 'Switch Study Environment: Minimal Distraction-Free',
         category: 'Environment',
-        icon: <Sparkles className="w-4 h-4 text-[#94A3B8]" />,
+        icon: <Sparkles className="w-4 h-4 text-[#8A8F98]" />,
         run: () => switchEnv('minimal-dark'),
       },
     ];
@@ -209,7 +209,7 @@ export function CommandPalette() {
                 onClick={item.run}
                 className={`w-full flex items-center justify-between gap-3 px-3 py-2.5 rounded-[8px] text-left text-sm transition ${
                   idx === activeIndex
-                    ? 'bg-[#18191B] text-[#F7F8F8] border border-[#30363D]'
+                    ? 'bg-[#18191B] text-[#F7F8F8] border border-[#23252A]'
                     : 'text-[#8A8F98] hover:bg-[#141516] hover:text-[#F7F8F8] border border-transparent'
                 }`}
               >

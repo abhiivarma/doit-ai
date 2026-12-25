@@ -1,9 +1,12 @@
 import 'server-only';
 
+export type SupportedUploadKind = 'pdf' | 'png' | 'jpeg' | 'webp' | 'tiff' | 'docx' | 'zip' | 'audio' | 'invalid';
+
 export function validateServerBufferSignature(
   buf: Buffer,
-  declaredMime: string
-): { valid: boolean; kind: 'pdf' | 'png' | 'jpeg' | 'webp' | 'audio' | 'invalid'; reason?: string } {
+  declaredMime: string,
+  filename = ''
+): { valid: boolean; kind: SupportedUploadKind; reason?: string } {
   if (buf.length === 0) {
     return { valid: false, kind: 'invalid', reason: 'Empty file buffer' };
   }
@@ -27,6 +30,21 @@ export function validateServerBufferSignature(
     buf[8] === 0x57 && buf[9] === 0x45 && buf[10] === 0x42 && buf[11] === 0x50
   ) {
     return { valid: true, kind: 'webp' };
+  }
+  // TIFF: II*\0 or MM\0*
+  if (
+    (buf[0] === 0x49 && buf[1] === 0x49 && buf[2] === 0x2a && buf[3] === 0x00) ||
+    (buf[0] === 0x4d && buf[1] === 0x4d && buf[2] === 0x00 && buf[3] === 0x2a)
+  ) {
+    return { valid: true, kind: 'tiff' };
+  }
+  // ZIP container (PK\x03\x04): distinguish .docx Word documents vs image archive .zip
+  if (buf[0] === 0x50 && buf[1] === 0x4b && buf[2] === 0x03 && buf[3] === 0x04) {
+    const lowerName = filename.toLowerCase();
+    const isDocx =
+      lowerName.endsWith('.docx') ||
+      declaredMime === 'application/vnd.openxmlformats-officedocument.wordprocessingml.document';
+    return { valid: true, kind: isDocx ? 'docx' : 'zip' };
   }
   if (declaredMime.startsWith('audio/') || declaredMime === 'video/webm') {
     return { valid: true, kind: 'audio' };

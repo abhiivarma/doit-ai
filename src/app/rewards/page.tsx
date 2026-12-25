@@ -150,7 +150,7 @@ export default function RewardsPage() {
                   onClick={() => setPreviewPose(pose)}
                   className={`px-2 py-0.5 rounded text-[10px] font-medium border transition ${
                     previewPose === pose
-                      ? 'bg-[#21262D] border-[#8DD6FF]/50 text-[#F7F8F8]'
+                      ? 'bg-[#18191A] border-[#D0D6E0]/50 text-[#F7F8F8]'
                       : 'bg-[#08090A] border-[#23252A] text-[#8A8F98] hover:text-[#F7F8F8]'
                   }`}
                 >
@@ -162,7 +162,7 @@ export default function RewardsPage() {
 
           <div className="space-y-3">
             <div className="flex flex-wrap items-center gap-2">
-              <span className="font-game text-xs font-bold px-2.5 py-0.5 rounded-full bg-[#238636]/20 text-[#3FB950] border border-[#3FB950]/40">
+              <span className="font-game text-xs font-bold px-2.5 py-0.5 rounded-full bg-[#27A644]/20 text-[#27A644] border border-[#27A644]/40">
                 LEVEL {levelInfo.level}
               </span>
               <span className="inline-flex items-center gap-1 text-xs px-2.5 py-0.5 rounded-full bg-[#141516] border border-[#23252A] text-[#FF7B72]">
@@ -190,7 +190,7 @@ export default function RewardsPage() {
               </div>
               <div className="h-2 w-full rounded-full bg-[#08090A] border border-[#23252A] overflow-hidden">
                 <div
-                  className="h-full bg-[#3FB950] rounded-full transition-all duration-300"
+                  className="h-full bg-[#27A644] rounded-full transition-all duration-300"
                   style={{ width: `${levelInfo.progressPercent}%` }}
                 />
               </div>
@@ -200,7 +200,7 @@ export default function RewardsPage() {
           <div className="flex sm:flex-col gap-3">
             <div className="rounded-[10px] bg-[#141516] border border-[#23252A] px-4 py-2.5 text-center min-w-[104px]">
               <span className="text-[11px] text-[#8A8F98] block">Total XP</span>
-              <span className="font-timer text-xl font-bold text-[#8DD6FF] inline-flex items-center gap-1">
+              <span className="font-timer text-xl font-bold text-[#D0D6E0] inline-flex items-center gap-1">
                 <Sparkles className="w-4 h-4" />
                 {xp}
               </span>
@@ -227,7 +227,7 @@ export default function RewardsPage() {
                 key={a.id}
                 className={`rounded-[12px] border p-4 space-y-2.5 ${
                   a.unlocked
-                    ? 'bg-[#0D1117] border-[#E3B341]/50'
+                    ? 'bg-[#0F1011] border-[#E3B341]/50'
                     : 'bg-[#0F1011] border-[#23252A]'
                 }`}
               >
@@ -242,7 +242,7 @@ export default function RewardsPage() {
                     {a.badge}
                   </span>
                   {a.unlocked ? (
-                    <CheckCircle2 className="w-4 h-4 text-[#3FB950]" />
+                    <CheckCircle2 className="w-4 h-4 text-[#27A644]" />
                   ) : (
                     <Award className="w-4 h-4 text-[#62666D]" />
                   )}
@@ -256,7 +256,7 @@ export default function RewardsPage() {
                     className="h-full rounded-full"
                     style={{
                       width: `${a.progress}%`,
-                      backgroundColor: a.unlocked ? '#3FB950' : '#58A6FF',
+                      backgroundColor: a.unlocked ? '#27A644' : '#5E6AD2',
                     }}
                   />
                 </div>

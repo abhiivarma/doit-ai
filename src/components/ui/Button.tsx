@@ -16,14 +16,14 @@ export function Button({
   ...props
 }: ButtonProps) {
   const variants: Record<NonNullable<ButtonProps['variant']>, string> = {
-    // Primary focus CTA — crisp GitHub/Linear high-craft contrast (no flat toy neon shadows)
-    mint: 'bg-[#238636] text-[#F7F8F8] font-medium border border-[#3FB950]/45 hover:bg-[#2EA043] active:scale-[0.985]',
-    // Linear subtle primary CTA — signature Linear #5E6AD2 without purple bloat
-    violet: 'bg-[#5E6AD2] text-[#FFFFFF] font-medium border border-[#828FFF]/35 hover:bg-[#6E7AE6] active:scale-[0.985]',
-    // Linear elevated neutral surface button
-    secondary: 'bg-[#141516] text-[#F7F8F8] font-medium border border-[#23252A] hover:bg-[#191A1B] hover:border-[#34343A] active:scale-[0.985]',
+    // Linear monochrome inverse primary CTA — crisp white surface with near-black ink
+    mint: 'bg-[#F7F8F8] text-[#08090A] font-medium border border-white/80 hover:bg-[#FFFFFF] active:scale-[0.985]',
+    // Linear signature #5E6AD2 primary CTA — restrained indigo-slate accent (never purple bloat)
+    violet: 'bg-[#5E6AD2] text-[#FFFFFF] font-medium border border-[#828FFF]/30 hover:bg-[#6E7AE6] active:scale-[0.985]',
+    // Linear surface-2 control with #23252A hairline border
+    secondary: 'bg-[#141516] text-[#F7F8F8] font-medium border border-[#23252A] hover:bg-[#18191A] hover:border-[#34343A] active:scale-[0.985]',
     ghost: 'bg-transparent text-[#8A8F98] hover:text-[#F7F8F8] hover:bg-[#141516]',
-    danger: 'bg-[#F85149]/12 text-[#FF7B72] border border-[#F85149]/35 hover:bg-[#F85149]/20 font-medium',
+    danger: 'bg-[#F85149]/10 text-[#FF7B72] border border-[#F85149]/30 hover:bg-[#F85149]/18 font-medium',
     gold: 'bg-[#E3B341] text-[#08090A] font-semibold hover:bg-[#F0C259] active:scale-[0.985]',
   };
 

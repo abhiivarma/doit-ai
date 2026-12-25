@@ -4,7 +4,7 @@ export function ProgressRing({
   value,
   size = 56,
   strokeWidth = 5,
-  color = '#4ADEB0',
+  color = '#27A644',
   trackColor = '#293248',
   label,
 }: {
@@ -44,7 +44,7 @@ export function ProgressRing({
           className="transition-all duration-300"
         />
       </svg>
-      <span className="absolute font-timer text-xs font-semibold text-[#F8FAFC] tabular-nums">
+      <span className="absolute font-timer text-xs font-semibold text-[#F7F8F8] tabular-nums">
         {label ?? `${Math.round(clamped)}%`}
       </span>
     </div>

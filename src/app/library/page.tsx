@@ -1,31 +1,54 @@
 'use client';
 
 import { useCallback, useEffect, useState } from 'react';
-import { Upload, FileText, Trash2, Search, AlertTriangle, Plus, ListOrdered } from 'lucide-react';
+import Link from 'next/link';
+import { Upload, FileText, Trash2, Search, AlertTriangle, Plus, ListOrdered, Sparkles, Volume2, Loader2, BookOpen } from 'lucide-react';
 import { AppShell } from '@/components/ui/AppShell';
 import { Button } from '@/components/ui/Button';
 import { SourceViewer } from '@/components/study/SourceViewer';
 import { useApp } from '@/components/providers/AppProvider';
 import { db, GUEST_OWNER_ID, seedChemistryDemo } from '@/lib/local/db';
-import { extractMaterialLocally } from '@/features/learning/extract';
-import { extractTranscriptFromMediaFile } from '@/features/learning/videoExtract';
+import { readDocumentWithSarvamOrLocal } from '@/features/learning/docReader';
 import { sortQuestionsInOrder, type SeparatedQuestionItem } from '@/features/learning/questionSplit';
 import { chunkExtractedPages, sortChunksInOrder } from '@/features/learning/chunk';
+import { speechQueue } from '@/features/miko/speechQueue';
+import { sfx } from '@/features/miko/sfx';
 import { createId } from '@/lib/utils';
 import type { Course, MaterialChunk, StudyMaterial } from '@/lib/contracts/entities';
 
 export default function LibraryPage() {
-  const { capabilities, pushToast } = useApp();
+  const { capabilities, profile, pushToast } = useApp();
   const [courses, setCourses] = useState<Course[]>([]);
   const [materials, setMaterials] = useState<StudyMaterial[]>([]);
   const [chunks, setChunks] = useState<MaterialChunk[]>([]);
   const [orderedAiQuestions, setOrderedAiQuestions] = useState<SeparatedQuestionItem[]>([]);
+  const [classExplanation, setClassExplanation] = useState<string | null>(null);
+  const [activeDocTitle, setActiveDocTitle] = useState<string | null>(null);
+  const [useSarvamReader, setUseSarvamReader] = useState(true);
+  const [classActionMode, setClassActionMode] = useState<'ask_questions' | 'explain_class'>('ask_questions');
+  const [processingUpload, setProcessingUpload] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedSourceCode, setSelectedSourceCode] = useState<string | undefined>(undefined);
   const [manualTitle, setManualTitle] = useState('');
   const [manualText, setManualText] = useState('');
   const [uploadAlert, setUploadAlert] = useState<string | null>(null);
   const [pendingCloudOcrFile, setPendingCloudOcrFile] = useState<File | null>(null);
+
+  useEffect(() => {
+    speechQueue.configure({
+      muted: profile?.preferences.muted ?? false,
+      volume: profile?.preferences.volume ?? 0.85,
+      textOnly: profile?.preferences.textOnlyMode ?? false,
+      voiceIdEn: profile?.preferences.voiceIdEn ?? 'priya',
+      voiceIdTe: profile?.preferences.voiceIdTe ?? 'kavya',
+    });
+  }, [
+    profile?.preferences.muted,
+    profile?.preferences.textOnlyMode,
+    profile?.preferences.volume,
+    profile?.preferences.voiceIdEn,
+    profile?.preferences.voiceIdTe,
+  ]);
 
   const load = useCallback(async () => {
     await seedChemistryDemo();
@@ -64,31 +87,39 @@ export default function LibraryPage() {
     pages: Array<{ page: number; text: string }>;
     extractionState: StudyMaterial['extractionState'];
     sourcePrefix: string;
+    usedSarvamDocAi?: boolean;
   }) => {
     const courseId = courses[0]?.id ?? 'course-ap-chem-demo';
     const matId = createId('mat');
     const sourceCode = `${opts.sourcePrefix}-${String(materials.length + 1).padStart(2, '0')}`;
+    const docTitle = opts.file.name.replace(/\.[^.]+$/, '');
     const sortedPages = [...opts.pages].sort((a, b) => a.page - b.page);
     const rawText = sortedPages.map((p) => `[Page ${p.page}]\n${p.text}`).join('\n\n');
 
     let generatedQuestions: SeparatedQuestionItem[] = [];
+    let explanation: string | null = null;
     try {
       const analyzeRes = await fetch('/api/materials/analyze', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          title: opts.file.name.replace(/\.[^.]+$/, ''),
+          title: docTitle,
           text: rawText.slice(0, 8000) || opts.file.name,
-          language: 'en-IN',
+          language: profile?.language ?? 'en-IN',
         }),
       });
       const analyzeJson = (await analyzeRes.json()) as {
         ok: boolean;
-        data?: { separatedQuestions?: SeparatedQuestionItem[] };
+        data?: { classExplanation?: string; separatedQuestions?: SeparatedQuestionItem[] };
       };
-      if (analyzeJson.ok && analyzeJson.data?.separatedQuestions) {
-        generatedQuestions = sortQuestionsInOrder(analyzeJson.data.separatedQuestions);
-        setOrderedAiQuestions(generatedQuestions);
+      if (analyzeJson.ok && analyzeJson.data) {
+        explanation = analyzeJson.data.classExplanation ?? null;
+        setClassExplanation(explanation);
+        setActiveDocTitle(docTitle);
+        if (analyzeJson.data.separatedQuestions) {
+          generatedQuestions = sortQuestionsInOrder(analyzeJson.data.separatedQuestions);
+          setOrderedAiQuestions(generatedQuestions);
+        }
       }
     } catch {
       // ignore optional question synthesis failure
@@ -119,11 +150,31 @@ export default function LibraryPage() {
       await db.chunks.bulkPut(newChunks);
     });
 
+    setSelectedSourceCode(sourceCode);
+    sfx.play('complete');
+
+    const targetLang = profile?.language ?? 'en-IN';
+    if (classActionMode === 'explain_class' && explanation) {
+      speechQueue.speak({
+        id: `lib-class-${Date.now()}`,
+        priority: 2,
+        text: explanation,
+        language: targetLang,
+      });
+    } else if (generatedQuestions.length > 0) {
+      speechQueue.speak({
+        id: `lib-q-${Date.now()}`,
+        priority: 2,
+        text: `I finished reading ${docTitle}. Question 1: ${generatedQuestions[0].question}`,
+        language: targetLang,
+      });
+    }
+
     pushToast({
-      title: `Added ${opts.file.name} (${sourceCode})`,
+      title: `${opts.usedSarvamDocAi ? 'Sarvam Document Reader:' : 'Added'} ${opts.file.name} (${sourceCode})`,
       description:
         generatedQuestions.length > 0
-          ? `Generated ${generatedQuestions.length} ordered AI question(s) + ${newChunks.length} sorted chunk(s)!`
+          ? `${sortedPages.length} page(s) sorted + ${generatedQuestions.length} ordered AI question(s) & class explanation ready!`
           : `${newChunks.length} sorted page chunk(s) saved automatically.`,
       variant: 'success',
     });
@@ -133,45 +184,38 @@ export default function LibraryPage() {
   const handleUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
+    speechQueue.unlockAudio();
+    sfx.play('click');
     setUploadAlert(null);
     setPendingCloudOcrFile(null);
+    setProcessingUpload(true);
 
-    if (file.type.startsWith('video/') || file.type.startsWith('audio/')) {
-      setUploadAlert('Decoding video/audio & analyzing questions with Sarvam AI...');
-      const mediaRes = await extractTranscriptFromMediaFile(file, {
-        language: 'en-IN',
+    try {
+      const readRes = await readDocumentWithSarvamOrLocal(file, {
+        preferSarvamReader: useSarvamReader,
         cloudOcrEnabled: capabilities.cloudOcrEnabled,
         liveSarvamReady: capabilities.liveSarvamReady,
+        language: profile?.language ?? 'en-IN',
       });
-      if (mediaRes.ok && mediaRes.text.trim()) {
-        setUploadAlert(null);
-        await saveAnalyzedMaterial({
-          file,
-          pages: [{ page: 1, text: mediaRes.text }],
-          extractionState: 'cloud_ocr',
-          sourcePrefix: 'VID',
-        });
+
+      if (!readRes.ok || readRes.pages.length === 0) {
+        setUploadAlert(readRes.note ?? 'Could not parse document.');
+        if (file.type.startsWith('image/') || file.type === 'application/pdf') {
+          setPendingCloudOcrFile(file);
+        }
         return;
       }
-      setUploadAlert(mediaRes.note);
-      return;
-    }
 
-    const res = await extractMaterialLocally(file);
-    if (!res.ok) {
-      setUploadAlert(res.reason ?? 'Could not parse file locally.');
-      if (file.type.startsWith('image/') || file.type === 'application/pdf') {
-        setPendingCloudOcrFile(file);
-      }
-      return;
+      await saveAnalyzedMaterial({
+        file,
+        pages: readRes.pages,
+        extractionState: readRes.extractionState,
+        sourcePrefix: readRes.sourcePrefix,
+        usedSarvamDocAi: readRes.usedSarvamDocAi,
+      });
+    } finally {
+      setProcessingUpload(false);
     }
-
-    await saveAnalyzedMaterial({
-      file,
-      pages: res.pages.map((p) => ({ page: p.page, text: p.text })),
-      extractionState: res.extractionState,
-      sourcePrefix: 'SRC',
-    });
   };
 
   const handleConfirmedCloudOcr = async () => {
@@ -258,23 +302,68 @@ export default function LibraryPage() {
         <header className="flex flex-wrap items-center justify-between gap-4">
           <div>
             <h1 className="font-heading text-2xl font-semibold text-[#F7F8F8]">
-              Study Material Library
+              Study Materials &amp; Sarvam Document Reader
             </h1>
             <p className="text-sm text-[#8A8F98] mt-1">
-              Local-first PDF.js extraction &amp; Sarvam Vision image OCR. Deleting a document deletes all derived chunks.
+              Upload documents via Sarvam Document AI (`/doc-ai/v1`) or local reader — AI analyzes pages in order to explain in class or ask direct questions.
             </p>
           </div>
-          <label className="inline-flex items-center gap-2 px-4 py-2 rounded-[8px] bg-[#238636] text-white border border-[#3FB950]/45 text-sm font-medium cursor-pointer hover:bg-[#2EA043]">
-            <Upload className="w-4 h-4" />
-            Upload Video / Image / PDF / TXT
+          <label className="inline-flex items-center gap-2 px-4 py-2 rounded-[8px] bg-[#F7F8F8] text-[#08090A] border border-white/80 text-sm font-medium cursor-pointer hover:bg-[#FFFFFF]">
+            {processingUpload ? <Loader2 className="w-4 h-4 animate-spin" /> : <Upload className="w-4 h-4" />}
+            {processingUpload ? 'Reading with Sarvam...' : 'Upload Document (PDF / DOCX / Image / Media)'}
             <input
               type="file"
-              accept="video/*,audio/*,image/*,.pdf,.txt,.md"
+              accept="video/*,audio/*,image/*,.pdf,.docx,.zip,.tif,.tiff,.txt,.md"
               className="hidden"
               onChange={handleUpload}
             />
           </label>
         </header>
+
+        {/* Sarvam Document Reader Options & Class Mode Selector */}
+        <div className="rounded-[10px] bg-[#0F1011] border border-[#23252A] p-3.5 flex flex-wrap items-center justify-between gap-3 text-xs">
+          <div className="flex flex-wrap items-center gap-3">
+            <label className="inline-flex items-center gap-2 text-[#D0D6E0] cursor-pointer">
+              <input
+                type="checkbox"
+                checked={useSarvamReader}
+                onChange={(e) => setUseSarvamReader(e.target.checked)}
+                className="accent-[#5E6AD2] w-3.5 h-3.5"
+              />
+              <span>Use Sarvam Document Reader (`/doc-ai/v1/job/parse`)</span>
+            </label>
+            <span className="text-[#62666D]">•</span>
+            <span className="text-[#8A8F98]">Supports PDF, DOCX, PNG, JPG, WEBP, TIFF, ZIP, TXT</span>
+          </div>
+
+          <div className="flex items-center gap-1.5">
+            <span className="text-[#8A8F98]">After upload:</span>
+            <div className="inline-flex rounded-[7px] bg-[#141516] border border-[#23252A] p-0.5">
+              <button
+                type="button"
+                onClick={() => setClassActionMode('ask_questions')}
+                className={`px-2.5 py-1 rounded-[5px] font-medium transition ${
+                  classActionMode === 'ask_questions'
+                    ? 'bg-[#18191A] text-[#F7F8F8] border border-[#34343A]'
+                    : 'text-[#8A8F98] hover:text-[#F7F8F8] border border-transparent'
+                }`}
+              >
+                Ask Direct Questions
+              </button>
+              <button
+                type="button"
+                onClick={() => setClassActionMode('explain_class')}
+                className={`px-2.5 py-1 rounded-[5px] font-medium transition ${
+                  classActionMode === 'explain_class'
+                    ? 'bg-[#18191A] text-[#F7F8F8] border border-[#34343A]'
+                    : 'text-[#8A8F98] hover:text-[#F7F8F8] border border-transparent'
+                }`}
+              >
+                Explain Topic in Class
+              </button>
+            </div>
+          </div>
+        </div>
 
         {uploadAlert && (
           <div className="rounded-[10px] bg-[#D29922]/12 border border-[#D29922]/40 p-4 space-y-2 text-xs text-[#F0B45C]">
@@ -300,14 +389,14 @@ export default function LibraryPage() {
 
         <div className="grid lg:grid-cols-[0.9fr_1.3fr] gap-6 items-start">
           <div className="space-y-4 min-w-0">
-            <div className="rounded-[12px] bg-[#0D1117] border border-[#30363D] p-4 space-y-3">
+            <div className="rounded-[12px] bg-[#0F1011] border border-[#23252A] p-4 space-y-3">
               <div className="relative">
                 <Search className="w-4 h-4 text-[#8A8F98] absolute left-3 top-3" />
                 <input
                   value={searchQuery}
                   onChange={(e) => setSearchQuery(e.target.value)}
                   placeholder="Search excerpts or source IDs (CK-01)..."
-                  className="w-full rounded-[8px] bg-[#08090A] border border-[#30363D] pl-9 pr-3 py-2 text-sm text-[#F0F6FC] placeholder:text-[#62666D]"
+                  className="w-full rounded-[8px] bg-[#08090A] border border-[#23252A] pl-9 pr-3 py-2 text-sm text-[#F7F8F8] placeholder:text-[#62666D]"
                 />
               </div>
 
@@ -315,16 +404,16 @@ export default function LibraryPage() {
                 {materials.map((m) => (
                   <div
                     key={m.id}
-                    className="rounded-[8px] bg-[#161B22] border border-[#30363D] p-3 flex items-center justify-between gap-2"
+                    className="rounded-[8px] bg-[#141516] border border-[#23252A] p-3 flex items-center justify-between gap-2"
                   >
                     <button
                       type="button"
                       onClick={() => setSelectedSourceCode(m.sourceCode)}
                       className="text-left min-w-0 flex-1"
                     >
-                      <p className="text-xs font-semibold text-[#8DD6FF]">{m.sourceCode}</p>
-                      <p className="text-sm font-medium text-[#F0F6FC] truncate">{m.filename}</p>
-                      <p className="text-[11px] text-[#9198A1]">
+                      <p className="text-xs font-semibold text-[#D0D6E0]">{m.sourceCode}</p>
+                      <p className="text-sm font-medium text-[#F7F8F8] truncate">{m.filename}</p>
+                      <p className="text-[11px] text-[#8A8F98]">
                         {m.pageCount} page(s) • {m.extractionState}
                       </p>
                     </button>
@@ -346,7 +435,7 @@ export default function LibraryPage() {
               className="rounded-[12px] bg-[#0F1011] border border-[#23252A] p-4 space-y-3"
             >
               <h2 className="font-heading text-sm font-semibold text-[#F7F8F8] flex items-center gap-2">
-                <FileText className="w-4 h-4 text-[#8DD6FF]" />
+                <FileText className="w-4 h-4 text-[#D0D6E0]" />
                 Manual Note / Passage Entry
               </h2>
               <input
@@ -370,25 +459,99 @@ export default function LibraryPage() {
           </div>
 
           <div className="space-y-4 min-w-0">
-            <SourceViewer chunks={filteredChunks} activeSourceCode={selectedSourceCode} />
-            {orderedAiQuestions.length > 0 && (
-              <div className="rounded-[12px] bg-[#0D1117] border border-[#30363D] p-4 space-y-2.5">
-                <h2 className="font-heading text-sm font-semibold text-[#F0F6FC] flex items-center gap-2">
-                  <ListOrdered className="w-4 h-4 text-[#3FB950]" />
-                  AI-Generated Ordered Questions (Q1–Q{orderedAiQuestions.length})
-                </h2>
-                <div className="space-y-2">
-                  {orderedAiQuestions.map((q, idx) => (
-                    <div key={q.id} className="rounded-[8px] bg-[#161B22] border border-[#30363D] p-2.5 text-xs">
-                      <span className="font-semibold text-[#3FB950]">
-                        Q{q.order ?? idx + 1} • {q.topic}
-                      </span>
-                      <p className="text-[#F0F6FC] mt-0.5">{q.question}</p>
-                    </div>
-                  ))}
+            {(classExplanation || orderedAiQuestions.length > 0) && (
+              <div className="rounded-[12px] bg-[#0F1011] border border-[#23252A] p-4 space-y-4">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <h2 className="font-heading text-sm font-semibold text-[#F7F8F8] flex items-center gap-2">
+                      <Sparkles className="w-4 h-4 text-[#5E6AD2]" />
+                      Sarvam AI Document Class Brief {activeDocTitle ? `• ${activeDocTitle}` : ''}
+                    </h2>
+                    <p className="text-xs text-[#8A8F98] mt-0.5">
+                      Choose to explain the uploaded topic aloud for class or ask direct conceptual questions in order.
+                    </p>
+                  </div>
+                  <div className="flex flex-wrap gap-2">
+                    {classExplanation && (
+                      <Button
+                        size="sm"
+                        variant="violet"
+                        onClick={() => {
+                          speechQueue.unlockAudio();
+                          speechQueue.speak({
+                            id: `lib-explain-${Date.now()}`,
+                            priority: 2,
+                            text: classExplanation,
+                            language: profile?.language ?? 'en-IN',
+                          });
+                        }}
+                      >
+                        <Volume2 className="w-3.5 h-3.5" />
+                        Explain Topic in Class
+                      </Button>
+                    )}
+                    {orderedAiQuestions.length > 0 && (
+                      <Button
+                        size="sm"
+                        variant="secondary"
+                        onClick={() => {
+                          speechQueue.unlockAudio();
+                          speechQueue.speak({
+                            id: `lib-ask-${Date.now()}`,
+                            priority: 2,
+                            text: `Question 1: ${orderedAiQuestions[0].question}`,
+                            language: profile?.language ?? 'en-IN',
+                          });
+                        }}
+                      >
+                        <BookOpen className="w-3.5 h-3.5" />
+                        Ask Question 1 Aloud
+                      </Button>
+                    )}
+                    <Link href="/tutor">
+                      <Button size="sm" variant="mint">
+                        Open in AI Tutor &amp; Whiteboard
+                      </Button>
+                    </Link>
+                  </div>
                 </div>
+
+                {classExplanation && (
+                  <div className="rounded-[8px] bg-[#141516] border border-[#23252A] p-3.5 text-sm text-[#D0D6E0] leading-relaxed">
+                    <span className="block text-[11px] font-semibold uppercase tracking-[0.04em] text-[#27A644] mb-1">
+                      Class Explanation
+                    </span>
+                    {classExplanation}
+                  </div>
+                )}
+
+                {orderedAiQuestions.length > 0 && (
+                  <div className="space-y-2">
+                    <h3 className="font-heading text-xs font-semibold uppercase tracking-[0.04em] text-[#8A8F98] flex items-center gap-1.5">
+                      <ListOrdered className="w-3.5 h-3.5 text-[#27A644]" />
+                      Direct Ordered Questions (Q1–Q{orderedAiQuestions.length})
+                    </h3>
+                    <div className="space-y-2">
+                      {orderedAiQuestions.map((q, idx) => (
+                        <div key={q.id} className="rounded-[8px] bg-[#141516] border border-[#23252A] p-2.5 text-xs flex flex-wrap items-center justify-between gap-2">
+                          <div className="min-w-0 flex-1">
+                            <span className="font-semibold text-[#27A644]">
+                              Q{q.order ?? idx + 1} • {q.topic}
+                            </span>
+                            <p className="text-[#F7F8F8] mt-0.5">{q.question}</p>
+                          </div>
+                          <Link href={`/tutor?q=${encodeURIComponent(q.question)}`}>
+                            <Button size="sm" variant="secondary">Ask MIKO</Button>
+                          </Link>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                )}
               </div>
             )}
+
+            <SourceViewer chunks={filteredChunks} activeSourceCode={selectedSourceCode} />
           </div>
         </div>
       </div>

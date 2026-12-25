@@ -95,7 +95,7 @@ export function AppShell({
           <span
             className={`text-[10px] px-2 py-0.5 rounded-full font-medium border ${
               capabilities.liveSarvamReady
-                ? 'bg-[#238636]/20 text-[#3FB950] border-[#238636]/45'
+                ? 'bg-[#27A644]/12 text-[#27A644] border-[#27A644]/35'
                 : 'bg-[#141516] text-[#8A8F98] border-[#23252A]'
             }`}
           >
@@ -116,11 +116,11 @@ export function AppShell({
                 href={item.href}
                 className={`flex items-center gap-3 px-3 py-2 rounded-[8px] text-[13px] font-medium transition min-h-[36px] ${
                   isActive
-                    ? 'bg-[#18191B] text-[#F7F8F8] border border-[#2A2C32]'
+                    ? 'bg-[#18191A] text-[#F7F8F8] border border-[#34343A]'
                     : 'text-[#8A8F98] hover:text-[#F7F8F8] hover:bg-[#141516] border border-transparent'
                 }`}
               >
-                <Icon className={`w-4 h-4 shrink-0 ${isActive ? 'text-[#8DD6FF]' : 'text-[#62666D]'}`} />
+                <Icon className={`w-4 h-4 shrink-0 ${isActive ? 'text-[#F7F8F8]' : 'text-[#62666D]'}`} />
                 <span className="truncate">{item.label}</span>
               </Link>
             );
@@ -128,10 +128,10 @@ export function AppShell({
         </nav>
 
         {/* Bottom Level & Profile Card */}
-        <div className="p-3 border-t border-[#23252A] bg-[#0B0C0D]">
+        <div className="p-3 border-t border-[#23252A] bg-[#0F1011]">
           <Link
             href="/rewards"
-            className="block rounded-[10px] bg-[#141516] border border-[#23252A] p-3 hover:bg-[#18191B] hover:border-[#34343A] transition"
+            className="block rounded-[8px] bg-[#141516] border border-[#23252A] p-3 hover:bg-[#18191A] hover:border-[#34343A] transition"
           >
             <div className="flex items-center justify-between text-xs mb-1.5">
               <span className="font-game font-semibold text-[#F7F8F8]">LVL {levelInfo.level}</span>
@@ -139,9 +139,9 @@ export function AppShell({
                 {levelInfo.currentLevelXp}/100 XP
               </span>
             </div>
-            <div className="h-1.5 w-full rounded-full bg-[#08090A] overflow-hidden border border-[#23252A]/60">
+            <div className="h-1.5 w-full rounded-full bg-[#08090A] overflow-hidden border border-[#23252A]/80">
               <div
-                className="h-full bg-[#3FB950] rounded-full transition-all duration-300"
+                className="h-full bg-[#5E6AD2] rounded-full transition-all duration-300"
                 style={{ width: `${levelInfo.progressPercent}%` }}
               />
             </div>
@@ -195,7 +195,7 @@ export function AppShell({
               title="Total Experience Points"
               className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-[7px] bg-[#141516] border border-[#23252A] hover:border-[#34343A] text-xs font-timer font-medium text-[#D0D6E0] whitespace-nowrap shrink-0"
             >
-              <Sparkles className="w-3.5 h-3.5 text-[#58A6FF]" />
+              <Sparkles className="w-3.5 h-3.5 text-[#5E6AD2]" />
               {xp} XP
             </Link>
             <Link
@@ -203,14 +203,14 @@ export function AppShell({
               title="Study Coins"
               className="hidden sm:inline-flex items-center gap-1.5 px-2.5 py-1 rounded-[7px] bg-[#141516] border border-[#23252A] hover:border-[#34343A] text-xs font-timer font-medium text-[#D0D6E0] whitespace-nowrap shrink-0"
             >
-              <Coins className="w-3.5 h-3.5 text-[#E3B341]" />
+              <Coins className="w-3.5 h-3.5 text-[#8A8F98]" />
               {coins}
             </Link>
             <Link
               href="/settings"
               className="inline-flex items-center gap-2 px-3 py-1 rounded-[7px] bg-[#0F1011] border border-[#23252A] text-xs font-medium text-[#F7F8F8] hover:bg-[#141516] min-h-[32px] whitespace-nowrap shrink-0"
             >
-              <span className="w-2 h-2 rounded-full bg-[#3FB950]" />
+              <span className="w-2 h-2 rounded-full bg-[#27A644]" />
               <span>{profile?.displayName || 'Guest'}</span>
             </Link>
           </div>
@@ -238,7 +238,7 @@ export function AppShell({
               key={item.href}
               href={item.href}
               className={`flex flex-col items-center justify-center min-w-[56px] min-h-[44px] rounded-[8px] text-[11px] font-medium ${
-                active ? 'text-[#3FB950]' : 'text-[#8A8F98]'
+                active ? 'text-[#F7F8F8]' : 'text-[#8A8F98]'
               }`}
             >
               <Icon className="w-4 h-4 mb-0.5" />
@@ -279,7 +279,7 @@ export function AppShell({
                     onClick={() => setMobileDrawerOpen(false)}
                     className="flex items-center gap-3 px-3 py-2.5 rounded-[8px] text-sm text-[#F7F8F8] hover:bg-[#141516] min-h-[42px]"
                   >
-                    <Icon className="w-4 h-4 text-[#8DD6FF]" />
+                    <Icon className="w-4 h-4 text-[#D0D6E0]" />
                     <span>{item.label}</span>
                   </Link>
                 );

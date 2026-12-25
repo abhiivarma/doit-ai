@@ -155,7 +155,7 @@ export default function ResultsPage() {
     return (
       <AppShell>
         <div className="max-w-2xl mx-auto py-12 text-center space-y-4">
-          <p className="text-sm text-[#94A3B8]">Loading recall evaluation...</p>
+          <p className="text-sm text-[#8A8F98]">Loading recall evaluation...</p>
           <Link href="/today">
             <Button variant="secondary">Return to Today</Button>
           </Link>
@@ -168,10 +168,10 @@ export default function ResultsPage() {
     <AppShell>
       <div className="max-w-4xl mx-auto space-y-6">
         <header>
-          <span className="text-xs font-semibold uppercase tracking-wider text-[#4ADEB0]">
+          <span className="text-xs font-semibold uppercase tracking-wider text-[#27A644]">
             Verification Results
           </span>
-          <h1 className="font-heading text-2xl sm:text-3xl font-bold text-[#F8FAFC] mt-1">
+          <h1 className="font-heading text-2xl sm:text-3xl font-bold text-[#F7F8F8] mt-1">
             {task?.title ?? 'Study Outcome'}
           </h1>
         </header>
@@ -189,16 +189,16 @@ export default function ResultsPage() {
         {attempt.feedback.status === 'needs_follow_up' && (
           <form
             onSubmit={handleFollowUpSubmit}
-            className="rounded-[12px] bg-[#0D1117] border border-[#58A6FF]/45 p-5 space-y-3"
+            className="rounded-[12px] bg-[#0F1011] border border-[#5E6AD2]/45 p-5 space-y-3"
           >
-            <label className="block text-sm font-medium text-[#F0F6FC]">
+            <label className="block text-sm font-medium text-[#F7F8F8]">
               Answer MIKO&apos;s follow-up right here to boost your score:
               <input
                 value={followUpAnswer}
                 onChange={(e) => setFollowUpAnswer(e.target.value)}
                 data-testid="followup-input"
                 placeholder="e.g., Because t½ = ln(2)/k, which has no [A]₀ term."
-                className="mt-2 w-full rounded-[8px] bg-[#08090A] border border-[#30363D] px-3.5 py-2 text-sm text-[#F0F6FC] placeholder:text-[#62666D]"
+                className="mt-2 w-full rounded-[8px] bg-[#08090A] border border-[#23252A] px-3.5 py-2 text-sm text-[#F7F8F8] placeholder:text-[#62666D]"
               />
             </label>
             <Button type="submit" variant="mint" data-testid="followup-submit-btn">
@@ -211,23 +211,23 @@ export default function ResultsPage() {
 
         {/* Completion Celebration & Next Task Handoff */}
         {completionResult && (
-          <section className="rounded-[14px] bg-[#0D1117] border border-[#3FB950]/50 p-6 space-y-4">
+          <section className="rounded-[14px] bg-[#0F1011] border border-[#27A644]/50 p-6 space-y-4">
             <div className="flex flex-wrap items-center justify-between gap-4">
               <div className="flex items-center gap-3">
                 <div className="w-11 h-11 rounded-[10px] bg-[#E3B341]/15 border border-[#E3B341]/40 flex items-center justify-center text-[#E3B341]">
                   <Trophy className="w-5 h-5" />
                 </div>
                 <div>
-                  <h2 className="font-heading text-lg font-semibold text-[#F0F6FC]">
+                  <h2 className="font-heading text-lg font-semibold text-[#F7F8F8]">
                     Session Persisted • Level {completionResult.newLevel}
                   </h2>
-                  <p className="text-xs text-[#9198A1]">
+                  <p className="text-xs text-[#8A8F98]">
                     Awarded +{completionResult.xpAwarded} XP and +{completionResult.coinsAwarded} Coins (idempotent — duplicate reloads never double-count).
                   </p>
                 </div>
               </div>
               {completionResult.unlockedLibrary && (
-                <span className="inline-flex items-center gap-1.5 text-xs font-semibold px-3 py-1 rounded-full bg-[#238636]/20 text-[#3FB950] border border-[#3FB950]/40">
+                <span className="inline-flex items-center gap-1.5 text-xs font-semibold px-3 py-1 rounded-full bg-[#27A644]/20 text-[#27A644] border border-[#27A644]/40">
                   <Sparkles className="w-3.5 h-3.5" />
                   Unlocked Modern Library!
                 </span>
@@ -235,19 +235,19 @@ export default function ResultsPage() {
             </div>
 
             {completionResult.reviewDueAt && (
-              <p className="text-xs text-[#8DD6FF] flex items-center gap-1.5">
+              <p className="text-xs text-[#D0D6E0] flex items-center gap-1.5">
                 <CalendarCheck className="w-4 h-4" />
                 Next spaced review scheduled for{' '}
                 {new Date(completionResult.reviewDueAt).toLocaleDateString()}
               </p>
             )}
 
-            <div className="flex flex-wrap items-center justify-between gap-3 pt-2 border-t border-[#21262D]">
+            <div className="flex flex-wrap items-center justify-between gap-3 pt-2 border-t border-[#18191A]">
               {completionResult.nextTask ? (
                 <>
                   <div className="text-sm">
-                    <span className="text-[#9198A1]">Next automatic task: </span>
-                    <strong className="text-[#F0F6FC]">{completionResult.nextTask.title}</strong>
+                    <span className="text-[#8A8F98]">Next automatic task: </span>
+                    <strong className="text-[#F7F8F8]">{completionResult.nextTask.title}</strong>
                   </div>
                   <Link href={`/study/${completionResult.nextTask.id}`}>
                     <Button variant="mint" size="lg" data-testid="next-task-btn">

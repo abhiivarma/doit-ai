@@ -78,7 +78,7 @@ function RemoteVideoCard({ peer }: { peer: RemotePeerTile }) {
   const showVideo = Boolean(peer.stream && peer.stream.getVideoTracks().length > 0 && peer.hasVideo);
 
   return (
-    <div className="relative rounded-[10px] bg-[#08090A] border border-[#30363D] overflow-hidden aspect-video flex items-center justify-center">
+    <div className="relative rounded-[10px] bg-[#08090A] border border-[#23252A] overflow-hidden aspect-video flex items-center justify-center">
       {peer.stream && (
         <video
           ref={videoRef}
@@ -88,18 +88,18 @@ function RemoteVideoCard({ peer }: { peer: RemotePeerTile }) {
         />
       )}
       {!showVideo && (
-        <div className="flex flex-col items-center gap-1.5 text-xs text-[#9198A1]">
-          <div className="w-11 h-11 rounded-full bg-[#161B22] border border-[#30363D] flex items-center justify-center text-base font-heading font-semibold text-[#8DD6FF]">
+        <div className="flex flex-col items-center gap-1.5 text-xs text-[#8A8F98]">
+          <div className="w-11 h-11 rounded-full bg-[#141516] border border-[#23252A] flex items-center justify-center text-base font-heading font-semibold text-[#D0D6E0]">
             {peer.alias.slice(0, 1).toUpperCase()}
           </div>
           <span>{peer.alias}</span>
         </div>
       )}
       <div className="absolute bottom-2 left-2 right-2 flex items-center justify-between gap-2 pointer-events-none">
-        <span className="px-2 py-0.5 rounded bg-[#08090A]/80 border border-[#23252A] text-[11px] font-medium text-[#F0F6FC] truncate">
+        <span className="px-2 py-0.5 rounded bg-[#08090A]/80 border border-[#23252A] text-[11px] font-medium text-[#F7F8F8] truncate">
           {peer.alias}
         </span>
-        <span className="px-1.5 py-0.5 rounded bg-[#08090A]/80 border border-[#23252A] text-[10px] text-[#3FB950] inline-flex items-center gap-1">
+        <span className="px-1.5 py-0.5 rounded bg-[#08090A]/80 border border-[#23252A] text-[10px] text-[#27A644] inline-flex items-center gap-1">
           {peer.hasAudio ? <Mic className="w-3 h-3" /> : <MicOff className="w-3 h-3 text-[#8A8F98]" />}
         </span>
       </div>
@@ -517,18 +517,18 @@ export function RoomVideoStage({
   );
 
   return (
-    <div className="rounded-[12px] bg-[#0D1117] border border-[#30363D] p-3.5 space-y-3">
+    <div className="rounded-[12px] bg-[#0F1011] border border-[#23252A] p-3.5 space-y-3">
       {/* Stage Header & Controls */}
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex items-center gap-2 text-xs">
-          <Radio className={`w-3.5 h-3.5 ${camOn || micOn ? 'text-[#3FB950] animate-pulse' : 'text-[#8DD6FF]'}`} />
-          <span className="font-semibold text-[#F0F6FC]">Live Study Room Cams &amp; AI Voice Stage</span>
+          <Radio className={`w-3.5 h-3.5 ${camOn || micOn ? 'text-[#27A644] animate-pulse' : 'text-[#D0D6E0]'}`} />
+          <span className="font-semibold text-[#F7F8F8]">Live Study Room Cams &amp; AI Voice Stage</span>
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
           {onSelectVoice && (
             <label className="inline-flex items-center gap-1.5 text-[11px] text-[#8A8F98]">
-              <Volume2 className="w-3.5 h-3.5 text-[#8DD6FF]" />
+              <Volume2 className="w-3.5 h-3.5 text-[#D0D6E0]" />
               <select
                 aria-label="Select Sarvam voice"
                 value={selectedVoice}
@@ -537,7 +537,7 @@ export function RoomVideoStage({
                   sfx.play('click');
                   onSelectVoice(e.target.value);
                 }}
-                className="rounded-[7px] bg-[#161B22] border border-[#30363D] px-2 py-1 text-[11px] text-[#F0F6FC] hover:border-[#8DD6FF] focus:outline-none"
+                className="rounded-[7px] bg-[#141516] border border-[#23252A] px-2 py-1 text-[11px] text-[#F7F8F8] hover:border-[#D0D6E0] focus:outline-none"
               >
                 {SARVAM_ROOM_VOICES.map((v) => (
                   <option key={v.id} value={v.id}>
@@ -612,7 +612,7 @@ export function RoomVideoStage({
         {/* 1. Local Learner Cam Tile */}
         <div
           className={`relative rounded-[10px] bg-[#08090A] border overflow-hidden aspect-video flex items-center justify-center ${
-            camOn ? 'border-[#3FB950]/55' : 'border-[#23252A]'
+            camOn ? 'border-[#27A644]/55' : 'border-[#23252A]'
           }`}
         >
           <video
@@ -624,7 +624,7 @@ export function RoomVideoStage({
           />
           {!camOn && (
             <div className="flex flex-col items-center gap-1.5 text-xs text-[#8A8F98] px-3 text-center">
-              <div className="w-11 h-11 rounded-full bg-[#161B22] border border-[#30363D] flex items-center justify-center text-base font-heading font-semibold text-[#3FB950]">
+              <div className="w-11 h-11 rounded-full bg-[#141516] border border-[#23252A] flex items-center justify-center text-base font-heading font-semibold text-[#27A644]">
                 {selfAlias.slice(0, 1).toUpperCase()}
               </div>
               <span>{selfAlias} (You)</span>
@@ -632,11 +632,11 @@ export function RoomVideoStage({
             </div>
           )}
           <div className="absolute bottom-2 left-2 right-2 flex items-center justify-between gap-2 pointer-events-none">
-            <span className="px-2 py-0.5 rounded bg-[#08090A]/80 border border-[#23252A] text-[11px] font-medium text-[#F0F6FC] truncate">
+            <span className="px-2 py-0.5 rounded bg-[#08090A]/80 border border-[#23252A] text-[11px] font-medium text-[#F7F8F8] truncate">
               {selfAlias} (You)
             </span>
             <span className="px-1.5 py-0.5 rounded bg-[#08090A]/80 border border-[#23252A] text-[10px]">
-              {micOn ? <Mic className="w-3 h-3 text-[#3FB950]" /> : <MicOff className="w-3 h-3 text-[#8A8F98]" />}
+              {micOn ? <Mic className="w-3 h-3 text-[#27A644]" /> : <MicOff className="w-3 h-3 text-[#8A8F98]" />}
             </span>
           </div>
         </div>
@@ -645,10 +645,10 @@ export function RoomVideoStage({
         <div
           className={`relative rounded-[10px] bg-gradient-to-b from-[#0F1011] to-[#08090A] border overflow-hidden aspect-video flex flex-col items-center justify-center p-2 ${
             mikoSpeaking
-              ? 'border-[#3FB950] shadow-[0_0_0_1px_rgba(63,185,80,0.45)]'
+              ? 'border-[#27A644] shadow-[0_0_0_1px_rgba(63,185,80,0.45)]'
               : aiDiscussOn
-                ? 'border-[#8DD6FF]/60'
-                : 'border-[#30363D]'
+                ? 'border-[#D0D6E0]/60'
+                : 'border-[#23252A]'
           }`}
         >
           <StaticMiko state={mikoAnim} size={92} />
@@ -664,18 +664,18 @@ export function RoomVideoStage({
                 speechQueue.unlockAudio();
                 onAskMikoTrigger('Ask our study group a quick discussion question from our syllabus!');
               }}
-              className="px-2 py-0.5 rounded bg-[#161B22]/90 border border-[#30363D] hover:border-[#8DD6FF] text-[10px] text-[#8DD6FF] inline-flex items-center gap-1"
+              className="px-2 py-0.5 rounded bg-[#141516]/90 border border-[#23252A] hover:border-[#D0D6E0] text-[10px] text-[#D0D6E0] inline-flex items-center gap-1"
             >
               <Sparkles className="w-2.5 h-2.5" />
               Quiz Us
             </button>
           </div>
           <div className="absolute bottom-2 left-2 right-2 flex items-center justify-between gap-2 pointer-events-none">
-            <span className="px-2 py-0.5 rounded bg-[#08090A]/80 border border-[#23252A] text-[11px] font-medium text-[#8DD6FF] inline-flex items-center gap-1">
-              <Bot className="w-3 h-3 text-[#3FB950]" />
+            <span className="px-2 py-0.5 rounded bg-[#08090A]/80 border border-[#23252A] text-[11px] font-medium text-[#D0D6E0] inline-flex items-center gap-1">
+              <Bot className="w-3 h-3 text-[#27A644]" />
               {mikoName} AI Co-Host
             </span>
-            <span className="px-1.5 py-0.5 rounded bg-[#08090A]/80 border border-[#23252A] text-[10px] text-[#3FB950] inline-flex items-center gap-1">
+            <span className="px-1.5 py-0.5 rounded bg-[#08090A]/80 border border-[#23252A] text-[10px] text-[#27A644] inline-flex items-center gap-1">
               {mikoSpeaking ? (
                 <>
                   <Volume2 className="w-3 h-3 animate-pulse" />
@@ -702,7 +702,7 @@ export function RoomVideoStage({
             key={m.id}
             className="relative rounded-[10px] bg-[#08090A] border border-[#23252A] overflow-hidden aspect-video flex flex-col items-center justify-center text-xs text-[#8A8F98]"
           >
-            <div className="w-10 h-10 rounded-full bg-[#161B22] border border-[#30363D] flex items-center justify-center text-sm font-heading font-semibold text-[#8DD6FF] mb-1">
+            <div className="w-10 h-10 rounded-full bg-[#141516] border border-[#23252A] flex items-center justify-center text-sm font-heading font-semibold text-[#D0D6E0] mb-1">
               {m.alias.slice(0, 1).toUpperCase()}
             </div>
             <span>{m.alias}</span>
@@ -715,7 +715,7 @@ export function RoomVideoStage({
       <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-[#8A8F98]">
         <span>{mediaNote}</span>
         {aiDiscussOn && overheardText && (
-          <span className="text-[#8DD6FF] truncate max-w-md">
+          <span className="text-[#D0D6E0] truncate max-w-md">
             Discussion heard: &ldquo;{overheardText}&rdquo;
           </span>
         )}

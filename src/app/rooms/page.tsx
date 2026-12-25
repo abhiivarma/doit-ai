@@ -178,7 +178,7 @@ export default function RoomsLobbyPage() {
       <div className="max-w-4xl mx-auto space-y-6">
         <header className="flex flex-wrap items-start justify-between gap-4">
           <div>
-            <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#8DD6FF]">
+            <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#D0D6E0]">
               <Users className="w-3.5 h-3.5" />
               Synchronized Focus Accountability (Discord-Inspired)
             </span>
@@ -190,7 +190,7 @@ export default function RoomsLobbyPage() {
             </p>
           </div>
 
-          <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-[#141516] border border-[#23252A] text-xs text-[#3FB950]">
+          <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-[#141516] border border-[#23252A] text-xs text-[#27A644]">
             <Radio className="w-3.5 h-3.5" />
             {cloudRoomsReady ? 'Cloud Realtime Active' : 'Multi-Tab Live Sync Active'}
           </span>
@@ -202,7 +202,7 @@ export default function RoomsLobbyPage() {
             className="rounded-[12px] bg-[#0F1011] border border-[#23252A] p-5 space-y-4"
           >
             <div className="flex items-center gap-2 text-sm font-semibold text-[#F7F8F8]">
-              <Plus className="w-4 h-4 text-[#3FB950]" />
+              <Plus className="w-4 h-4 text-[#27A644]" />
               Create Private Study Sprint Room
             </div>
 
@@ -253,7 +253,7 @@ export default function RoomsLobbyPage() {
           >
             <div className="space-y-4">
               <div className="flex items-center gap-2 text-sm font-semibold text-[#F7F8F8]">
-                <LogIn className="w-4 h-4 text-[#8DD6FF]" />
+                <LogIn className="w-4 h-4 text-[#D0D6E0]" />
                 Join by Invite Code
               </div>
 
@@ -269,7 +269,7 @@ export default function RoomsLobbyPage() {
               </label>
 
               <div className="rounded-[8px] bg-[#141516] border border-[#23252A] p-3 flex items-start gap-2.5 text-xs text-[#8A8F98]">
-                <Shield className="w-4 h-4 text-[#3FB950] shrink-0 mt-0.5" />
+                <Shield className="w-4 h-4 text-[#27A644] shrink-0 mt-0.5" />
                 <span>
                   Rooms synchronize live focus timers &amp; verified XP across tabs via BroadcastChannel cleanly on localhost, and over Supabase Realtime when configured. Zero simulated bots.
                 </span>
@@ -284,22 +284,22 @@ export default function RoomsLobbyPage() {
 
         {/* Saved / Recent Rooms */}
         {rooms.length > 0 && (
-          <section className="rounded-[12px] bg-[#0D1117] border border-[#30363D] p-5 space-y-3">
-            <h2 className="font-heading text-sm font-semibold text-[#F0F6FC]">Active Local Rooms</h2>
+          <section className="rounded-[12px] bg-[#0F1011] border border-[#23252A] p-5 space-y-3">
+            <h2 className="font-heading text-sm font-semibold text-[#F7F8F8]">Active Local Rooms</h2>
             <div className="grid sm:grid-cols-2 gap-3">
               {rooms.map((r) => (
                 <Link
                   key={r.id}
                   href={`/rooms/${r.id}`}
-                  className="rounded-[8px] bg-[#161B22] border border-[#30363D] hover:border-[#8DD6FF] p-3.5 flex items-center justify-between transition"
+                  className="rounded-[8px] bg-[#141516] border border-[#23252A] hover:border-[#D0D6E0] p-3.5 flex items-center justify-between transition"
                 >
                   <div>
-                    <p className="text-sm font-medium text-[#F0F6FC]">{r.title}</p>
-                    <p className="text-xs text-[#9198A1] font-mono">
+                    <p className="text-sm font-medium text-[#F7F8F8]">{r.title}</p>
+                    <p className="text-xs text-[#8A8F98] font-mono">
                       Code: {r.inviteCode} • {r.durationMinutes}m sprint
                     </p>
                   </div>
-                  <ArrowRight className="w-4 h-4 text-[#8DD6FF]" />
+                  <ArrowRight className="w-4 h-4 text-[#D0D6E0]" />
                 </Link>
               ))}
             </div>

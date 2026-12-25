@@ -31,7 +31,7 @@ export function AnswerPhotoCrop({
     <div className="rounded-[12px] bg-[#0F1011] border border-[#23252A] p-4 space-y-3">
       <div className="flex items-center justify-between gap-2">
         <div className="flex items-center gap-2 text-xs font-medium text-[#F7F8F8]">
-          <ImagePlus className="w-4 h-4 text-[#8DD6FF]" />
+          <ImagePlus className="w-4 h-4 text-[#D0D6E0]" />
           <span>Optional Handwritten Answer Photo (Explicit Crop &amp; Confirm)</span>
         </div>
         {!previewUrl && (
@@ -44,7 +44,7 @@ export function AnswerPhotoCrop({
 
       {previewUrl && (
         <div className="space-y-3">
-          <div className="relative h-44 rounded-[10px] overflow-hidden border border-dashed border-[#3FB950]/50 bg-[#08090A] flex items-center justify-center">
+          <div className="relative h-44 rounded-[10px] overflow-hidden border border-dashed border-[#27A644]/50 bg-[#08090A] flex items-center justify-center">
             {/* eslint-disable-next-line @next/next/no-img-element */}
             <img
               src={previewUrl}
@@ -61,7 +61,7 @@ export function AnswerPhotoCrop({
               max={160}
               value={zoomCrop}
               onChange={(e) => setZoomCrop(Number(e.target.value))}
-              className="flex-1 accent-[#3FB950]"
+              className="flex-1 accent-[#27A644]"
             />
             <span className="font-timer tabular-nums">{zoomCrop}%</span>
           </div>

@@ -696,7 +696,7 @@ export default function StudyRoomPage() {
         <header className="w-full max-w-6xl mx-auto px-4 pt-4 pb-3 flex flex-wrap items-center justify-between gap-4 border-b border-[#23252A] bg-[#08090A]/80 backdrop-blur-md">
           <div className="space-y-1.5 min-w-0">
             <div className="flex flex-wrap items-center gap-2 text-xs text-[#8A8F98]">
-              <span className="font-semibold text-[#8DD6FF]">{task?.chapterTitle ?? 'Study Session'}</span>
+              <span className="font-semibold text-[#D0D6E0]">{task?.chapterTitle ?? 'Study Session'}</span>
               <span>•</span>
               <span className="truncate max-w-md text-[#F7F8F8] font-medium">{task?.title ?? 'Loading task...'}</span>
             </div>
@@ -731,7 +731,7 @@ export default function StudyRoomPage() {
                 </button>
               )}
               {alwaysOnVoice && lastHeard && (
-                <span className="text-[11px] text-[#8DD6FF]/90 truncate max-w-[240px]">
+                <span className="text-[11px] text-[#D0D6E0]/90 truncate max-w-[240px]">
                   Heard: &ldquo;{lastHeard}&rdquo;
                 </span>
               )}
@@ -824,7 +824,7 @@ export default function StudyRoomPage() {
                   onClick={() => handleModeSwitch(m)}
                   className={`px-3 py-1.5 rounded-[7px] text-xs font-medium capitalize transition ${
                     selectedMode === m
-                      ? 'bg-[#21262D] text-[#F7F8F8] border border-[#30363D]'
+                      ? 'bg-[#18191A] text-[#F7F8F8] border border-[#23252A]'
                       : 'bg-transparent text-[#8A8F98] hover:text-[#F7F8F8]'
                   }`}
                 >
@@ -874,7 +874,7 @@ export default function StudyRoomPage() {
                 }}
                 className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-[7px] border text-xs font-medium transition ${
                   cameraEnabled
-                    ? 'bg-[#238636]/20 border-[#3FB950]/45 text-[#3FB950]'
+                    ? 'bg-[#27A644]/20 border-[#27A644]/45 text-[#27A644]'
                     : 'bg-[#141516] border-[#23252A] text-[#8A8F98] hover:text-[#F7F8F8]'
                 }`}
               >
@@ -909,7 +909,7 @@ export default function StudyRoomPage() {
                 }}
                 className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-[7px] border text-xs font-medium transition ${
                   alwaysOnVoice
-                    ? 'bg-[#1F6FEB]/20 border-[#58A6FF]/50 text-[#8DD6FF]'
+                    ? 'bg-[#1F6FEB]/20 border-[#5E6AD2]/50 text-[#D0D6E0]'
                     : 'bg-[#141516] border-[#23252A] text-[#8A8F98] hover:text-[#F7F8F8]'
                 }`}
               >
@@ -920,7 +920,7 @@ export default function StudyRoomPage() {
               </button>
 
               <label className="inline-flex items-center gap-1.5 text-xs text-[#8A8F98]">
-                <SlidersHorizontal className="w-3.5 h-3.5 text-[#8DD6FF]" />
+                <SlidersHorizontal className="w-3.5 h-3.5 text-[#D0D6E0]" />
                 <select
                   value={profile?.preferences.studyEnvironment ?? 'midnight-bedroom'}
                   onChange={(e) => setStudyEnvironment(e.target.value as StudyEnvironmentId)}
@@ -953,7 +953,7 @@ export default function StudyRoomPage() {
                       });
                     }
                   }}
-                  className="accent-[#3FB950]"
+                  className="accent-[#27A644]"
                 />
                 Strict focus
               </label>
@@ -979,11 +979,11 @@ export default function StudyRoomPage() {
                   }}
                   className={`inline-flex items-center gap-2 px-3.5 py-2 rounded-[8px] text-xs font-medium min-h-[38px] border transition ${
                     activeTab === tab.id
-                      ? 'bg-[#161B22] border-[#30363D] text-[#F7F8F8]'
+                      ? 'bg-[#141516] border-[#23252A] text-[#F7F8F8]'
                       : 'bg-[#0F1011] border-[#23252A] text-[#8A8F98] hover:text-[#F7F8F8]'
                   }`}
                 >
-                  <Icon className="w-3.5 h-3.5 text-[#8DD6FF]" />
+                  <Icon className="w-3.5 h-3.5 text-[#D0D6E0]" />
                   {tab.label}
                 </button>
               );
@@ -1130,11 +1130,11 @@ export default function StudyRoomPage() {
             <div className="rounded-[10px] bg-[#141516] border border-[#23252A] p-4 space-y-3 text-sm">
               <p className="text-[#F7F8F8] leading-relaxed">{tutorAnswer.explanation}</p>
               {tutorAnswer.workedExample && (
-                <div className="rounded-[8px] bg-[#0D1117] border border-[#30363D] p-3 text-xs text-[#3FB950]">
+                <div className="rounded-[8px] bg-[#0F1011] border border-[#23252A] p-3 text-xs text-[#27A644]">
                   <strong>Worked Example:</strong> <span className="text-[#D0D6E0]">{tutorAnswer.workedExample}</span>
                 </div>
               )}
-              <p className="text-xs text-[#8DD6FF]">
+              <p className="text-xs text-[#D0D6E0]">
                 <strong>Quick Check:</strong> {tutorAnswer.checkQuestion}
               </p>
               {tutorAnswer.citations.length > 0 && (

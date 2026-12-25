@@ -53,7 +53,7 @@ export default function SettingsPage() {
     <AppShell>
       <div className="max-w-3xl mx-auto space-y-6">
         <header>
-          <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#8DD6FF]">
+          <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#D0D6E0]">
             <SettingsIcon className="w-3.5 h-3.5" />
             Preferences, Accessibility &amp; Data Control
           </span>
@@ -65,7 +65,7 @@ export default function SettingsPage() {
         {/* Language, Voice & Coaching */}
         <section className="rounded-[12px] bg-[#0F1011] border border-[#23252A] p-5 space-y-4">
           <h2 className="font-heading text-sm font-semibold text-[#F7F8F8] flex items-center gap-2">
-            <Volume2 className="w-4 h-4 text-[#8DD6FF]" />
+            <Volume2 className="w-4 h-4 text-[#D0D6E0]" />
             Language, Voice &amp; Companion Behavior
           </h2>
 
@@ -123,7 +123,7 @@ export default function SettingsPage() {
                 type="checkbox"
                 checked={profile?.preferences.romanizedTeluguCaptions ?? true}
                 onChange={(e) => updatePreferences({ romanizedTeluguCaptions: e.target.checked })}
-                className="accent-[#3FB950]"
+                className="accent-[#27A644]"
               />
               Show Romanized Telugu captions alongside Telugu script
             </label>
@@ -133,7 +133,7 @@ export default function SettingsPage() {
                 type="checkbox"
                 checked={profile?.preferences.muted ?? false}
                 onChange={(e) => updatePreferences({ muted: e.target.checked })}
-                className="accent-[#3FB950]"
+                className="accent-[#27A644]"
               />
               Mute MIKO speech audio
             </label>
@@ -143,7 +143,7 @@ export default function SettingsPage() {
                 type="checkbox"
                 checked={profile?.preferences.textOnlyMode ?? false}
                 onChange={(e) => updatePreferences({ textOnlyMode: e.target.checked })}
-                className="accent-[#3FB950]"
+                className="accent-[#27A644]"
               />
               Text-only mode (silent captions only)
             </label>
@@ -153,7 +153,7 @@ export default function SettingsPage() {
                 type="checkbox"
                 checked={profile?.preferences.lowPowerMode ?? false}
                 onChange={(e) => updatePreferences({ lowPowerMode: e.target.checked })}
-                className="accent-[#3FB950]"
+                className="accent-[#27A644]"
               />
               Low-Power Mode (uses lightweight SVG MIKO for 8GB RAM laptops)
             </label>
@@ -163,7 +163,7 @@ export default function SettingsPage() {
                 type="checkbox"
                 checked={profile?.preferences.reducedMotion ?? false}
                 onChange={(e) => updatePreferences({ reducedMotion: e.target.checked })}
-                className="accent-[#3FB950]"
+                className="accent-[#27A644]"
               />
               Reduced Motion
             </label>
@@ -193,7 +193,7 @@ export default function SettingsPage() {
         {/* System Status & Cost Guard */}
         <section className="rounded-[12px] bg-[#0F1011] border border-[#23252A] p-5 space-y-2 text-xs">
           <h2 className="font-heading text-sm font-semibold text-[#F7F8F8] flex items-center gap-2">
-            <Cpu className="w-4 h-4 text-[#3FB950]" />
+            <Cpu className="w-4 h-4 text-[#27A644]" />
             Sarvam Integration &amp; ₹0 Budget Guard
           </h2>
           <p className="text-[#8A8F98]">
@@ -208,7 +208,7 @@ export default function SettingsPage() {
         {/* Privacy, Export & Reset */}
         <section className="rounded-[12px] bg-[#0F1011] border border-[#23252A] p-5 space-y-4">
           <h2 className="font-heading text-sm font-semibold text-[#F7F8F8] flex items-center gap-2">
-            <ShieldCheck className="w-4 h-4 text-[#3FB950]" />
+            <ShieldCheck className="w-4 h-4 text-[#27A644]" />
             Data Ownership, Export &amp; Deletion
           </h2>
           <p className="text-xs text-[#8A8F98]">

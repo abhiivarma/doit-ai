@@ -188,7 +188,7 @@ export default function RecallRoomPage() {
       <div className="min-h-screen bg-[#08090A] text-[#F7F8F8] max-w-4xl mx-auto w-full px-4 py-8 space-y-6">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div>
-            <span className="text-xs font-semibold uppercase tracking-wider text-[#3FB950]">
+            <span className="text-xs font-semibold uppercase tracking-wider text-[#27A644]">
               Knowledge Verification • Focus Timer Stopped
             </span>
             <h1 className="font-heading text-2xl font-semibold text-[#F7F8F8] mt-1">
@@ -224,14 +224,14 @@ export default function RecallRoomPage() {
         {/* Question Card */}
         <div className="rounded-[12px] bg-[#0F1011] border border-[#23252A] p-6 space-y-4">
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <span className="text-xs font-semibold text-[#8DD6FF]">
+            <span className="text-xs font-semibold text-[#D0D6E0]">
               Question {question?.questionId ?? ''}
             </span>
             {question?.promptTe && (
               <button
                 type="button"
                 onClick={() => setShowTeluguPrompt((p) => !p)}
-                className="text-xs text-[#3FB950] hover:underline"
+                className="text-xs text-[#27A644] hover:underline"
               >
                 {showTeluguPrompt ? 'Show English' : 'Show in Telugu (తెలుగు)'}
               </button>
@@ -246,9 +246,9 @@ export default function RecallRoomPage() {
           )}
 
           {assistedHint && (
-            <div className="rounded-[8px] bg-[#161B22] border border-[#58A6FF]/40 p-4 text-xs space-y-1">
-              <p className="font-semibold text-[#8DD6FF]">Assisted Learning Note (Recorded Separately):</p>
-              <p className="text-[#F0F6FC] leading-relaxed">{assistedHint}</p>
+            <div className="rounded-[8px] bg-[#141516] border border-[#5E6AD2]/40 p-4 text-xs space-y-1">
+              <p className="font-semibold text-[#D0D6E0]">Assisted Learning Note (Recorded Separately):</p>
+              <p className="text-[#F7F8F8] leading-relaxed">{assistedHint}</p>
             </div>
           )}
         </div>
@@ -318,8 +318,8 @@ export default function RecallRoomPage() {
           </Button>
         </div>
 
-        <p className="text-xs text-[#94A3B8] flex items-center gap-1.5">
-          <HelpCircle className="w-3.5 h-3.5 text-[#4ADEB0]" />
+        <p className="text-xs text-[#8A8F98] flex items-center gap-1.5">
+          <HelpCircle className="w-3.5 h-3.5 text-[#27A644]" />
           Accents, speaking speed, and webcam eye position are never scored. Only concept understanding is checked.
         </p>
       </div>

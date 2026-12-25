@@ -19,32 +19,32 @@ export function RoomBoard({
   const ranked = rankRoomMembers(members);
 
   return (
-    <div className="rounded-[12px] bg-[#0D1117] border border-[#30363D] overflow-hidden">
-      <div className="px-3.5 py-2.5 border-b border-[#30363D] bg-[#161B22] flex items-center justify-between gap-2">
-        <span className="text-[11px] font-semibold uppercase tracking-wider text-[#F0F6FC]">
+    <div className="rounded-[12px] bg-[#0F1011] border border-[#23252A] overflow-hidden">
+      <div className="px-3.5 py-2.5 border-b border-[#23252A] bg-[#141516] flex items-center justify-between gap-2">
+        <span className="text-[11px] font-semibold uppercase tracking-wider text-[#F7F8F8]">
           Members ({ranked.length})
         </span>
-        <span className="inline-flex items-center gap-1 text-[10px] text-[#3FB950]">
+        <span className="inline-flex items-center gap-1 text-[10px] text-[#27A644]">
           <Shield className="w-3 h-3" />
           Private
         </span>
       </div>
-      <div className="divide-y divide-[#21262D]">
+      <div className="divide-y divide-[#18191A]">
         {ranked.map((m) => {
           const st = m.status ?? (m.ready ? 'ready' : 'idle');
           return (
             <div key={m.id} className="px-3.5 py-2.5 flex items-center justify-between gap-2 text-xs">
               <div className="flex items-center gap-2.5 min-w-0">
                 <div className="relative shrink-0">
-                  <div className="w-7 h-7 rounded-full bg-[#161B22] border border-[#30363D] flex items-center justify-center font-heading font-semibold text-[#8DD6FF]">
+                  <div className="w-7 h-7 rounded-full bg-[#141516] border border-[#23252A] flex items-center justify-center font-heading font-semibold text-[#D0D6E0]">
                     {m.alias.slice(0, 1).toUpperCase()}
                   </div>
                   <span
-                    className={`absolute -bottom-0.5 -right-0.5 w-2.5 h-2.5 rounded-full border-2 border-[#0D1117] ${
+                    className={`absolute -bottom-0.5 -right-0.5 w-2.5 h-2.5 rounded-full border-2 border-[#0F1011] ${
                       st === 'studying'
-                        ? 'bg-[#3FB950]'
+                        ? 'bg-[#27A644]'
                         : st === 'ready'
-                          ? 'bg-[#58A6FF]'
+                          ? 'bg-[#5E6AD2]'
                           : st === 'away'
                             ? 'bg-[#F85149]'
                             : 'bg-[#E3B341]'
@@ -53,19 +53,19 @@ export function RoomBoard({
                 </div>
 
                 <div className="min-w-0">
-                  <p className="font-medium text-[#F0F6FC] truncate">
+                  <p className="font-medium text-[#F7F8F8] truncate">
                     #{m.rank} {m.alias}{' '}
-                    {m.isSelf && <span className="text-[10px] text-[#3FB950]">(You)</span>}
+                    {m.isSelf && <span className="text-[10px] text-[#27A644]">(You)</span>}
                   </p>
-                  <p className="text-[11px] text-[#9198A1] inline-flex items-center gap-1 truncate max-w-[140px]">
+                  <p className="text-[11px] text-[#8A8F98] inline-flex items-center gap-1 truncate max-w-[140px]">
                     {st === 'studying' ? (
                       <>
-                        <Sparkles className="w-3 h-3 text-[#3FB950] shrink-0" />
+                        <Sparkles className="w-3 h-3 text-[#27A644] shrink-0" />
                         <span className="truncate">{m.activeTopic || 'Studying live'}</span>
                       </>
                     ) : st === 'ready' ? (
                       <>
-                        <CheckCircle2 className="w-3 h-3 text-[#58A6FF] shrink-0" />
+                        <CheckCircle2 className="w-3 h-3 text-[#5E6AD2] shrink-0" />
                         Ready
                       </>
                     ) : st === 'away' ? (
@@ -89,7 +89,7 @@ export function RoomBoard({
           );
         })}
       </div>
-      <div className="px-3.5 py-2 bg-[#08090A]/60 border-t border-[#21262D] text-[10px] text-[#8A8F98]">
+      <div className="px-3.5 py-2 bg-[#08090A]/60 border-t border-[#18191A] text-[10px] text-[#8A8F98]">
         Opt-in cam/audio stage only • private quiz answers never shared.
       </div>
     </div>

@@ -79,6 +79,7 @@ export async function POST(req: Request) {
 
       const structured = extractJsonBlock<{
         summary?: string;
+        classExplanation?: string;
         separatedQuestions?: Array<Partial<SeparatedQuestionItem>>;
         tasks?: Array<{
           title?: string;
@@ -119,12 +120,18 @@ export async function POST(req: Request) {
         .slice(0, 12);
 
       if (questions.length > 0 || tasks.length > 0) {
+        const finalQuestions =
+          questions.length > 0 ? questions : craftOrderedAiStyleQuestionsLocally(safeText, safeTitle);
+        const classExplanation =
+          typeof structured?.classExplanation === 'string' && structured.classExplanation.trim().length > 12
+            ? structured.classExplanation.trim()
+            : `Today we are covering ${safeTitle}. ${String(structured?.summary || '')} Let us step through ${finalQuestions[0]?.topic ?? safeTitle} first and check your understanding.`;
         return apiSuccess(
           {
             mode: 'live_sarvam' as const,
             summary: String(structured?.summary || `Analyzed ${safeTitle} with Sarvam AI.`),
-            separatedQuestions:
-              questions.length > 0 ? questions : craftOrderedAiStyleQuestionsLocally(safeText, safeTitle),
+            classExplanation,
+            separatedQuestions: finalQuestions,
             tasks:
               tasks.length > 0
                 ? tasks
@@ -174,6 +181,7 @@ export async function POST(req: Request) {
     {
       mode: 'practice_demo' as const,
       summary: `Analyzed "${safeTitle}" and generated ${orderedQuestions.length} ordered practice question(s).`,
+      classExplanation: `Let's walk through "${safeTitle}" in class: ${sentences.slice(0, 2).join('. ') || safeText.slice(0, 240)}. Focus on ${orderedQuestions[0]?.topic ?? safeTitle} first, then verify yourself with Question 1.`,
       separatedQuestions: orderedQuestions,
       tasks:
         localTasks.length > 0

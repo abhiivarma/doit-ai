@@ -8,8 +8,7 @@ import { AppShell } from '@/components/ui/AppShell';
 import { Button } from '@/components/ui/Button';
 import { useApp } from '@/components/providers/AppProvider';
 import { db, GUEST_OWNER_ID, seedChemistryDemo, seedPythonTemplate } from '@/lib/local/db';
-import { extractMaterialLocally } from '@/features/learning/extract';
-import { extractTranscriptFromMediaFile } from '@/features/learning/videoExtract';
+import { readDocumentWithSarvamOrLocal } from '@/features/learning/docReader';
 import { chunkExtractedPages } from '@/features/learning/chunk';
 import { buildDatedExamTimetable } from '@/features/learning/planner';
 import type { SeparatedQuestionItem } from '@/features/learning/questionSplit';
@@ -282,76 +281,30 @@ export default function CoursesIndexPage() {
     }
 
     setExtracting(true);
-    setExtractNote('Analyzing uploaded media & extracting content...');
+    setExtractNote('Reading uploaded material with Sarvam Document Reader...');
     try {
-      if (file.type.startsWith('video/') || file.type.startsWith('audio/')) {
-        setExtractNote('Decoding video/audio via Sarvam AI, separating questions & auto-submitting...');
-        const mediaRes = await extractTranscriptFromMediaFile(file, {
-          language: profile?.language ?? 'en-IN',
-          cloudOcrEnabled: capabilities.cloudOcrEnabled,
-          liveSarvamReady: capabilities.liveSarvamReady,
-        });
-        if (mediaRes.ok && mediaRes.text.trim()) {
-          setSyllabusText(mediaRes.text);
-          setExtractNote(mediaRes.note);
-          await submitStructuredCourse({
-            cleanTitle: derivedTitle,
-            rawContent: mediaRes.text,
-            fileName: file.name,
-            mimeType: file.type,
-          });
-          return;
-        }
-        setExtractNote(mediaRes.note);
-        return;
-      }
-
-      const localRes = await extractMaterialLocally(file);
-      if (localRes.ok && localRes.pages.length > 0) {
-        const joined = localRes.pages.map((p) => `[Page ${p.page}]\n${p.text}`).join('\n\n');
+      const readRes = await readDocumentWithSarvamOrLocal(file, {
+        preferSarvamReader: true,
+        cloudOcrEnabled: capabilities.cloudOcrEnabled,
+        liveSarvamReady: capabilities.liveSarvamReady,
+        language: profile?.language ?? 'en-IN',
+      });
+      if (readRes.ok && readRes.pages.length > 0) {
+        const joined = readRes.pages.map((p) => `[Page ${p.page}]\n${p.text}`).join('\n\n');
         setSyllabusText(joined);
-        setExtractNote(`Extracted ${localRes.pages.length} page(s). Auto-separating questions & submitting...`);
+        setExtractNote(
+          `${readRes.usedSarvamDocAi ? 'Sarvam Document Reader parsed' : 'Extracted'} ${readRes.pages.length} page(s). Analyzing & submitting...`
+        );
         await submitStructuredCourse({
           cleanTitle: derivedTitle,
           rawContent: joined,
           fileName: file.name,
           mimeType: file.type || 'application/pdf',
+          isImageUpload: file.type.startsWith('image/') || readRes.usedSarvamDocAi,
         });
         return;
       }
-
-      if (localRes.isImage || file.type === 'application/pdf') {
-        if (capabilities.cloudOcrEnabled && capabilities.liveSarvamReady) {
-          setExtractNote('Scanning image with Sarvam Document AI...');
-          const fd = new FormData();
-          fd.append('file', file);
-          fd.append('confirmCloudOcr', 'true');
-          const ocrRes = await fetch('/api/materials/extract', { method: 'POST', body: fd });
-          const ocrJson = (await ocrRes.json()) as {
-            ok: boolean;
-            data?: { pages: Array<{ page: number; text: string }> };
-            error?: { message: string };
-          };
-          if (ocrJson.ok && ocrJson.data?.pages?.length) {
-            const joined = ocrJson.data.pages.map((p) => p.text).join('\n\n');
-            setSyllabusText(joined);
-            setExtractNote(`Scanned ${ocrJson.data.pages.length} page(s) via Sarvam Vision OCR! Auto-submitting...`);
-            await submitStructuredCourse({
-              cleanTitle: derivedTitle,
-              rawContent: joined,
-              fileName: file.name,
-              mimeType: file.type,
-              isImageUpload: true,
-            });
-            return;
-          }
-          setExtractNote(ocrJson.error?.message ?? 'Type or paste key chapter headings from your image below.');
-        } else {
-          setExtractNote('Image preview attached! Paste key chapter headings from the image below to build your plan.');
-        }
-      } else {
-        setExtractNote(localRes.reason ?? 'Could not parse file automatically — paste headings below.');
-      }
+      setExtractNote(readRes.note ?? 'Could not parse file automatically — paste headings below.');
     } finally {
       setExtracting(false);
     }
@@ -393,25 +346,25 @@ export default function CoursesIndexPage() {
         {/* Direct Image / Syllabus -> Course Creator Method (GitHub Dark aesthetic) */}
         <form
           onSubmit={handleCreateCourseFromUpload}
-          className="rounded-[12px] bg-[#0D1117] border border-[#30363D] p-5 space-y-4"
+          className="rounded-[12px] bg-[#0F1011] border border-[#23252A] p-5 space-y-4"
         >
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div>
-              <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#3FB950]">
+              <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#27A644]">
                 <Sparkles className="w-3.5 h-3.5" />
                 Direct Method • Image / PDF / Notes to Course
               </span>
-              <h2 className="font-heading text-base font-semibold text-[#F0F6FC] mt-0.5">
+              <h2 className="font-heading text-base font-semibold text-[#F7F8F8] mt-0.5">
                 Upload your syllabus image or study sheet to create a structured course
               </h2>
             </div>
 
-            <label className="inline-flex items-center gap-2 px-3.5 py-2 rounded-[8px] bg-[#161B22] border border-[#30363D] hover:border-[#8DD6FF] text-xs font-medium text-[#8DD6FF] cursor-pointer transition">
+            <label className="inline-flex items-center gap-2 px-3.5 py-2 rounded-[8px] bg-[#141516] border border-[#23252A] hover:border-[#D0D6E0] text-xs font-medium text-[#D0D6E0] cursor-pointer transition">
               {extracting ? <Loader2 className="w-4 h-4 animate-spin" /> : <ImagePlus className="w-4 h-4" />}
               Upload Video / Image / PDF / TXT (Auto-Analyze)
               <input
                 type="file"
-                accept="video/*,audio/*,image/*,.pdf,.txt,.md"
+                accept="video/*,audio/*,image/*,.pdf,.docx,.zip,.tif,.tiff,.txt,.md"
                 className="hidden"
                 onChange={handleSyllabusUpload}
               />
@@ -419,25 +372,25 @@ export default function CoursesIndexPage() {
           </div>
 
           <div className="grid sm:grid-cols-2 lg:grid-cols-4 gap-4">
-            <label className="block text-xs font-medium text-[#F0F6FC]">
+            <label className="block text-xs font-medium text-[#F7F8F8]">
               Course Title
               <input
                 value={courseTitle}
                 onChange={(e) => setCourseTitle(e.target.value)}
                 placeholder="e.g., Physics Optics / Organic Chemistry / React Hooks"
-                className="mt-1.5 w-full rounded-[8px] bg-[#08090A] border border-[#30363D] px-3 py-2 text-sm text-[#F0F6FC] placeholder:text-[#62666D]"
+                className="mt-1.5 w-full rounded-[8px] bg-[#08090A] border border-[#23252A] px-3 py-2 text-sm text-[#F7F8F8] placeholder:text-[#62666D]"
               />
             </label>
-            <label className="block text-xs font-medium text-[#F0F6FC]">
+            <label className="block text-xs font-medium text-[#F7F8F8]">
               Exam Target Date
               <input
                 type="date"
                 value={examDate}
                 onChange={(e) => setExamDate(e.target.value)}
-                className="mt-1.5 w-full rounded-[8px] bg-[#08090A] border border-[#30363D] px-3 py-2 text-sm text-[#F0F6FC] font-timer"
+                className="mt-1.5 w-full rounded-[8px] bg-[#08090A] border border-[#23252A] px-3 py-2 text-sm text-[#F7F8F8] font-timer"
               />
             </label>
-            <label className="block text-xs font-medium text-[#F0F6FC]">
+            <label className="block text-xs font-medium text-[#F7F8F8]">
               Exam Time &amp; Daily Slot
               <div className="mt-1.5 grid grid-cols-2 gap-2">
                 <input
@@ -445,18 +398,18 @@ export default function CoursesIndexPage() {
                   value={examTime}
                   onChange={(e) => setExamTime(e.target.value)}
                   title="Exam Start Time"
-                  className="w-full rounded-[8px] bg-[#08090A] border border-[#30363D] px-2.5 py-2 text-sm text-[#F0F6FC] font-timer"
+                  className="w-full rounded-[8px] bg-[#08090A] border border-[#23252A] px-2.5 py-2 text-sm text-[#F7F8F8] font-timer"
                 />
                 <input
                   type="time"
                   value={preferredStartTime}
                   onChange={(e) => setPreferredStartTime(e.target.value)}
                   title="Daily Study Start Time"
-                  className="w-full rounded-[8px] bg-[#08090A] border border-[#30363D] px-2.5 py-2 text-sm text-[#F0F6FC] font-timer"
+                  className="w-full rounded-[8px] bg-[#08090A] border border-[#23252A] px-2.5 py-2 text-sm text-[#F7F8F8] font-timer"
                 />
               </div>
             </label>
-            <label className="block text-xs font-medium text-[#F0F6FC]">
+            <label className="block text-xs font-medium text-[#F7F8F8]">
               Daily Study Budget (minutes)
               <input
                 type="number"
@@ -464,25 +417,25 @@ export default function CoursesIndexPage() {
                 max={480}
                 value={dailyMinutes}
                 onChange={(e) => setDailyMinutes(Number(e.target.value))}
-                className="mt-1.5 w-full rounded-[8px] bg-[#08090A] border border-[#30363D] px-3 py-2 text-sm text-[#F0F6FC] font-timer"
+                className="mt-1.5 w-full rounded-[8px] bg-[#08090A] border border-[#23252A] px-3 py-2 text-sm text-[#F7F8F8] font-timer"
               />
             </label>
           </div>
 
           {extractNote && (
-            <p className="text-xs text-[#3FB950]">{extractNote}</p>
+            <p className="text-xs text-[#27A644]">{extractNote}</p>
           )}
 
           <div className={imagePreviewUrl ? 'grid md:grid-cols-[240px_1fr] gap-4 items-start' : ''}>
             {imagePreviewUrl && (
-              <div className="rounded-[8px] bg-[#08090A] border border-[#30363D] p-2 space-y-1.5">
+              <div className="rounded-[8px] bg-[#08090A] border border-[#23252A] p-2 space-y-1.5">
                 {/* eslint-disable-next-line @next/next/no-img-element */}
                 <img
                   src={imagePreviewUrl}
                   alt="Uploaded course syllabus"
                   className="w-full h-40 object-contain rounded"
                 />
-                <p className="text-[11px] text-[#9198A1] truncate">{uploadedFileName}</p>
+                <p className="text-[11px] text-[#8A8F98] truncate">{uploadedFileName}</p>
               </div>
             )}
 
@@ -491,7 +444,7 @@ export default function CoursesIndexPage() {
               onChange={(e) => setSyllabusText(e.target.value)}
               rows={4}
               placeholder="Extracted image text appears here automatically (or type/paste topics, chapters, and subtopics directly)..."
-              className="w-full rounded-[8px] bg-[#08090A] border border-[#30363D] p-3 text-sm text-[#F0F6FC] placeholder:text-[#62666D]"
+              className="w-full rounded-[8px] bg-[#08090A] border border-[#23252A] p-3 text-sm text-[#F7F8F8] placeholder:text-[#62666D]"
             />
           </div>
 
@@ -511,27 +464,27 @@ export default function CoursesIndexPage() {
             return (
               <div
                 key={course.id}
-                className="rounded-[12px] bg-[#0D1117] border border-[#30363D] p-5 flex flex-col justify-between gap-4 hover:border-[#8B949E]/50 transition"
+                className="rounded-[12px] bg-[#0F1011] border border-[#23252A] p-5 flex flex-col justify-between gap-4 hover:border-[#8B949E]/50 transition"
               >
                 <div className="space-y-2">
                   <div className="flex items-center justify-between gap-2">
-                    <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#8DD6FF]">
+                    <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#D0D6E0]">
                       <BookOpen className="w-3.5 h-3.5" />
                       {course.category.toUpperCase()}
                     </span>
                     {course.isDemoFixture && (
-                      <span className="text-[11px] px-2 py-0.5 rounded-full bg-[#161B22] border border-[#30363D] text-[#9198A1]">
+                      <span className="text-[11px] px-2 py-0.5 rounded-full bg-[#141516] border border-[#23252A] text-[#8A8F98]">
                         Editable Demo
                       </span>
                     )}
                   </div>
-                  <h2 className="font-heading text-lg font-semibold text-[#F0F6FC]">{course.title}</h2>
-                  <p className="text-xs text-[#9198A1] leading-relaxed">{course.goal}</p>
+                  <h2 className="font-heading text-lg font-semibold text-[#F7F8F8]">{course.title}</h2>
+                  <p className="text-xs text-[#8A8F98] leading-relaxed">{course.goal}</p>
                 </div>
 
-                <div className="space-y-3 pt-2 border-t border-[#21262D]">
-                  <div className="flex items-center justify-between text-xs text-[#9198A1]">
-                    <span className="inline-flex items-center gap-1 text-[#3FB950]">
+                <div className="space-y-3 pt-2 border-t border-[#18191A]">
+                  <div className="flex items-center justify-between text-xs text-[#8A8F98]">
+                    <span className="inline-flex items-center gap-1 text-[#27A644]">
                       <CheckCircle2 className="w-3.5 h-3.5" />
                       {done}/{cTasks.length} completed
                     </span>

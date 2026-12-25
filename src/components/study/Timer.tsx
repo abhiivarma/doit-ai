@@ -30,13 +30,13 @@ export function StudyTimerDisplay({
 
   const stateBadge =
     state === 'focusing'
-      ? { label: 'Focusing', color: 'text-[#3FB950] bg-[#238636]/18 border-[#3FB950]/40' }
+      ? { label: 'Focusing', color: 'text-[#27A644] bg-[#27A644]/18 border-[#27A644]/40' }
       : state === 'checking'
         ? { label: 'Checking presence', color: 'text-[#F0B45C] bg-[#D29922]/15 border-[#D29922]/35' }
         : state === 'paused'
           ? { label: 'Paused', color: 'text-[#FF7B72] bg-[#F85149]/12 border-[#F85149]/35' }
           : state === 'break'
-            ? { label: 'On break', color: 'text-[#8DD6FF] bg-[#58A6FF]/15 border-[#58A6FF]/35' }
+            ? { label: 'On break', color: 'text-[#D0D6E0] bg-[#5E6AD2]/15 border-[#5E6AD2]/35' }
             : { label: 'Ready', color: 'text-[#8A8F98] bg-[#141516] border-[#23252A]' };
 
   return (

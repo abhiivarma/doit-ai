@@ -165,15 +165,15 @@ export default function TodayPage() {
   return (
     <AppShell>
       <div className="space-y-6">
-        {/* Personalized Linear Header */}
+        {/* Primary Linear Header */}
         <div className="flex flex-wrap items-center justify-between gap-4">
           <div>
-            <h1 className="font-heading text-2xl sm:text-3xl font-semibold text-[#F7F8F8]">
+            <h1 className="font-heading text-2xl sm:text-3xl font-semibold tracking-[-0.025em] text-[#F7F8F8]">
               {profile?.displayName ? `Ready, ${profile.displayName}?` : "Today's Study Focus"}
             </h1>
             <p className="text-sm text-[#8A8F98] mt-1">
               {activeCourse?.title ?? 'AP Intermediate Chemistry practice'} • Available today:{' '}
-              <span className="font-timer text-[#3FB950] font-semibold">{todayBudget} min</span>
+              <span className="font-timer text-[#F7F8F8] font-medium">{todayBudget} min</span>
             </p>
           </div>
 
@@ -183,8 +183,8 @@ export default function TodayPage() {
               onClick={() => setEmergencyMode((m) => !m)}
               className={`inline-flex items-center gap-1.5 px-3 py-2 rounded-[8px] border text-xs font-medium min-h-[38px] transition ${
                 emergencyMode
-                  ? 'bg-[#D29922]/15 border-[#D29922]/45 text-[#F0B45C]'
-                  : 'bg-[#0F1011] border-[#23252A] text-[#8A8F98] hover:text-[#F7F8F8]'
+                  ? 'bg-[#D29922]/12 border-[#D29922]/40 text-[#F0B45C]'
+                  : 'bg-[#0F1011] border-[#23252A] text-[#8A8F98] hover:text-[#F7F8F8] hover:border-[#34343A]'
               }`}
             >
               <Flame className="w-3.5 h-3.5" />
@@ -201,7 +201,7 @@ export default function TodayPage() {
 
         {/* Capacity Warning Banner */}
         {packed.capacityWarning && (
-          <div className="rounded-[10px] bg-[#D29922]/10 border border-[#D29922]/35 px-4 py-2.5 flex flex-wrap items-center justify-between gap-3 text-xs text-[#F0B45C]">
+          <div className="rounded-[8px] bg-[#D29922]/8 border border-[#D29922]/30 px-4 py-2.5 flex flex-wrap items-center justify-between gap-3 text-xs text-[#F0B45C]">
             <div className="flex items-center gap-2">
               <AlertTriangle className="w-4 h-4 shrink-0" />
               <span>{packed.capacityWarning}</span>
@@ -214,14 +214,14 @@ export default function TodayPage() {
 
         {/* Undo Skip Banner */}
         {lastSkipped && (
-          <div className="rounded-[10px] bg-[#141516] border border-[#23252A] px-4 py-2.5 flex items-center justify-between text-xs">
+          <div className="rounded-[8px] bg-[#141516] border border-[#23252A] px-4 py-2.5 flex items-center justify-between text-xs">
             <span className="text-[#8A8F98]">
               Skipped <strong className="text-[#F7F8F8]">{lastSkipped.title}</strong>
             </span>
             <button
               type="button"
               onClick={handleUndoSkip}
-              className="inline-flex items-center gap-1 text-[#8DD6FF] font-semibold hover:underline"
+              className="inline-flex items-center gap-1 text-[#F7F8F8] font-medium hover:underline"
             >
               <Undo2 className="w-3.5 h-3.5" />
               Undo Skip
@@ -230,30 +230,31 @@ export default function TodayPage() {
         )}
 
         <div className="grid lg:grid-cols-[1.45fr_0.9fr] gap-6 items-start">
-          {/* Primary Column: Dominant Next Action + GitHub Dark Study Plan */}
-          <div className="space-y-6 min-w-0">
+          {/* Primary Column: Dominant Next Action + Linear Issue-List Study Queue */}
+          <div className="space-y-5 min-w-0">
             {nextTask ? (
               <section
                 aria-label="Primary next study task"
-                className="rounded-[14px] bg-[#0F1011] border border-[#23252A] p-4 sm:p-6 space-y-5 overflow-hidden"
+                className="rounded-[12px] bg-[#0F1011] border border-[#23252A] p-4 sm:p-6 space-y-5 overflow-hidden"
               >
                 <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
                   <div className="space-y-2 flex-1 min-w-0">
                     <div className="flex flex-wrap items-center gap-2">
-                      <span className="text-[11px] font-semibold uppercase tracking-wider px-2.5 py-0.5 rounded-full bg-[#238636]/20 text-[#3FB950] border border-[#3FB950]/40">
+                      <span className="inline-flex items-center gap-1.5 text-[11px] font-medium px-2.5 py-0.5 rounded-full bg-[#141516] text-[#F7F8F8] border border-[#23252A]">
+                        <span className="w-1.5 h-1.5 rounded-full bg-[#27A644]" />
                         Recommended Next
                       </span>
-                      <span className="text-xs text-[#8DD6FF] font-medium">
+                      <span className="text-xs text-[#8A8F98] font-medium">
                         {packed.rationaleByTaskId[nextTask.id] ?? 'Next sequential step'}
                       </span>
                     </div>
-                    <h2 className="font-heading text-xl sm:text-2xl font-semibold text-[#F7F8F8]">
+                    <h2 className="font-heading text-xl sm:text-2xl font-semibold tracking-[-0.02em] text-[#F7F8F8]">
                       {nextTask.title}
                     </h2>
                     <p className="text-sm text-[#8A8F98] leading-relaxed">{nextTask.objective}</p>
                     <div className="flex flex-wrap items-center gap-3 pt-1 text-xs text-[#8A8F98]">
-                      <span className="inline-flex items-center gap-1 font-timer text-[#F7F8F8]">
-                        <Clock className="w-3.5 h-3.5 text-[#3FB950]" />
+                      <span className="inline-flex items-center gap-1 font-timer text-[#D0D6E0]">
+                        <Clock className="w-3.5 h-3.5 text-[#8A8F98]" />
                         {nextTask.plannedMinutes} min
                       </span>
                       <span>•</span>
@@ -275,7 +276,7 @@ export default function TodayPage() {
                   </div>
                 </div>
 
-                <div className="flex flex-wrap items-center gap-3 pt-1">
+                <div className="flex flex-wrap items-center gap-2.5 pt-1">
                   <Link href={`/study/${nextTask.id}`} data-testid="start-studying-btn">
                     <Button variant="mint" size="lg">
                       <Play className="w-4 h-4 fill-current" />
@@ -290,12 +291,12 @@ export default function TodayPage() {
                 </div>
               </section>
             ) : (
-              <section className="rounded-[14px] bg-[#0D1117] border border-[#3FB950]/40 p-6 text-center space-y-3">
-                <CheckCircle2 className="w-8 h-8 text-[#3FB950] mx-auto" />
-                <h2 className="font-heading text-xl font-semibold text-[#F0F6FC]">
+              <section className="rounded-[12px] bg-[#0F1011] border border-[#23252A] p-6 text-center space-y-3">
+                <CheckCircle2 className="w-8 h-8 text-[#27A644] mx-auto" />
+                <h2 className="font-heading text-xl font-semibold text-[#F7F8F8]">
                   All Planned Tasks Completed!
                 </h2>
-                <p className="text-sm text-[#9198A1]">
+                <p className="text-sm text-[#8A8F98]">
                   Great consistency. Practice a due spaced review, upload a new course image/syllabus, or visit Rewards.
                 </p>
                 <div className="flex justify-center gap-3 pt-2">
@@ -309,25 +310,25 @@ export default function TodayPage() {
               </section>
             )}
 
-            {/* GitHub Dark Styled Today's Study Plan Queue */}
-            <section className="rounded-[12px] bg-[#0D1117] border border-[#30363D] overflow-hidden">
-              <div className="px-4 py-3 bg-[#161B22] border-b border-[#30363D] flex items-center justify-between">
-                <h2 className="font-heading text-sm font-semibold text-[#F0F6FC]">
+            {/* Linear-Styled Study Queue */}
+            <section className="rounded-[12px] bg-[#0F1011] border border-[#23252A] overflow-hidden">
+              <div className="px-4 py-3 bg-[#141516] border-b border-[#23252A] flex items-center justify-between">
+                <h2 className="font-heading text-sm font-medium text-[#F7F8F8]">
                   Today&apos;s Path ({packed.plannedMinutesToday}/{todayBudget}m allocated)
                 </h2>
-                <Link href="/roadmap" className="text-xs text-[#8DD6FF] hover:underline font-medium">
+                <Link href="/roadmap" className="text-xs text-[#8A8F98] hover:text-[#F7F8F8] font-medium transition">
                   Full roadmap →
                 </Link>
               </div>
 
-              <div className="divide-y divide-[#21262D]">
+              <div className="divide-y divide-[#23252A]">
                 {tasks.map((task) => {
                   const isDone = task.status === 'completed';
                   const isSkipped = task.status === 'skipped';
                   return (
                     <div
                       key={task.id}
-                      className={`px-4 py-3.5 flex flex-wrap items-center justify-between gap-3 transition hover:bg-[#161B22]/60 ${
+                      className={`px-4 py-3.5 flex flex-wrap items-center justify-between gap-3 transition hover:bg-[#141516] ${
                         isDone ? 'opacity-80' : isSkipped ? 'opacity-55' : ''
                       }`}
                     >
@@ -335,18 +336,18 @@ export default function TodayPage() {
                         <div className="flex items-center gap-2.5">
                           <span
                             className={`w-2 h-2 rounded-full shrink-0 ${
-                              isDone ? 'bg-[#3FB950]' : isSkipped ? 'bg-[#62666D]' : 'bg-[#58A6FF]'
+                              isDone ? 'bg-[#27A644]' : isSkipped ? 'bg-[#62666D]' : 'bg-[#5E6AD2]'
                             }`}
                           />
-                          <span className="font-timer text-xs font-semibold text-[#8DD6FF]">
+                          <span className="font-timer text-xs font-medium text-[#8A8F98]">
                             {task.plannedMinutes}m
                           </span>
-                          <p className="text-sm font-medium text-[#F0F6FC] truncate">{task.title}</p>
+                          <p className="text-sm font-medium text-[#F7F8F8] truncate">{task.title}</p>
                           {task.isBossChallenge && (
                             <Swords className="w-3.5 h-3.5 text-[#E3B341] shrink-0" />
                           )}
                         </div>
-                        <p className="text-xs text-[#9198A1] truncate pl-4.5">
+                        <p className="text-xs text-[#8A8F98] truncate pl-4.5">
                           {isDone
                             ? `Verified (${task.lastRecallAccuracy ?? 100}% • ${task.lastVerificationMode ?? 'demo'})`
                             : isSkipped
@@ -362,7 +363,7 @@ export default function TodayPage() {
                               type="button"
                               onClick={() => moveTask(task, -1)}
                               aria-label="Move task earlier"
-                              className="p-1.5 rounded-[6px] bg-[#161B22] border border-[#30363D] text-[#8A8F98] hover:text-[#F0F6FC]"
+                              className="p-1.5 rounded-[6px] bg-[#141516] border border-[#23252A] text-[#8A8F98] hover:text-[#F7F8F8] hover:border-[#34343A]"
                             >
                               <ArrowUp className="w-3.5 h-3.5" />
                             </button>
@@ -370,7 +371,7 @@ export default function TodayPage() {
                               type="button"
                               onClick={() => moveTask(task, 1)}
                               aria-label="Move task later"
-                              className="p-1.5 rounded-[6px] bg-[#161B22] border border-[#30363D] text-[#8A8F98] hover:text-[#F0F6FC]"
+                              className="p-1.5 rounded-[6px] bg-[#141516] border border-[#23252A] text-[#8A8F98] hover:text-[#F7F8F8] hover:border-[#34343A]"
                             >
                               <ArrowDown className="w-3.5 h-3.5" />
                             </button>
@@ -378,7 +379,7 @@ export default function TodayPage() {
                               type="button"
                               onClick={() => handleSplit(task)}
                               title="Split oversized task"
-                              className="p-1.5 rounded-[6px] bg-[#161B22] border border-[#30363D] text-[#8A8F98] hover:text-[#8DD6FF]"
+                              className="p-1.5 rounded-[6px] bg-[#141516] border border-[#23252A] text-[#8A8F98] hover:text-[#F7F8F8] hover:border-[#34343A]"
                             >
                               <Scissors className="w-3.5 h-3.5" />
                             </button>
@@ -386,7 +387,7 @@ export default function TodayPage() {
                               type="button"
                               onClick={() => handleSkip(task)}
                               title="Skip with reason"
-                              className="p-1.5 rounded-[6px] bg-[#161B22] border border-[#30363D] text-[#8A8F98] hover:text-[#F0B45C]"
+                              className="p-1.5 rounded-[6px] bg-[#141516] border border-[#23252A] text-[#8A8F98] hover:text-[#F0B45C] hover:border-[#34343A]"
                             >
                               <SkipForward className="w-3.5 h-3.5" />
                             </button>
@@ -396,8 +397,8 @@ export default function TodayPage() {
                           href={`/study/${task.id}`}
                           className={`px-3 py-1.5 rounded-[6px] text-xs font-medium border transition ${
                             isDone
-                              ? 'bg-[#21262D] text-[#F0F6FC] border-[#30363D] hover:bg-[#30363D]'
-                              : 'bg-[#238636] text-white border-[#3FB950]/45 hover:bg-[#2EA043]'
+                              ? 'bg-[#141516] text-[#D0D6E0] border-[#23252A] hover:bg-[#18191A]'
+                              : 'bg-[#F7F8F8] text-[#08090A] border-white/80 hover:bg-[#FFFFFF]'
                           }`}
                         >
                           {isDone ? 'Review' : 'Start'}
@@ -409,7 +410,7 @@ export default function TodayPage() {
               </div>
 
               {skippedTasks.length > 0 && (
-                <div className="px-4 py-2.5 bg-[#161B22] border-t border-[#30363D] text-xs text-[#9198A1] flex items-center justify-between">
+                <div className="px-4 py-2.5 bg-[#141516] border-t border-[#23252A] text-xs text-[#8A8F98] flex items-center justify-between">
                   <span>{skippedTasks.length} topic(s) in Backlog Recovery</span>
                   <button
                     type="button"
@@ -419,7 +420,7 @@ export default function TodayPage() {
                       );
                       await loadWorkspace();
                     }}
-                    className="text-[#8DD6FF] font-medium hover:underline"
+                    className="text-[#F7F8F8] font-medium hover:underline"
                   >
                     Restore all to active plan
                   </button>
@@ -432,7 +433,7 @@ export default function TodayPage() {
           <div className="space-y-4 min-w-0">
             <div className="rounded-[12px] bg-[#0F1011] border border-[#23252A] p-5 flex items-center justify-between gap-4">
               <div>
-                <p className="text-xs font-semibold uppercase tracking-wider text-[#8A8F98]">
+                <p className="text-[11px] font-medium uppercase tracking-[0.04em] text-[#8A8F98]">
                   Course Completion
                 </p>
                 <p className="font-heading text-lg font-semibold text-[#F7F8F8] mt-1">
@@ -442,16 +443,16 @@ export default function TodayPage() {
                   Time spent and verified recall tracked separately
                 </p>
               </div>
-              <ProgressRing value={completionPct} size={62} color="#3FB950" trackColor="#23252A" />
+              <ProgressRing value={completionPct} size={62} color="#27A644" trackColor="#23252A" />
             </div>
 
             <div className="rounded-[12px] bg-[#0F1011] border border-[#23252A] p-5 space-y-3">
               <div className="flex items-center justify-between">
-                <h2 className="font-heading text-sm font-semibold text-[#F7F8F8] flex items-center gap-2">
-                  <CalendarClock className="w-4 h-4 text-[#8DD6FF]" />
+                <h2 className="font-heading text-sm font-medium text-[#F7F8F8] flex items-center gap-2">
+                  <CalendarClock className="w-4 h-4 text-[#8A8F98]" />
                   Upcoming Spaced Reviews
                 </h2>
-                <span className="font-timer text-xs text-[#8DD6FF]">{dueReviews.length} open</span>
+                <span className="font-timer text-xs text-[#8A8F98]">{dueReviews.length} open</span>
               </div>
               {dueReviews.length === 0 ? (
                 <p className="text-xs text-[#8A8F98]">
@@ -477,11 +478,11 @@ export default function TodayPage() {
 
             <div className="rounded-[12px] bg-[#0F1011] border border-[#23252A] p-5 space-y-3">
               <div className="flex items-center justify-between">
-                <h2 className="font-heading text-sm font-semibold text-[#F7F8F8] flex items-center gap-2">
-                  <Sparkles className="w-4 h-4 text-[#E3B341]" />
+                <h2 className="font-heading text-sm font-medium text-[#F7F8F8] flex items-center gap-2">
+                  <Sparkles className="w-4 h-4 text-[#5E6AD2]" />
                   Daily Challenges
                 </h2>
-                <Link href="/challenges" className="text-xs text-[#8DD6FF] hover:underline">
+                <Link href="/challenges" className="text-xs text-[#8A8F98] hover:text-[#F7F8F8]">
                   All challenges
                 </Link>
               </div>
@@ -489,17 +490,17 @@ export default function TodayPage() {
                 {challenges.map((ch) => (
                   <div key={ch.id} className="space-y-1">
                     <div className="flex justify-between text-xs">
-                      <span className={ch.completed ? 'text-[#3FB950] font-medium' : 'text-[#F7F8F8]'}>
+                      <span className={ch.completed ? 'text-[#27A644] font-medium' : 'text-[#D0D6E0]'}>
                         {ch.title}
                       </span>
-                      <span className="font-timer text-[#E3B341]">+{ch.coinReward} coins</span>
+                      <span className="font-timer text-[#8A8F98]">+{ch.coinReward} coins</span>
                     </div>
-                    <div className="h-1.5 rounded-full bg-[#141516] border border-[#23252A]/70 overflow-hidden">
+                    <div className="h-1.5 rounded-full bg-[#141516] border border-[#23252A]/80 overflow-hidden">
                       <div
                         className="h-full rounded-full transition-all"
                         style={{
                           width: `${Math.min(100, Math.round((ch.current / ch.target) * 100))}%`,
-                          backgroundColor: ch.completed ? '#3FB950' : '#58A6FF',
+                          backgroundColor: ch.completed ? '#27A644' : '#5E6AD2',
                         }}
                       />
                     </div>

@@ -97,7 +97,7 @@ export default function CalendarPage() {
       <div className="space-y-6">
         <header className="flex flex-wrap items-start justify-between gap-4">
           <div>
-            <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#8DD6FF]">
+            <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#D0D6E0]">
               <Calendar className="w-3.5 h-3.5" />
               AI Timetable &amp; Spaced Revision Queue
             </span>
@@ -138,14 +138,14 @@ export default function CalendarPage() {
         </header>
 
         {/* Dated Auto-Scheduled Exam Timetable */}
-        <section className="rounded-[12px] bg-[#0D1117] border border-[#30363D] p-5 space-y-4">
+        <section className="rounded-[12px] bg-[#0F1011] border border-[#23252A] p-5 space-y-4">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div>
-              <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#3FB950]">
+              <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#27A644]">
                 <Sparkles className="w-3.5 h-3.5" />
                 {timetable.remainingLabel}
               </span>
-              <h2 className="font-heading text-base font-semibold text-[#F0F6FC] mt-0.5">
+              <h2 className="font-heading text-base font-semibold text-[#F7F8F8] mt-0.5">
                 {timetable.courseTitle} — Day-by-Day Schedule ({timetable.studyDaysCount} study + {timetable.revisionReserveDays} revision reserve day(s))
               </h2>
             </div>
@@ -162,19 +162,19 @@ export default function CalendarPage() {
                 key={day.dateIso}
                 className={`rounded-[10px] border p-3.5 space-y-2.5 ${
                   day.isRevisionDay
-                    ? 'bg-[#161B22] border-[#E3B341]/45'
-                    : 'bg-[#161B22]/75 border-[#30363D]'
+                    ? 'bg-[#141516] border-[#E3B341]/45'
+                    : 'bg-[#141516]/75 border-[#23252A]'
                 }`}
               >
                 <div className="flex items-center justify-between gap-2 text-xs">
-                  <span className="font-semibold text-[#F0F6FC]">
+                  <span className="font-semibold text-[#F7F8F8]">
                     Day {day.dayNumber} • {day.dayLabel}
                   </span>
                   <span
                     className={`px-2 py-0.5 rounded-full text-[10px] font-medium ${
                       day.isRevisionDay
                         ? 'bg-[#E3B341]/15 text-[#E3B341]'
-                        : 'bg-[#238636]/20 text-[#3FB950]'
+                        : 'bg-[#27A644]/20 text-[#27A644]'
                     }`}
                   >
                     {day.isRevisionDay ? 'Revision Reserve' : `${day.totalMinutes}m`}
@@ -185,13 +185,13 @@ export default function CalendarPage() {
                   {day.slots.map((slot) => (
                     <div
                       key={slot.slotId}
-                      className="rounded-[7px] bg-[#0D1117] border border-[#21262D] px-2.5 py-2 text-xs flex items-center justify-between gap-2"
+                      className="rounded-[7px] bg-[#0F1011] border border-[#18191A] px-2.5 py-2 text-xs flex items-center justify-between gap-2"
                     >
                       <div className="min-w-0">
-                        <p className="font-timer text-[11px] text-[#8DD6FF]">
+                        <p className="font-timer text-[11px] text-[#D0D6E0]">
                           {slot.startTime}–{slot.endTime} ({slot.plannedMinutes}m)
                         </p>
-                        <p className="text-[#F0F6FC] font-medium truncate">{slot.title}</p>
+                        <p className="text-[#F7F8F8] font-medium truncate">{slot.title}</p>
                       </div>
                       {slot.taskId && (
                         <Link href={`/study/${slot.taskId}`} className="shrink-0">
@@ -236,20 +236,20 @@ export default function CalendarPage() {
         )}
 
         <div className="grid lg:grid-cols-2 gap-6">
-          <section className="rounded-[12px] bg-[#0D1117] border border-[#30363D] p-5 space-y-3">
-            <h2 className="font-heading text-sm font-semibold text-[#F0F6FC]">
+          <section className="rounded-[12px] bg-[#0F1011] border border-[#23252A] p-5 space-y-3">
+            <h2 className="font-heading text-sm font-semibold text-[#F7F8F8]">
               All Planned Study Blocks
             </h2>
             <div className="space-y-2">
               {tasks.map((t) => (
                 <div
                   key={t.id}
-                  className="rounded-[8px] bg-[#161B22] border border-[#30363D] p-3 flex items-center justify-between gap-3 text-xs"
+                  className="rounded-[8px] bg-[#141516] border border-[#23252A] p-3 flex items-center justify-between gap-3 text-xs"
                 >
                   <div className="min-w-0">
-                    <p className="font-medium text-[#F0F6FC] truncate">{t.title}</p>
-                    <p className="text-[#9198A1] inline-flex items-center gap-1 mt-0.5">
-                      <Clock className="w-3 h-3 text-[#3FB950]" />
+                    <p className="font-medium text-[#F7F8F8] truncate">{t.title}</p>
+                    <p className="text-[#8A8F98] inline-flex items-center gap-1 mt-0.5">
+                      <Clock className="w-3 h-3 text-[#27A644]" />
                       {t.plannedMinutes} min • {t.status}
                     </p>
                   </div>
@@ -264,12 +264,12 @@ export default function CalendarPage() {
             </div>
           </section>
 
-          <section className="rounded-[12px] bg-[#0D1117] border border-[#30363D] p-5 space-y-3">
-            <h2 className="font-heading text-sm font-semibold text-[#F0F6FC]">
+          <section className="rounded-[12px] bg-[#0F1011] border border-[#23252A] p-5 space-y-3">
+            <h2 className="font-heading text-sm font-semibold text-[#F7F8F8]">
               Adaptive Spaced Revision Queue (1d → 3d → 7d)
             </h2>
             {reviews.length === 0 ? (
-              <p className="text-xs text-[#9198A1]">
+              <p className="text-xs text-[#8A8F98]">
                 No spaced reviews scheduled yet. Complete a recall verification check to populate your 1 / 3 / 7 day queue.
               </p>
             ) : (
@@ -277,11 +277,11 @@ export default function CalendarPage() {
                 {reviews.map((r) => (
                   <div
                     key={r.id}
-                    className="rounded-[8px] bg-[#161B22] border border-[#30363D] p-3 flex items-center justify-between gap-3 text-xs"
+                    className="rounded-[8px] bg-[#141516] border border-[#23252A] p-3 flex items-center justify-between gap-3 text-xs"
                   >
                     <div>
-                      <p className="font-medium text-[#F0F6FC]">{r.taskTitle}</p>
-                      <p className="text-[#8DD6FF] mt-0.5">
+                      <p className="font-medium text-[#F7F8F8]">{r.taskTitle}</p>
+                      <p className="text-[#D0D6E0] mt-0.5">
                         +{r.intervalStep}d review • Due {new Date(r.dueAt).toLocaleDateString()}
                       </p>
                     </div>

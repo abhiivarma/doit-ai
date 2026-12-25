@@ -255,14 +255,14 @@ export default function OnboardingPage() {
     <AppShell>
       <div className="max-w-3xl mx-auto space-y-6">
         <header className="space-y-1">
-          <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#4ADEB0]">
+          <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#27A644]">
             <Sparkles className="w-3.5 h-3.5" />
             Goal &amp; Capacity Setup
           </span>
-          <h1 className="font-heading text-2xl sm:text-3xl font-bold text-[#F8FAFC]">
+          <h1 className="font-heading text-2xl sm:text-3xl font-bold text-[#F7F8F8]">
             Build your achievable study plan
           </h1>
-          <p className="text-sm text-[#94A3B8]">
+          <p className="text-sm text-[#8A8F98]">
             Choose a starter course or supply your own goal, schedule capacity, language, and source notes.
           </p>
         </header>
@@ -277,7 +277,7 @@ export default function OnboardingPage() {
                 onClick={() => setPreset(p.id as 'chem' | 'python' | 'custom')}
                 className={`rounded-[12px] p-4 text-left border transition ${
                   preset === p.id
-                    ? 'bg-[#161B22] border-[#3FB950] text-[#F0F6FC]'
+                    ? 'bg-[#141516] border-[#27A644] text-[#F7F8F8]'
                     : 'bg-[#0F1011] border-[#23252A] text-[#8A8F98] hover:border-[#34343A]'
                 }`}
               >
@@ -288,35 +288,35 @@ export default function OnboardingPage() {
           </div>
 
           {preset === 'custom' && (
-            <div className="rounded-[12px] bg-[#0D1117] border border-[#30363D] p-5 space-y-4">
+            <div className="rounded-[12px] bg-[#0F1011] border border-[#23252A] p-5 space-y-4">
               <div className="grid sm:grid-cols-2 gap-4">
-                <label className="block text-xs font-medium text-[#F0F6FC]">
+                <label className="block text-xs font-medium text-[#F7F8F8]">
                   Exam or Skill Goal
                   <input
                     required
                     value={goalTitle}
                     onChange={(e) => setGoalTitle(e.target.value)}
                     placeholder="e.g., Organic Mechanisms, SQL Joins, Physics Optics"
-                    className="mt-1.5 w-full rounded-[8px] bg-[#08090A] border border-[#30363D] px-3 py-2 text-sm text-[#F0F6FC] placeholder:text-[#62666D]"
+                    className="mt-1.5 w-full rounded-[8px] bg-[#08090A] border border-[#23252A] px-3 py-2 text-sm text-[#F7F8F8] placeholder:text-[#62666D]"
                   />
                 </label>
-                <label className="block text-xs font-medium text-[#F0F6FC]">
+                <label className="block text-xs font-medium text-[#F7F8F8]">
                   Optional Target / Exam Date
                   <input
                     type="date"
                     value={examDate}
                     onChange={(e) => setExamDate(e.target.value)}
-                    className="mt-1.5 w-full rounded-[8px] bg-[#08090A] border border-[#30363D] px-3 py-2 text-sm text-[#F0F6FC]"
+                    className="mt-1.5 w-full rounded-[8px] bg-[#08090A] border border-[#23252A] px-3 py-2 text-sm text-[#F7F8F8]"
                   />
                 </label>
               </div>
 
               <div className="space-y-2">
                 <div className="flex flex-wrap items-center justify-between gap-2">
-                  <span className="text-xs font-medium text-[#F0F6FC]">
+                  <span className="text-xs font-medium text-[#F7F8F8]">
                     Paste Syllabus / Chapter Notes or Upload Image / PDF
                   </span>
-                  <label className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-[8px] bg-[#161B22] border border-[#30363D] text-xs text-[#8DD6FF] cursor-pointer hover:border-[#8DD6FF]">
+                  <label className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-[8px] bg-[#141516] border border-[#23252A] text-xs text-[#D0D6E0] cursor-pointer hover:border-[#D0D6E0]">
                     <Upload className="w-3.5 h-3.5" />
                     Upload Image / PDF / TXT
                     <input
@@ -328,7 +328,7 @@ export default function OnboardingPage() {
                   </label>
                 </div>
                 {uploadStatus && (
-                  <p className="text-xs text-[#3FB950] flex items-center gap-1.5">
+                  <p className="text-xs text-[#27A644] flex items-center gap-1.5">
                     <AlertTriangle className="w-3.5 h-3.5" />
                     {uploadStatus}
                   </p>
@@ -338,7 +338,7 @@ export default function OnboardingPage() {
                   onChange={(e) => setPastedNotes(e.target.value)}
                   rows={4}
                   placeholder="Paste key syllabus points, formulas, or questions you want broken into daily blocks..."
-                  className="w-full rounded-[8px] bg-[#08090A] border border-[#30363D] p-3 text-sm text-[#F0F6FC] placeholder:text-[#62666D]"
+                  className="w-full rounded-[8px] bg-[#08090A] border border-[#23252A] p-3 text-sm text-[#F7F8F8] placeholder:text-[#62666D]"
                 />
               </div>
             </div>
@@ -347,7 +347,7 @@ export default function OnboardingPage() {
           {/* Schedule, Language & MIKO Preferences */}
           <div className="rounded-[12px] bg-[#0F1011] border border-[#23252A] p-5 space-y-4">
             <h2 className="font-heading text-sm font-semibold text-[#F7F8F8] flex items-center gap-2">
-              <Clock className="w-4 h-4 text-[#3FB950]" />
+              <Clock className="w-4 h-4 text-[#27A644]" />
               Daily Availability &amp; Companion Preferences
             </h2>
 
@@ -390,7 +390,7 @@ export default function OnboardingPage() {
             <div className="grid sm:grid-cols-3 gap-4">
               <label className="block text-xs font-medium text-[#F7F8F8]">
                 <span className="inline-flex items-center gap-1">
-                  <Languages className="w-3.5 h-3.5 text-[#8DD6FF]" />
+                  <Languages className="w-3.5 h-3.5 text-[#D0D6E0]" />
                   Study Language
                 </span>
                 <select
@@ -438,7 +438,7 @@ export default function OnboardingPage() {
                 max={5}
                 value={confidence}
                 onChange={(e) => setConfidence(Number(e.target.value) as 1 | 2 | 3 | 4 | 5)}
-                className="w-full mt-2 accent-[#3FB950]"
+                className="w-full mt-2 accent-[#27A644]"
               />
             </div>
           </div>

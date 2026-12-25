@@ -22,22 +22,22 @@ export function ChapterRoadmap({ tasks }: { tasks: StudyTask[] }) {
               <div
                 aria-hidden="true"
                 className={`absolute left-7 top-16 w-0.5 h-8 ${
-                  done ? 'bg-[#3FB950]' : 'bg-[#30363D]'
+                  done ? 'bg-[#27A644]' : 'bg-[#23252A]'
                 }`}
               />
             )}
 
             <div className="shrink-0">
               {locked ? (
-                <div className="w-14 h-14 rounded-full bg-[#161B22] border border-[#30363D] flex items-center justify-center text-[#62666D]">
+                <div className="w-14 h-14 rounded-full bg-[#141516] border border-[#23252A] flex items-center justify-center text-[#62666D]">
                   <Lock className="w-5 h-5" />
                 </div>
               ) : (
                 <ProgressRing
                   value={accuracy}
                   size={56}
-                  color={done ? '#3FB950' : task.isBossChallenge ? '#E3B341' : '#58A6FF'}
-                  trackColor="#30363D"
+                  color={done ? '#27A644' : task.isBossChallenge ? '#E3B341' : '#5E6AD2'}
+                  trackColor="#23252A"
                   label={done ? '✓' : `${idx + 1}`}
                 />
               )}
@@ -46,16 +46,16 @@ export function ChapterRoadmap({ tasks }: { tasks: StudyTask[] }) {
             <div
               className={`flex-1 rounded-[12px] border p-4 transition ${
                 task.isBossChallenge
-                  ? 'bg-[#161B22] border-[#E3B341]/45'
+                  ? 'bg-[#141516] border-[#E3B341]/45'
                   : done
-                    ? 'bg-[#0D1117] border-[#3FB950]/45'
-                    : 'bg-[#0D1117] border-[#30363D] hover:border-[#8B949E]'
+                    ? 'bg-[#0F1011] border-[#27A644]/45'
+                    : 'bg-[#0F1011] border-[#23252A] hover:border-[#8B949E]'
               }`}
             >
               <div className="flex flex-wrap items-center justify-between gap-3">
                 <div className="space-y-1 min-w-0">
                   <div className="flex items-center gap-2">
-                    <span className="text-[11px] font-semibold uppercase tracking-wider text-[#8DD6FF]">
+                    <span className="text-[11px] font-semibold uppercase tracking-wider text-[#D0D6E0]">
                       {task.chapterTitle}
                     </span>
                     {task.isBossChallenge && (
@@ -65,16 +65,16 @@ export function ChapterRoadmap({ tasks }: { tasks: StudyTask[] }) {
                       </span>
                     )}
                     {done && (
-                      <span className="inline-flex items-center gap-1 text-[11px] text-[#3FB950] font-medium">
+                      <span className="inline-flex items-center gap-1 text-[11px] text-[#27A644] font-medium">
                         <CheckCircle2 className="w-3.5 h-3.5" />
                         Mastered
                       </span>
                     )}
                   </div>
-                  <h3 className="font-heading text-sm font-semibold text-[#F0F6FC] truncate">
+                  <h3 className="font-heading text-sm font-semibold text-[#F7F8F8] truncate">
                     {task.title}
                   </h3>
-                  <p className="text-xs text-[#9198A1]">
+                  <p className="text-xs text-[#8A8F98]">
                     {task.plannedMinutes} min • {task.completionEvidence}
                   </p>
                 </div>
@@ -84,8 +84,8 @@ export function ChapterRoadmap({ tasks }: { tasks: StudyTask[] }) {
                     href={`/study/${task.id}`}
                     className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-[8px] text-xs font-medium min-h-[36px] transition ${
                       done
-                        ? 'bg-[#21262D] text-[#F0F6FC] border border-[#30363D] hover:bg-[#30363D]'
-                        : 'bg-[#238636] text-[#FFFFFF] border border-[#3FB950]/45 hover:bg-[#2EA043]'
+                        ? 'bg-[#18191A] text-[#F7F8F8] border border-[#23252A] hover:bg-[#23252A]'
+                        : 'bg-[#F7F8F8] text-[#08090A] border border-white/80 hover:bg-[#FFFFFF]'
                     }`}
                   >
                     <Play className="w-3.5 h-3.5" />

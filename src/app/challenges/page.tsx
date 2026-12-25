@@ -83,7 +83,7 @@ export default function ChallengesPage() {
               Challenges &amp; Flashcard Revision
             </h1>
           </div>
-          <span className="text-xs px-3 py-1 rounded-full bg-[#141516] border border-[#23252A] text-[#3FB950] font-timer">
+          <span className="text-xs px-3 py-1 rounded-full bg-[#141516] border border-[#23252A] text-[#27A644] font-timer">
             {masteredIds.size}/{cards.length} recalled this round
           </span>
         </header>
@@ -95,13 +95,13 @@ export default function ChallengesPage() {
               key={c.id}
               className={`rounded-[12px] border p-4 space-y-2 ${
                 c.completed
-                  ? 'bg-[#0D1117] border-[#3FB950]/45'
+                  ? 'bg-[#0F1011] border-[#27A644]/45'
                   : 'bg-[#0F1011] border-[#23252A]'
               }`}
             >
               <div className="flex items-center justify-between text-xs">
                 <span className="font-timer font-semibold text-[#E3B341]">+{c.coinReward} coins</span>
-                <span className={c.completed ? 'text-[#3FB950]' : 'text-[#8A8F98]'}>
+                <span className={c.completed ? 'text-[#27A644]' : 'text-[#8A8F98]'}>
                   {c.current}/{c.target} {c.unit}
                 </span>
               </div>
@@ -122,12 +122,12 @@ export default function ChallengesPage() {
           <button
             type="button"
             onClick={() => setFlipped((f) => !f)}
-            className="w-full min-h-[200px] rounded-[12px] bg-[#0D1117] border border-[#30363D] hover:border-[#8DD6FF]/50 p-6 text-left flex flex-col justify-between transition"
+            className="w-full min-h-[200px] rounded-[12px] bg-[#0F1011] border border-[#23252A] hover:border-[#D0D6E0]/50 p-6 text-left flex flex-col justify-between transition"
           >
-            <span className="text-[11px] font-semibold uppercase tracking-wider text-[#8DD6FF]">
+            <span className="text-[11px] font-semibold uppercase tracking-wider text-[#D0D6E0]">
               {flipped ? 'Verified Answer & Source' : 'Recall Prompt'}
             </span>
-            <p className="text-base sm:text-lg font-medium text-[#F0F6FC] whitespace-pre-wrap my-3">
+            <p className="text-base sm:text-lg font-medium text-[#F7F8F8] whitespace-pre-wrap my-3">
               {flipped ? currentCard.answer : currentCard.prompt}
             </p>
             <span className="inline-flex items-center gap-1.5 text-xs text-[#8A8F98]">
@@ -151,7 +151,7 @@ export default function ChallengesPage() {
 
             <div className="flex items-center gap-2">
               <Button variant="secondary" size="sm" onClick={markGotIt}>
-                <Check className="w-3.5 h-3.5 text-[#3FB950]" />
+                <Check className="w-3.5 h-3.5 text-[#27A644]" />
                 Got It
               </Button>
               <Link href={`/recall/${currentCard.taskId}`}>
@@ -176,16 +176,16 @@ export default function ChallengesPage() {
         </section>
 
         {/* Boss Battle Card */}
-        <section className="rounded-[14px] bg-[#0D1117] border border-[#E3B341]/45 p-6 flex flex-wrap items-center justify-between gap-4">
+        <section className="rounded-[14px] bg-[#0F1011] border border-[#E3B341]/45 p-6 flex flex-wrap items-center justify-between gap-4">
           <div className="space-y-1">
             <span className="inline-flex items-center gap-1.5 font-game text-xs font-bold text-[#E3B341]">
               <Swords className="w-4 h-4" />
               CHAPTER BOSS BATTLE
             </span>
-            <h2 className="font-heading text-lg font-semibold text-[#F0F6FC]">
+            <h2 className="font-heading text-lg font-semibold text-[#F7F8F8]">
               Coordination Compounds • Ligands &amp; Classification
             </h2>
-            <p className="text-xs text-[#9198A1]">
+            <p className="text-xs text-[#8A8F98]">
               Prove concept mastery without hints to earn verified XP and advance your roadmap.
             </p>
           </div>

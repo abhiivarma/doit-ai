@@ -310,9 +310,9 @@ export function VoiceRecorder({
 
   const stateColor =
     voiceState === 'listening'
-      ? '#3FB950'
+      ? '#27A644'
       : voiceState === 'processing'
-        ? '#58A6FF'
+        ? '#5E6AD2'
         : voiceState === 'disabled' || voiceState === 'unavailable'
           ? '#F85149'
           : '#62666D';
