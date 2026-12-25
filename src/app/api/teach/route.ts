@@ -60,6 +60,7 @@ export async function POST(req: Request) {
           chunks: safeChunks,
         }),
         maxTokens: callMode ? 650 : 750,
+        timeoutMs: 18_000,
         requestId,
       });
 

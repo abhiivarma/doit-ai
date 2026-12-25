@@ -3,7 +3,7 @@
 // - Never cache /api/* responses, RSC flight requests (?_rsc), signed URLs, auth callbacks, or user audio/media.
 // - Never cache personal learner content in shared HTTP caches (stored in Dexie IndexedDB instead).
 
-const CACHE_NAME = 'doit-ai-shell-v3';
+const CACHE_NAME = 'doit-ai-shell-v4';
 const SHELL_PRECACHE = ['/', '/today', '/progress'];
 
 self.addEventListener('install', (event) => {

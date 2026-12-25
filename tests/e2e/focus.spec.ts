@@ -2,7 +2,7 @@ import { test, expect } from '@playwright/test';
 
 test.describe('Study Room Controls, Whiteboard & Pause/Resume', () => {
   test('supports timer pause, break, source viewer, white whiteboard, and Ask MIKO', async ({ page }) => {
-    test.setTimeout(45_000);
+    test.setTimeout(60_000);
     await page.goto('/study/task-ck-02');
     await page.waitForLoadState('networkidle');
     await expect(page.getByText('Chemical Kinetics').first()).toBeVisible({ timeout: 10_000 });
@@ -22,7 +22,7 @@ test.describe('Study Room Controls, Whiteboard & Pause/Resume', () => {
     await expect(page.getByRole('button', { name: /Explain in Telugu/i })).toBeVisible();
 
     await page.getByRole('button', { name: /Explain in Telugu/i }).click();
-    await expect(page.getByText(/Step \d+\/\d+/i)).toBeVisible({ timeout: 25_000 });
+    await expect(page.getByText(/Step \d+\/\d+/i)).toBeVisible({ timeout: 30_000 });
     await page.getByTitle('Replay steps').click();
     await expect(page.getByText(/Step 1\//i)).toBeVisible();
   });

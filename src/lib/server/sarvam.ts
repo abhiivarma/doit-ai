@@ -13,6 +13,7 @@ export async function callSarvamChat(params: {
   userPrompt: string;
   maxTokens?: number;
   temperature?: number;
+  timeoutMs?: number;
   requestId: string;
 }): Promise<SarvamChatResult> {
   // sarvam-105b is a reasoning model; ensure generous token headroom so reasoning_content completes and populates message.content
@@ -47,7 +48,7 @@ export async function callSarvamChat(params: {
         max_tokens: maxTokens,
         temperature: params.temperature ?? 0.25,
       }),
-      signal: AbortSignal.timeout(28_000),
+      signal: AbortSignal.timeout(params.timeoutMs ?? 28_000),
     });
 
     if (!res.ok) {
@@ -252,7 +253,7 @@ export async function callSarvamTransliterate(params: {
         source_language_code: params.sourceLanguageCode ?? 'te-IN',
         target_language_code: params.targetLanguageCode ?? 'en-IN',
       }),
-      signal: AbortSignal.timeout(10_000),
+      signal: AbortSignal.timeout(5_000),
     });
 
     if (!res.ok) {

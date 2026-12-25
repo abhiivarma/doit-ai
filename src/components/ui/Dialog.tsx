@@ -38,6 +38,7 @@ export function Dialog({
       onClick={onClose}
     >
       <div
+        data-lenis-prevent
         className={`w-full ${maxWidthClass} rounded-[14px] bg-[#0F1011] border border-[#23252A] p-6 shadow-2xl text-[#F7F8F8] max-h-[90vh] overflow-y-auto`}
         onClick={(e) => e.stopPropagation()}
       >

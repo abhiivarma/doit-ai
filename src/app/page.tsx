@@ -17,15 +17,32 @@ import {
   CalendarClock,
   Trophy,
   Video,
-  CheckCircle2,
   Cpu,
+  Clock,
 } from 'lucide-react';
 import { useApp } from '@/components/providers/AppProvider';
+import { useSmoothScroll } from '@/components/providers/SmoothScrollProvider';
 import { db, seedChemistryDemo, seedPythonTemplate } from '@/lib/local/db';
 import { sfx } from '@/features/miko/sfx';
 import { Button } from '@/components/ui/Button';
 import { Dialog } from '@/components/ui/Dialog';
+import { ScrollReveal } from '@/components/ui/ScrollReveal';
 import { StaticMiko } from '@/components/miko/StaticMiko';
+import { SprintDock } from '@/components/study/SprintDock';
+import {
+  clearSprintState,
+  clampFocusMinutes,
+  FOCUS_DURATION_PRESETS,
+  formatClock,
+  getAutoBreakMinutes,
+  getDefaultSprintState,
+  loadSprintState,
+  MAX_FOCUS_MINUTES,
+  MIN_FOCUS_MINUTES,
+  saveSprintState,
+  SPRINT_TOPIC_PRESETS,
+  type Day1SprintState,
+} from '@/features/session/day1Sprint';
 import { createSupabaseBrowserClient, isSupabaseBrowserConfigured } from '@/lib/supabase/browser';
 import type { MikoAnimationState } from '@/lib/contracts/entities';
 
@@ -45,7 +62,7 @@ const HERO_MODES: Array<{
     id: 'focus',
     label: 'Co-Study',
     state: 'greeting',
-    line: '"Pick one achievable 20-minute block. I will watch the clock and help when you get stuck."',
+    line: '"Pick one achievable focus block. I will watch the clock and pair your break automatically."',
     badge: 'Focus Engine Ready',
   },
   {
@@ -74,6 +91,7 @@ const HERO_MODES: Array<{
 export default function WelcomePage() {
   const router = useRouter();
   const { profile, capabilities, pushToast } = useApp();
+  const { scrollTo } = useSmoothScroll();
   const [resumableTaskId, setResumableTaskId] = useState<string | null>(null);
   const [resumableTitle, setResumableTitle] = useState<string | null>(null);
   const [authDialogOpen, setAuthDialogOpen] = useState(false);
@@ -81,6 +99,81 @@ export default function WelcomePage() {
   const [authStatus, setAuthStatus] = useState<string | null>(null);
   const [startingChem, setStartingChem] = useState(false);
   const [heroModeIdx, setHeroModeIdx] = useState(0);
+  const [navError, setNavError] = useState<string | null>(null);
+
+  // Day 1 Sprint Launcher & Live Dock (SSR-safe localStorage persistence)
+  const [sprint, setSprint] = useState<Day1SprintState>(getDefaultSprintState);
+  const [sprintHydrated, setSprintHydrated] = useState(false);
+  const [customMinutesInput, setCustomMinutesInput] = useState('25');
+
+  useEffect(() => {
+    const loaded = loadSprintState();
+    queueMicrotask(() => {
+      setSprint(loaded);
+      setCustomMinutesInput(String(loaded.selectedFocusMinutes));
+      setSprintHydrated(true);
+    });
+  }, []);
+
+  useEffect(() => {
+    if (!sprintHydrated) return;
+    saveSprintState(sprint);
+  }, [sprint, sprintHydrated]);
+
+  useEffect(() => {
+    if (!sprintHydrated || sprint.runState !== 'running') return;
+
+    const timer = window.setInterval(() => {
+      setSprint((prev) => {
+        if (prev.runState !== 'running') return prev;
+        if (prev.secondsLeft > 1) {
+          return { ...prev, secondsLeft: prev.secondsLeft - 1 };
+        }
+
+        // Phase hit 00:00 -> automatic transition
+        if (prev.phase === 'focus') {
+          const earnedXp = prev.awardedCurrentBlock ? 0 : 20;
+          const nextStreak = prev.awardedCurrentBlock ? prev.streak : prev.streak + 1;
+          sfx.play('break');
+          pushToast({
+            title: `Focus complete! +${earnedXp} XP`,
+            description: prev.autoStartBreak
+              ? `Starting ${prev.autoBreakMinutes}m break automatically.`
+              : `${prev.autoBreakMinutes}m break is ready when you are.`,
+            variant: 'xp',
+          });
+          return {
+            ...prev,
+            phase: 'break',
+            runState: prev.autoStartBreak ? 'running' : 'paused',
+            secondsLeft: prev.autoBreakMinutes * 60,
+            xp: prev.xp + earnedXp,
+            streak: nextStreak,
+            awardedCurrentBlock: true,
+          };
+        }
+
+        if (prev.phase === 'break') {
+          sfx.play('complete');
+          pushToast({
+            title: 'Break finished!',
+            description: 'Start your next focus block or run a quick recall check.',
+            variant: 'success',
+          });
+          return {
+            ...prev,
+            phase: 'completed',
+            runState: 'idle',
+            secondsLeft: 0,
+          };
+        }
+
+        return prev;
+      });
+    }, 1000);
+
+    return () => window.clearInterval(timer);
+  }, [sprintHydrated, sprint.runState, pushToast]);
 
   useEffect(() => {
     async function checkResumable() {
@@ -106,7 +199,149 @@ export default function WelcomePage() {
     checkResumable().catch(() => undefined);
   }, []);
 
-  const [navError, setNavError] = useState<string | null>(null);
+  const applyFocusDuration = (rawMinutes: number) => {
+    const minutes = clampFocusMinutes(rawMinutes);
+    const autoBreak = getAutoBreakMinutes(minutes);
+    setCustomMinutesInput(String(minutes));
+    setSprint((prev) => ({
+      ...prev,
+      selectedFocusMinutes: minutes,
+      autoBreakMinutes: autoBreak,
+      secondsLeft:
+        prev.phase === 'focus' && prev.runState === 'idle'
+          ? minutes * 60
+          : prev.secondsLeft,
+    }));
+  };
+
+  const handleStartFromHero = () => {
+    sfx.unlock();
+    sfx.play('start');
+    setSprint((prev) => {
+      if (prev.phase === 'completed' || (prev.phase === 'focus' && prev.runState === 'idle')) {
+        return {
+          ...prev,
+          phase: 'focus',
+          runState: 'running',
+          secondsLeft: prev.selectedFocusMinutes * 60,
+          awardedCurrentBlock: false,
+        };
+      }
+      return { ...prev, runState: 'running' };
+    });
+    scrollTo('#study-dock', { offset: -76 });
+  };
+
+  const handleDockStart = () => {
+    sfx.unlock();
+    sfx.play('start');
+    setSprint((prev) => {
+      if (prev.phase === 'completed') {
+        return {
+          ...prev,
+          phase: 'focus',
+          runState: 'running',
+          secondsLeft: prev.selectedFocusMinutes * 60,
+          awardedCurrentBlock: false,
+        };
+      }
+      return { ...prev, runState: 'running' };
+    });
+  };
+
+  const handleDockPause = () => {
+    sfx.unlock();
+    sfx.play('pause');
+    setSprint((prev) => (prev.runState === 'running' ? { ...prev, runState: 'paused' } : prev));
+  };
+
+  const handleDockAddFive = () => {
+    sfx.unlock();
+    sfx.play('click');
+    setSprint((prev) => {
+      if (prev.phase === 'completed') return prev;
+      return { ...prev, secondsLeft: prev.secondsLeft + 5 * 60 };
+    });
+  };
+
+  const handleDockSkipBreak = () => {
+    sfx.unlock();
+    sfx.play('click');
+    setSprint((prev) => {
+      if (prev.phase !== 'break') return prev;
+      return {
+        ...prev,
+        phase: 'completed',
+        runState: 'idle',
+        secondsLeft: 0,
+      };
+    });
+    pushToast({
+      title: 'Break skipped',
+      description: 'Ready for your next focus block or recall check.',
+      variant: 'info',
+    });
+  };
+
+  const handleDockDone = () => {
+    sfx.unlock();
+    sfx.play('complete');
+    setSprint((prev) => {
+      if (prev.phase === 'completed') return prev;
+      if (prev.phase === 'focus') {
+        const earnedXp = prev.awardedCurrentBlock ? 0 : 20;
+        const nextStreak = prev.awardedCurrentBlock ? prev.streak : prev.streak + 1;
+        pushToast({
+          title: earnedXp > 0 ? `Focus block done! +${earnedXp} XP` : 'Focus block done!',
+          description: prev.autoStartBreak
+            ? `Starting ${prev.autoBreakMinutes}m break automatically.`
+            : `${prev.autoBreakMinutes}m break ready.`,
+          variant: 'xp',
+        });
+        return {
+          ...prev,
+          phase: 'break',
+          runState: prev.autoStartBreak ? 'running' : 'paused',
+          secondsLeft: prev.autoBreakMinutes * 60,
+          xp: prev.xp + earnedXp,
+          streak: nextStreak,
+          awardedCurrentBlock: true,
+        };
+      }
+      return {
+        ...prev,
+        phase: 'completed',
+        runState: 'idle',
+        secondsLeft: 0,
+      };
+    });
+  };
+
+  const handleStartNextBlock = () => {
+    sfx.unlock();
+    sfx.play('start');
+    setSprint((prev) => ({
+      ...prev,
+      phase: 'focus',
+      runState: 'running',
+      secondsLeft: prev.selectedFocusMinutes * 60,
+      awardedCurrentBlock: false,
+    }));
+  };
+
+  const handleResetDemo = () => {
+    sfx.unlock();
+    sfx.play('click');
+    clearSprintState();
+    const fresh = getDefaultSprintState();
+    setSprint(fresh);
+    setCustomMinutesInput(String(fresh.selectedFocusMinutes));
+    pushToast({
+      title: 'Demo reset',
+      description: 'Timer, topic, micro-goal, XP, and streak restored to defaults.',
+      variant: 'info',
+    });
+  };
 
   const handleTryChemistry = async () => {
     sfx.unlock();
@@ -188,8 +423,8 @@ export default function WelcomePage() {
               <span className="font-heading font-semibold text-sm tracking-tight text-[#F7F8F8]">
                 DOIT AI
               </span>
-              <span className="text-[11px] text-[#62666D] hidden sm:inline">
-                Stop planning. Start doing.
+              <span className="text-[11px] text-[#8A8F98] hidden sm:inline">
+                Stop planning, start doing.
               </span>
             </div>
           </div>
@@ -229,87 +464,224 @@ export default function WelcomePage() {
         </div>
       </header>
 
-      {/* Borderless Linear Hero Stage */}
-      <main className="relative z-10 flex-1 w-full max-w-6xl mx-auto px-4 md:px-6 pt-10 pb-14 sm:pt-14 sm:pb-16 flex flex-col justify-between gap-12">
-        <section className="grid lg:grid-cols-[1.18fr_0.82fr] gap-8 lg:gap-12 items-center">
-          {/* Left Hero Copy & Action Spine */}
-          <div className="space-y-6">
+      {/* Borderless Flagship Linear Hero Stage */}
+      <main className="relative z-10 flex-1 w-full max-w-6xl mx-auto px-4 md:px-6 pt-8 pb-14 sm:pt-10 sm:pb-16 flex flex-col justify-between gap-8">
+        <section className="grid lg:grid-cols-[1.18fr_0.82fr] gap-8 lg:gap-10 items-center">
+          {/* Left Hero Copy & Single Sprint Launcher */}
+          <div className="space-y-5">
             <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-[#0F1011] border border-[#23252A] text-[11px] font-medium text-[#D0D6E0]">
               <Sparkles className="w-3.5 h-3.5 text-[#5E6AD2]" />
-              <span>Sarvam 105B • Multilingual Voice • Zero-Upload Presence</span>
+              <span>Stop planning, start doing • Auto-paired breaks</span>
             </div>
 
-            <div className="space-y-4">
+            <div className="space-y-3 hero-parallax-subtle">
               <h1 className="font-heading text-4xl sm:text-5xl lg:text-[56px] font-semibold tracking-[-0.035em] text-[#F7F8F8] leading-[1.04]">
                 What will you <span className="text-[#8A8F98]">finish today?</span>
               </h1>
               <p className="text-base sm:text-[17px] text-[#8A8F98] max-w-xl leading-relaxed">
-                Turn an overwhelming syllabus like <span className="text-[#F7F8F8] font-medium">&ldquo;I still have Chemistry left&rdquo;</span> into one crisp daily block. Study alongside MIKO with live voice answers, Discord study cams, and exam timetables.
+                Pick one topic, choose your study block, and start immediately. MIKO pairs your break automatically and saves your progress locally.
               </p>
             </div>
 
-            {/* Primary CTA Cluster — Monochrome Inverse + Signature Linear #5E6AD2 */}
-            <div className="flex flex-wrap items-center gap-2.5 pt-1">
-              <Button
-                variant="mint"
-                size="lg"
-                onClick={handleTryChemistry}
-                disabled={startingChem}
-                data-testid="try-chemistry-btn"
-              >
-                <Play className="w-4 h-4 fill-current" />
-                {startingChem ? 'Opening...' : 'Try Chemistry'}
-              </Button>
-
-              <Link href="/onboarding">
-                <Button variant="violet" size="lg">
-                  <SlidersHorizontal className="w-4 h-4" />
-                  Create my plan
-                </Button>
-              </Link>
-
-              <Link href="/rooms">
-                <Button variant="secondary" size="lg">
-                  <Users className="w-4 h-4 text-[#8A8F98]" />
-                  Discord Study Room
-                </Button>
-              </Link>
-
-              {resumableTaskId && (
-                <Link href={`/study/${resumableTaskId}`}>
-                  <Button variant="secondary" size="lg">
-                    <RotateCcw className="w-4 h-4 text-[#27A644]" />
-                    Resume{resumableTitle ? `: ${resumableTitle.split('•')[1]?.trim() || 'Session'}` : ''}
+            {/* Linear Surface-1 Hero Sprint Launcher */}
+            <div
+              data-testid="sprint-launcher"
+              className="rounded-[12px] bg-[#0F1011] border border-[#23252A] p-4 sm:p-5 space-y-4"
+            >
+              {/* Topic / note input */}
+              <div className="space-y-2">
+                <label htmlFor="sprint-topic-input" className="block text-[11px] font-medium text-[#8A8F98]">
+                  What are you studying right now?
+                </label>
+                <div className="flex flex-col sm:flex-row gap-2">
+                  <input
+                    id="sprint-topic-input"
+                    type="text"
+                    value={sprint.topic}
+                    onChange={(e) => setSprint((prev) => ({ ...prev, topic: e.target.value }))}
+                    placeholder="e.g., Chemistry: Mole Concept or paste a quick note..."
+                    className="flex-1 rounded-[8px] bg-[#08090A] border border-[#23252A] focus:border-[#5E6AD2] focus:outline-none px-3.5 py-2.5 text-sm text-[#F7F8F8] placeholder:text-[#62666D]"
+                  />
+                  <Button
+                    variant="mint"
+                    size="md"
+                    onClick={handleStartFromHero}
+                    data-testid="launch-sprint-btn"
+                    className="shrink-0"
+                  >
+                    <Play className="w-4 h-4 fill-current" />
+                    {sprint.runState === 'running' ? 'Focus Running' : 'Start Block'}
                   </Button>
-                </Link>
-              )}
+                </div>
+
+                {/* Preset Topic Chips */}
+                <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
+                  {SPRINT_TOPIC_PRESETS.map((preset) => {
+                    const active = sprint.topic === preset;
+                    return (
+                      <button
+                        key={preset}
+                        type="button"
+                        onClick={() => {
+                          sfx.unlock();
+                          sfx.play('click');
+                          setSprint((prev) => ({ ...prev, topic: preset }));
+                        }}
+                        className={`px-2.5 py-1 rounded-full text-[11px] font-medium border transition cursor-pointer ${
+                          active
+                            ? 'bg-[#18191A] text-[#F7F8F8] border-[#34343A]'
+                            : 'bg-[#141516] text-[#8A8F98] border-[#23252A] hover:text-[#F7F8F8] hover:border-[#34343A]'
+                        }`}
+                      >
+                        {preset}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              {/* Duration Selector + Paired Break Readout */}
+              <div className="space-y-2 border-t border-[#23252A] pt-3.5">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="inline-flex items-center gap-1.5 text-[11px] font-medium text-[#8A8F98]">
+                    <Clock className="w-3.5 h-3.5 text-[#D0D6E0]" />
+                    Study block duration
+                  </span>
+                  <span
+                    data-testid="paired-break-readout"
+                    className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-[#141516] border border-[#23252A] text-[11px] font-medium font-timer tabular-nums text-[#D0D6E0]"
+                  >
+                    {sprint.selectedFocusMinutes}m focus + {sprint.autoBreakMinutes}m break
+                  </span>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-2">
+                  {FOCUS_DURATION_PRESETS.map((mins) => {
+                    const selected = sprint.selectedFocusMinutes === mins;
+                    return (
+                      <button
+                        key={mins}
+                        type="button"
+                        onClick={() => {
+                          sfx.unlock();
+                          sfx.play('click');
+                          applyFocusDuration(mins);
+                        }}
+                        className={`px-3 py-1.5 rounded-[7px] text-xs font-timer tabular-nums font-medium border transition cursor-pointer ${
+                          selected
+                            ? 'bg-[#18191A] text-[#F7F8F8] border-[#5E6AD2]'
+                            : 'bg-[#141516] text-[#8A8F98] border-[#23252A] hover:text-[#F7F8F8] hover:border-[#34343A]'
+                        }`}
+                      >
+                        {mins}m
+                      </button>
+                    );
+                  })}
+
+                  <label className="inline-flex items-center gap-1.5 pl-1 text-xs text-[#8A8F98]">
+                    <span>Custom</span>
+                    <input
+                      type="number"
+                      aria-label="Custom focus minutes"
+                      min={MIN_FOCUS_MINUTES}
+                      max={MAX_FOCUS_MINUTES}
+                      value={customMinutesInput}
+                      onChange={(e) => {
+                        setCustomMinutesInput(e.target.value);
+                        const num = Number(e.target.value);
+                        if (Number.isFinite(num) && num >= MIN_FOCUS_MINUTES && num <= MAX_FOCUS_MINUTES) {
+                          const clamped = clampFocusMinutes(num);
+                          const autoBreak = getAutoBreakMinutes(clamped);
+                          setSprint((prev) => ({
+                            ...prev,
+                            selectedFocusMinutes: clamped,
+                            autoBreakMinutes: autoBreak,
+                            secondsLeft:
+                              prev.phase === 'focus' && prev.runState === 'idle'
+                                ? clamped * 60
+                                : prev.secondsLeft,
+                          }));
+                        }
+                      }}
+                      onBlur={() => applyFocusDuration(Number(customMinutesInput))}
+                      className="w-16 rounded-[7px] bg-[#08090A] border border-[#23252A] focus:border-[#5E6AD2] focus:outline-none px-2 py-1 text-xs font-timer tabular-nums text-[#F7F8F8] text-center"
+                    />
+                    <span className="text-[11px] text-[#62666D]">m (5–120)</span>
+                  </label>
+                </div>
+              </div>
             </div>
 
-            {/* Micro Trust & Quick Switch Strip */}
+            {/* Subtle Secondary Links */}
             <div className="flex flex-wrap items-center gap-x-4 gap-y-2 text-xs text-[#8A8F98]">
               {navError && (
                 <p className="w-full text-xs text-[#FF7B72]">
                   {navError} — <Link href="/today" className="underline text-[#D0D6E0]">Open /today directly</Link>
                 </p>
               )}
+
+              <Link
+                href="/onboarding"
+                className="inline-flex items-center gap-1.5 text-[#D0D6E0] hover:text-[#F7F8F8] font-medium transition"
+              >
+                <SlidersHorizontal className="w-3.5 h-3.5 text-[#5E6AD2]" />
+                Create my plan
+              </Link>
+
+              <span className="text-[#23252A]">•</span>
+
+              <button
+                type="button"
+                onClick={handleTryChemistry}
+                disabled={startingChem}
+                data-testid="try-chemistry-btn"
+                className="inline-flex items-center gap-1.5 text-[#F7F8F8] hover:text-white font-medium transition cursor-pointer disabled:opacity-60"
+              >
+                {startingChem ? 'Opening...' : 'Try Chemistry'}
+              </button>
+
+              <span className="text-[#23252A]">•</span>
+
               <button
                 type="button"
                 onClick={handleTryPython}
-                className="inline-flex items-center gap-1.5 text-[#D0D6E0] hover:text-[#F7F8F8] font-medium transition"
+                className="inline-flex items-center gap-1.5 text-[#8A8F98] hover:text-[#F7F8F8] font-medium transition cursor-pointer"
               >
-                Try Python skill demo
+                Try Python demo
                 <ArrowRight className="w-3.5 h-3.5" />
               </button>
+
               <span className="text-[#23252A]">•</span>
-              <span className="inline-flex items-center gap-1.5">
-                <CheckCircle2 className="w-3.5 h-3.5 text-[#27A644]" />
-                No login wall
-              </span>
+
+              <Link
+                href="/tutor"
+                className="inline-flex items-center gap-1.5 text-[#8A8F98] hover:text-[#F7F8F8] transition"
+              >
+                Voice Call with MIKO
+              </Link>
+
               <span className="text-[#23252A]">•</span>
-              <span className="inline-flex items-center gap-1.5">
-                <ShieldCheck className="w-3.5 h-3.5 text-[#8A8F98]" />
-                Camera &amp; mic stay opt-in
-              </span>
+
+              <Link
+                href="/rooms"
+                className="inline-flex items-center gap-1.5 text-[#8A8F98] hover:text-[#F7F8F8] transition"
+              >
+                <Users className="w-3.5 h-3.5" />
+                Study Rooms
+              </Link>
+
+              {resumableTaskId && (
+                <>
+                  <span className="text-[#23252A]">•</span>
+                  <Link
+                    href={`/study/${resumableTaskId}`}
+                    className="inline-flex items-center gap-1 text-[#27A644] hover:text-[#3FB950] transition"
+                  >
+                    <RotateCcw className="w-3.5 h-3.5" />
+                    Resume{resumableTitle ? `: ${resumableTitle.split('•')[1]?.trim() || 'Session'}` : ''}
+                  </Link>
+                </>
+              )}
             </div>
 
             {/* Interactive MIKO Mode Switcher (Direct Preview on Landing) */}
@@ -324,7 +696,7 @@ export default function WelcomePage() {
                       sfx.play('click');
                       setHeroModeIdx(idx);
                     }}
-                    className={`px-3 py-1.5 rounded-[6px] text-xs font-medium transition ${
+                    className={`px-3 py-1.5 rounded-[6px] text-xs font-medium transition cursor-pointer ${
                       heroModeIdx === idx
                         ? 'bg-[#18191A] text-[#F7F8F8] border border-[#34343A]'
                         : 'text-[#8A8F98] hover:text-[#F7F8F8] border border-transparent'
@@ -338,18 +710,21 @@ export default function WelcomePage() {
           </div>
 
           {/* Right Stage: Floating 3D MIKO + Crisp Linear Telemetry Frame */}
-          <div className="relative flex flex-col items-center justify-center">
+          <div className="relative flex flex-col items-center justify-center miko-scroll-anchor">
             <div
               aria-hidden
               className="pointer-events-none absolute top-6 w-56 h-56 rounded-full blur-3xl opacity-20"
               style={{
-                background: 'radial-gradient(circle, rgba(94,106,210,0.45), transparent 72%)',
+                background:
+                  activeHeroMode.state === 'celebrating' || sprint.phase === 'completed'
+                    ? 'radial-gradient(circle, rgba(227,179,65,0.35), transparent 72%)'
+                    : 'radial-gradient(circle, rgba(94,106,210,0.45), transparent 72%)',
               }}
             />
 
             <div className="relative z-10 flex flex-col items-center bg-transparent">
               <LazyMikoCanvas
-                state={activeHeroMode.state}
+                state={sprint.phase === 'completed' ? 'celebrating' : activeHeroMode.state}
                 visorColor={profile?.preferences.mikoColor ?? '#5E6AD2'}
                 visorStyle={profile?.preferences.mikoVisorStyle ?? 'visor:mint-pulse'}
                 accessory={profile?.preferences.mikoAccessory ?? 'none'}
@@ -360,7 +735,6 @@ export default function WelcomePage() {
               />
             </div>
 
-            {/* Linear Surface-1 Product UI Panel */}
             <div className="relative z-10 w-full max-w-md rounded-[12px] bg-[#0F1011] border border-[#23252A] p-4 space-y-3">
               <div className="flex items-center justify-between gap-2 text-[11px] border-b border-[#23252A] pb-2.5">
                 <span className="inline-flex items-center gap-1.5 font-semibold text-[#F7F8F8]">
@@ -378,95 +752,127 @@ export default function WelcomePage() {
 
               <div className="grid grid-cols-3 gap-2 pt-1 text-[11px]">
                 <div className="rounded-[6px] bg-[#141516] border border-[#23252A] px-2.5 py-1.5">
-                  <span className="block text-[#62666D] text-[10px]">Study Block</span>
-                  <span className="font-timer font-semibold text-[#F7F8F8]">20:00</span>
+                  <span className="block text-[#62666D] text-[10px]">Live Clock</span>
+                  <span className="font-timer tabular-nums font-semibold text-[#F7F8F8]">
+                    {formatClock(sprint.secondsLeft)}
+                  </span>
                 </div>
                 <div className="rounded-[6px] bg-[#141516] border border-[#23252A] px-2.5 py-1.5">
-                  <span className="block text-[#62666D] text-[10px]">Languages</span>
-                  <span className="font-medium text-[#F7F8F8]">EN + TE</span>
+                  <span className="block text-[#62666D] text-[10px]">Break Pair</span>
+                  <span className="font-timer tabular-nums font-medium text-[#F7F8F8]">
+                    +{sprint.autoBreakMinutes}m
+                  </span>
                 </div>
                 <div className="rounded-[6px] bg-[#141516] border border-[#23252A] px-2.5 py-1.5">
-                  <span className="block text-[#62666D] text-[10px]">Mastery XP</span>
-                  <span className="font-timer font-semibold text-[#F7F8F8]">+30 XP</span>
+                  <span className="block text-[#62666D] text-[10px]">Session XP</span>
+                  <span className="font-timer tabular-nums font-semibold text-[#F7F8F8]">
+                    {sprint.xp} XP
+                  </span>
                 </div>
               </div>
             </div>
           </div>
         </section>
 
+        {/* Live Study Block Dock */}
+        <ScrollReveal>
+          <SprintDock
+            sprint={sprint}
+            onStart={handleDockStart}
+            onPause={handleDockPause}
+            onAddFive={handleDockAddFive}
+            onSkipBreak={handleDockSkipBreak}
+            onDone={handleDockDone}
+            onToggleAutoBreak={() =>
+              setSprint((prev) => ({ ...prev, autoStartBreak: !prev.autoStartBreak }))
+            }
+            onMicroGoalChange={(value) => setSprint((prev) => ({ ...prev, microGoal: value }))}
+            onStartNextBlock={handleStartNextBlock}
+            onResetDemo={handleResetDemo}
+          />
+        </ScrollReveal>
+
         {/* Bottom 4-Module Interactive Bento Strip — Strict Linear Surface-1 Cards */}
         <section className="grid sm:grid-cols-2 lg:grid-cols-4 gap-3">
-          <Link
-            href="/plan"
-            className="group rounded-[12px] bg-[#0F1011] border border-[#23252A] hover:bg-[#141516] hover:border-[#34343A] p-4 space-y-2.5 transition"
-          >
-            <div className="flex items-center justify-between">
-              <div className="w-8 h-8 rounded-[6px] bg-[#141516] border border-[#23252A] flex items-center justify-center text-[#8A8F98] group-hover:text-[#F7F8F8] group-hover:border-[#34343A] transition">
-                <CalendarClock className="w-4 h-4" />
+          <ScrollReveal delay={0} className="h-full">
+            <Link
+              href="/plan"
+              className="group block h-full rounded-[12px] bg-[#0F1011] border border-[#23252A] hover:bg-[#141516] hover:border-[#34343A] p-4 space-y-2.5 transition"
+            >
+              <div className="flex items-center justify-between">
+                <div className="w-8 h-8 rounded-[6px] bg-[#141516] border border-[#23252A] flex items-center justify-center text-[#8A8F98] group-hover:text-[#F7F8F8] group-hover:border-[#34343A] transition">
+                  <CalendarClock className="w-4 h-4" />
+                </div>
+                <ArrowRight className="w-3.5 h-3.5 text-[#62666D] group-hover:text-[#F7F8F8] transition" />
               </div>
-              <ArrowRight className="w-3.5 h-3.5 text-[#62666D] group-hover:text-[#F7F8F8] transition" />
-            </div>
-            <h2 className="font-heading text-sm font-medium text-[#F7F8F8]">
-              1. Video &amp; Syllabus → Timetable
-            </h2>
-            <p className="text-xs text-[#8A8F98] leading-relaxed">
-              Upload lectures, images, or PDFs to synthesize ordered AI questions and a dated exam countdown plan.
-            </p>
-          </Link>
+              <h2 className="font-heading text-sm font-medium text-[#F7F8F8]">
+                1. Video &amp; Syllabus → Timetable
+              </h2>
+              <p className="text-xs text-[#8A8F98] leading-relaxed">
+                Upload lectures, images, or PDFs via Sarvam Document Reader for ordered AI questions &amp; exam timetables.
+              </p>
+            </Link>
+          </ScrollReveal>
 
-          <Link
-            href="/study/task-ck-02"
-            className="group rounded-[12px] bg-[#0F1011] border border-[#23252A] hover:bg-[#141516] hover:border-[#34343A] p-4 space-y-2.5 transition"
-          >
-            <div className="flex items-center justify-between">
-              <div className="w-8 h-8 rounded-[6px] bg-[#141516] border border-[#23252A] flex items-center justify-center text-[#8A8F98] group-hover:text-[#F7F8F8] group-hover:border-[#34343A] transition">
-                <ShieldCheck className="w-4 h-4" />
+          <ScrollReveal delay={60} className="h-full">
+            <Link
+              href="/tutor"
+              className="group block h-full rounded-[12px] bg-[#0F1011] border border-[#23252A] hover:bg-[#141516] hover:border-[#34343A] p-4 space-y-2.5 transition"
+            >
+              <div className="flex items-center justify-between">
+                <div className="w-8 h-8 rounded-[6px] bg-[#141516] border border-[#23252A] flex items-center justify-center text-[#8A8F98] group-hover:text-[#F7F8F8] group-hover:border-[#34343A] transition">
+                  <ShieldCheck className="w-4 h-4" />
+                </div>
+                <ArrowRight className="w-3.5 h-3.5 text-[#62666D] group-hover:text-[#F7F8F8] transition" />
               </div>
-              <ArrowRight className="w-3.5 h-3.5 text-[#62666D] group-hover:text-[#F7F8F8] transition" />
-            </div>
-            <h2 className="font-heading text-sm font-medium text-[#F7F8F8]">
-              2. Presence &amp; Voice Focus
-            </h2>
-            <p className="text-xs text-[#8A8F98] leading-relaxed">
-              On-device MediaPipe book vs. away detection, 3s/8s away alerts, SFX chimes, and white KaTeX whiteboard.
-            </p>
-          </Link>
+              <h2 className="font-heading text-sm font-medium text-[#F7F8F8]">
+                2. Direct Voice Call &amp; Whiteboard
+              </h2>
+              <p className="text-xs text-[#8A8F98] leading-relaxed">
+                Talk live on a continuous voice call with MIKO, get spoken class explanations, and sketch on white KaTeX paper.
+              </p>
+            </Link>
+          </ScrollReveal>
 
-          <Link
-            href="/rooms"
-            className="group rounded-[12px] bg-[#0F1011] border border-[#23252A] hover:bg-[#141516] hover:border-[#34343A] p-4 space-y-2.5 transition"
-          >
-            <div className="flex items-center justify-between">
-              <div className="w-8 h-8 rounded-[6px] bg-[#141516] border border-[#23252A] flex items-center justify-center text-[#8A8F98] group-hover:text-[#F7F8F8] group-hover:border-[#34343A] transition">
-                <Video className="w-4 h-4" />
+          <ScrollReveal delay={120} className="h-full">
+            <Link
+              href="/rooms"
+              className="group block h-full rounded-[12px] bg-[#0F1011] border border-[#23252A] hover:bg-[#141516] hover:border-[#34343A] p-4 space-y-2.5 transition"
+            >
+              <div className="flex items-center justify-between">
+                <div className="w-8 h-8 rounded-[6px] bg-[#141516] border border-[#23252A] flex items-center justify-center text-[#8A8F98] group-hover:text-[#F7F8F8] group-hover:border-[#34343A] transition">
+                  <Video className="w-4 h-4" />
+                </div>
+                <ArrowRight className="w-3.5 h-3.5 text-[#62666D] group-hover:text-[#F7F8F8] transition" />
               </div>
-              <ArrowRight className="w-3.5 h-3.5 text-[#62666D] group-hover:text-[#F7F8F8] transition" />
-            </div>
-            <h2 className="font-heading text-sm font-medium text-[#F7F8F8]">
-              3. Discord Cams &amp; AI Co-Host
-            </h2>
-            <p className="text-xs text-[#8A8F98] leading-relaxed">
-              Live peer video/audio stage, synced sprints, shared exam schedule, and MIKO talking naturally in Sarvam voices.
-            </p>
-          </Link>
+              <h2 className="font-heading text-sm font-medium text-[#F7F8F8]">
+                3. Discord Cams &amp; AI Co-Host
+              </h2>
+              <p className="text-xs text-[#8A8F98] leading-relaxed">
+                Live peer video/audio stage, synced sprints, shared exam schedule, and MIKO talking naturally in Sarvam voices.
+              </p>
+            </Link>
+          </ScrollReveal>
 
-          <Link
-            href="/rewards"
-            className="group rounded-[12px] bg-[#0F1011] border border-[#23252A] hover:bg-[#141516] hover:border-[#34343A] p-4 space-y-2.5 transition"
-          >
-            <div className="flex items-center justify-between">
-              <div className="w-8 h-8 rounded-[6px] bg-[#141516] border border-[#23252A] flex items-center justify-center text-[#8A8F98] group-hover:text-[#F7F8F8] group-hover:border-[#34343A] transition">
-                <Trophy className="w-4 h-4" />
+          <ScrollReveal delay={180} className="h-full">
+            <Link
+              href="/rewards"
+              className="group block h-full rounded-[12px] bg-[#0F1011] border border-[#23252A] hover:bg-[#141516] hover:border-[#34343A] p-4 space-y-2.5 transition"
+            >
+              <div className="flex items-center justify-between">
+                <div className="w-8 h-8 rounded-[6px] bg-[#141516] border border-[#23252A] flex items-center justify-center text-[#8A8F98] group-hover:text-[#F7F8F8] group-hover:border-[#34343A] transition">
+                  <Trophy className="w-4 h-4" />
+                </div>
+                <ArrowRight className="w-3.5 h-3.5 text-[#62666D] group-hover:text-[#F7F8F8] transition" />
               </div>
-              <ArrowRight className="w-3.5 h-3.5 text-[#62666D] group-hover:text-[#F7F8F8] transition" />
-            </div>
-            <h2 className="font-heading text-sm font-medium text-[#F7F8F8]">
-              4. Verified Recall &amp; Armory
-            </h2>
-            <p className="text-xs text-[#8A8F98] leading-relaxed">
-              Oral &amp; typed checks graded against exact page citations, +1d/+3d/+7d reviews, coins, and custom MIKO skins.
-            </p>
-          </Link>
+              <h2 className="font-heading text-sm font-medium text-[#F7F8F8]">
+                4. Verified Recall &amp; Armory
+              </h2>
+              <p className="text-xs text-[#8A8F98] leading-relaxed">
+                Oral &amp; typed checks graded against exact page citations, +1d/+3d/+7d reviews, coins, and custom MIKO skins.
+              </p>
+            </Link>
+          </ScrollReveal>
         </section>
       </main>
 

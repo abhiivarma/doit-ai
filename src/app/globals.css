@@ -124,3 +124,72 @@ body {
 .reduced-motion .animate-spin {
   animation: none !important;
 }
+
+/* Lenis smooth scroll base rules (touch stays native) */
+html.lenis,
+html.lenis body {
+  height: auto;
+}
+
+.lenis.lenis-smooth {
+  scroll-behavior: auto !important;
+}
+
+.lenis.lenis-smooth [data-lenis-prevent] {
+  overscroll-behavior: contain;
+}
+
+.lenis.lenis-stopped {
+  overflow: hidden;
+}
+
+/* GPU-accelerated scroll-linked micro-choreography (transform & opacity only) */
+.miko-scroll-anchor {
+  transform: translate3d(0, calc(var(--scroll-y, 0) * 0.045px), 0);
+  will-change: transform;
+}
+
+.hero-parallax-subtle {
+  transform: translate3d(0, calc(var(--scroll-y, 0) * -0.025px), 0);
+  will-change: transform;
+}
+
+.scroll-reveal {
+  opacity: 0;
+  transform: translate3d(0, 14px, 0) scale(0.985);
+  transition:
+    opacity 460ms cubic-bezier(0.22, 1, 0.36, 1),
+    transform 520ms cubic-bezier(0.22, 1, 0.36, 1);
+  will-change: transform, opacity;
+}
+
+.scroll-reveal-visible {
+  opacity: 1;
+  transform: translate3d(0, 0, 0) scale(1);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .miko-scroll-anchor,
+  .hero-parallax-subtle {
+    transform: none !important;
+    will-change: auto;
+  }
+
+  .scroll-reveal {
+    opacity: 1 !important;
+    transform: none !important;
+    transition: none !important;
+  }
+}
+
+.reduced-motion .miko-scroll-anchor,
+.reduced-motion .hero-parallax-subtle {
+  transform: none !important;
+  will-change: auto;
+}
+
+.reduced-motion .scroll-reveal {
+  opacity: 1 !important;
+  transform: none !important;
+  transition: none !important;
+}
