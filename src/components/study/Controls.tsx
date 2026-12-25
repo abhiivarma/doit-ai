@@ -1,30 +1,30 @@
 'use client';
 
-import { Play, Pause, Coffee, MessageSquare, CheckCircle2, LogOut, Maximize2, Minimize2, Mic } from 'lucide-react';
+import { Play, Pause, Coffee, CheckCircle2, LogOut, Maximize2, Minimize2, Mic, MicOff } from 'lucide-react';
 import type { SessionLifecycleState } from '@/lib/contracts/entities';
 import { Button } from '@/components/ui/Button';
 
 export function StudyBottomControls({
   state,
   isFullscreen,
+  autoMicEnabled,
+  onToggleAutoMic,
   onStartOrResume,
   onPause,
   onBreak,
   onEndBreak,
-  onAskMiko,
-  onVoiceAsk,
   onFinishTopic,
   onToggleFullscreen,
   onExit,
 }: {
   state: SessionLifecycleState;
   isFullscreen: boolean;
+  autoMicEnabled: boolean;
+  onToggleAutoMic: () => void;
   onStartOrResume: () => void;
   onPause: () => void;
   onBreak: () => void;
   onEndBreak: () => void;
-  onAskMiko: () => void;
-  onVoiceAsk?: () => void;
   onFinishTopic: () => void;
   onToggleFullscreen: () => void;
   onExit: () => void;
@@ -60,16 +60,13 @@ export function StudyBottomControls({
             </Button>
           )}
 
-          {onVoiceAsk && (
-            <Button variant="violet" onClick={onVoiceAsk} title="Auto-turn on mic, ask aloud & hear MIKO reply">
-              <Mic className="w-4 h-4" />
-              Voice Ask
-            </Button>
-          )}
-
-          <Button variant="secondary" onClick={onAskMiko}>
-            <MessageSquare className="w-4 h-4" />
-            Ask MIKO
+          <Button
+            variant={autoMicEnabled ? 'violet' : 'secondary'}
+            onClick={onToggleAutoMic}
+            title="Automated Hands-Free Mic — ask anything aloud without touching buttons"
+          >
+            {autoMicEnabled ? <Mic className="w-4 h-4" /> : <MicOff className="w-4 h-4" />}
+            {autoMicEnabled ? 'Auto Mic: Always On' : 'Auto Mic: Off'}
           </Button>
         </div>
 

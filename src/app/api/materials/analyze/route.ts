@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { StudyLanguageSchema } from '@/lib/contracts/api';
 import { sanitizeUntrustedText } from '@/features/learning/rubric';
 import {
   craftOrderedAiStyleQuestionsLocally,
@@ -20,7 +21,7 @@ import { callSarvamChat, extractJsonBlock } from '@/lib/server/sarvam';
 const AnalyzeMaterialSchema = z.object({
   title: z.string().min(1).max(200),
   text: z.string().min(5).max(15000),
-  language: z.enum(['en-IN', 'te-IN', 'mixed-te-en']).default('en-IN'),
+  language: StudyLanguageSchema.default('en-IN'),
 });
 
 /**

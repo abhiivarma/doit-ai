@@ -1,6 +1,7 @@
 'use client';
 
-import type { StudyMaterial } from '@/lib/contracts/entities';
+import type { StudyLanguage, StudyMaterial } from '@/lib/contracts/entities';
+import { toSarvamTtsLanguage } from '@/lib/i18n/languages';
 import { extractMaterialLocally } from '@/features/learning/extract';
 import { extractTranscriptFromMediaFile } from '@/features/learning/videoExtract';
 
@@ -72,7 +73,7 @@ export async function readDocumentWithSarvamOrLocal(
     preferSarvamReader: boolean;
     cloudOcrEnabled: boolean;
     liveSarvamReady: boolean;
-    language?: 'en-IN' | 'te-IN' | 'mixed-te-en';
+    language?: StudyLanguage;
   }
 ): Promise<DocumentReadResult> {
   const lower = file.name.toLowerCase();
@@ -125,7 +126,7 @@ export async function readDocumentWithSarvamOrLocal(
       const fd = new FormData();
       fd.append('file', preparedFile);
       fd.append('confirmCloudOcr', 'true');
-      fd.append('language', opts.language === 'te-IN' ? 'te-IN' : 'en-IN');
+      fd.append('language', toSarvamTtsLanguage(opts.language));
 
       const res = await fetch('/api/materials/extract', { method: 'POST', body: fd });
       const json = (await res.json()) as {
@@ -198,7 +199,7 @@ export async function readDocumentWithSarvamOrLocal(
       const fd = new FormData();
       fd.append('file', preparedFile);
       fd.append('confirmCloudOcr', 'true');
-      fd.append('language', opts.language === 'te-IN' ? 'te-IN' : 'en-IN');
+      fd.append('language', toSarvamTtsLanguage(opts.language));
       const res = await fetch('/api/materials/extract', { method: 'POST', body: fd });
       const json = (await res.json()) as {
         ok: boolean;

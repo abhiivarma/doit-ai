@@ -16,7 +16,6 @@ import {
 } from 'lucide-react';
 import { AppShell } from '@/components/ui/AppShell';
 import { Button } from '@/components/ui/Button';
-import { Dialog } from '@/components/ui/Dialog';
 import { EnvironmentCanvas, ENVIRONMENT_METADATA } from '@/components/study/EnvironmentCanvas';
 import { StudyTimerDisplay } from '@/components/study/Timer';
 import { FocusStatusBar } from '@/components/study/FocusStatus';
@@ -26,9 +25,9 @@ import { DigitalNotebook } from '@/components/study/DigitalNotebook';
 import { PresenceCameraPanel } from '@/components/study/PresenceCameraPanel';
 import { StudyBottomControls } from '@/components/study/Controls';
 import { useWakeWordListener } from '@/components/study/WakeWordListener';
-import { VoiceRecorder, type VoiceState } from '@/components/recall/Recorder';
 import { MikoDock } from '@/components/miko/MikoDock';
 import { useApp } from '@/components/providers/AppProvider';
+import { resolveActiveCourse } from '@/lib/local/activeCourse';
 import { db, GUEST_OWNER_ID, seedChemistryDemo } from '@/lib/local/db';
 import {
   INITIAL_SESSION_MACHINE_STATE,
@@ -52,6 +51,7 @@ import { detectConversationalCheck } from '@/features/miko/wakeWord';
 import { speechQueue } from '@/features/miko/speechQueue';
 import { sfx } from '@/features/miko/sfx';
 import { retrieveGroundedChunks } from '@/features/learning/retrieve';
+import { craftOrderedAiStyleQuestionsLocally } from '@/features/learning/questionSplit';
 import { createId } from '@/lib/utils';
 import type {
   MaterialChunk,
@@ -81,11 +81,9 @@ export default function StudyRoomPage() {
   const [gaze, setGaze] = useState<{ x: number; y: number }>({ x: 0, y: 0 });
   const [mikoCaption, setMikoCaption] = useState<string | null>(null);
   const [isFullscreen, setIsFullscreen] = useState(false);
+  const [fullscreenExitAlert, setFullscreenExitAlert] = useState(false);
   const [tabLockConflict, setTabLockConflict] = useState(false);
-  const [askDialogOpen, setAskDialogOpen] = useState(false);
-  const [askAutoMic, setAskAutoMic] = useState(false);
-  const [voiceState, setVoiceState] = useState<VoiceState>('idle');
-  const [alwaysOnVoice, setAlwaysOnVoice] = useState(false);
+  const [alwaysOnVoice, setAlwaysOnVoice] = useState(true);
   const [mikoSpeaking, setMikoSpeaking] = useState(false);
   const [doubtQuery, setDoubtQuery] = useState('');
   const [tutorAnswer, setTutorAnswer] = useState<{
@@ -103,6 +101,7 @@ export default function StudyRoomPage() {
   const sessionIdRef = useRef<string>(createId('sess'));
   const lastAwayAlertAtRef = useRef<number>(0);
   const cameraUserOffRef = useRef<boolean>(false);
+  const enteredFullscreenRef = useRef<boolean>(false);
 
   const demoThresholds = profile?.preferences.demoPresenceThresholds ?? false;
   const thresholdCueSec = demoThresholds ? 2 : 3;
@@ -114,15 +113,26 @@ export default function StudyRoomPage() {
     let mounted = true;
     async function load() {
       await seedChemistryDemo();
-      let foundTask = await db.tasks.get(taskIdParam);
+      const [allCourses, allTasks, allChunks] = await Promise.all([
+        db.courses.toArray(),
+        db.tasks.orderBy('orderIndex').toArray(),
+        db.chunks.toArray(),
+      ]);
+      let foundTask = taskIdParam !== 'next' ? allTasks.find((t) => t.id === taskIdParam) : undefined;
       if (!foundTask) {
-        const all = await db.tasks.orderBy('orderIndex').toArray();
-        foundTask = all.find((t) => t.status !== 'completed') ?? all[0];
+        const preferredCourse = resolveActiveCourse(allCourses);
+        const courseTasks = preferredCourse
+          ? allTasks.filter((t) => t.courseId === preferredCourse.id)
+          : allTasks;
+        foundTask =
+          courseTasks.find((t) => t.status !== 'completed') ??
+          courseTasks[0] ??
+          allTasks.find((t) => t.status !== 'completed') ??
+          allTasks[0];
       }
       if (!foundTask || !mounted) return;
       setTask(foundTask);
 
-      const allChunks = await db.chunks.toArray();
       const grounded = retrieveGroundedChunks(allChunks, foundTask);
       setChunks(grounded);
 
@@ -287,9 +297,10 @@ export default function StudyRoomPage() {
     pushToast,
   ]);
 
-  // Strict mode fullscreen + visibilitychange deduplication + verbal MIKO alert
+  // Strict mode fullscreen + visibilitychange deduplication + repeating red shout loop
   useEffect(() => {
     const triggerStrictVoiceShout = () => {
+      setFullscreenExitAlert(true);
       speechQueue.playTone('alert');
       const alertLine = getMikoStrictExitPrompt({
         displayName: profile?.displayName,
@@ -304,7 +315,7 @@ export default function StudyRoomPage() {
         language: profile?.language ?? 'en-IN',
       });
       pushToast({
-        title: 'Strict Focus Alert!',
+        title: 'COME ON, COME ON! Return to Fullscreen!',
         description: alertLine.text,
         variant: 'warning',
       });
@@ -313,18 +324,16 @@ export default function StudyRoomPage() {
     const onFullscreenChange = () => {
       const fs = Boolean(document.fullscreenElement);
       setIsFullscreen(fs);
-      if (fs && profile?.preferences.strictFullscreen) {
-        speechQueue.unlockAudio();
-        speechQueue.playTone('listening');
-        speechQueue.speak({
-          id: `strict-enter-${Date.now()}`,
-          priority: 4,
-          text: `${profile?.preferences.mikoName ?? 'MIKO'} strict fullscreen locked! Stay focused until your timer completes.`,
-          language: profile?.language ?? 'en-IN',
-        });
+      if (fs) {
+        enteredFullscreenRef.current = true;
+        setFullscreenExitAlert(false);
         return;
       }
-      if (!fs && profile?.preferences.strictFullscreen && (sessionState.state === 'focusing' || sessionState.state === 'checking')) {
+      if (
+        enteredFullscreenRef.current &&
+        (sessionState.state === 'focusing' || sessionState.state === 'checking')
+      ) {
+        enteredFullscreenRef.current = false;
         dispatch({
           type: 'STRICT_INTERRUPTION',
           payload: { nowMs: Date.now(), source: 'fullscreen' },
@@ -336,7 +345,7 @@ export default function StudyRoomPage() {
     const onVisibilityChange = () => {
       if (
         document.visibilityState === 'hidden' &&
-        profile?.preferences.strictFullscreen &&
+        (profile?.preferences.strictFullscreen || enteredFullscreenRef.current) &&
         (sessionState.state === 'focusing' || sessionState.state === 'checking')
       ) {
         dispatch({
@@ -360,6 +369,36 @@ export default function StudyRoomPage() {
     profile?.preferences.mikoName,
     profile?.preferences.strictFullscreen,
     pushToast,
+    sessionState.state,
+  ]);
+
+  // Continuous 7s "Come on, come on!" voice + siren repeat while red fullscreen-exit alert is active
+  useEffect(() => {
+    if (!fullscreenExitAlert || sessionState.state === 'break' || sessionState.state === 'ended' || sessionState.pauseReason === 'manual') {
+      return;
+    }
+    const id = setInterval(() => {
+      sfx.play('shout');
+      const alertLine = getMikoStrictExitPrompt({
+        displayName: profile?.displayName,
+        language: profile?.language ?? 'en-IN',
+        coachingTone: profile?.preferences.coachingTone ?? 'energetic',
+      });
+      speechQueue.speak({
+        id: `strict-rep-${Date.now()}`,
+        priority: 3,
+        text: alertLine.text,
+        romanizedCaption: alertLine.romanizedCaption,
+        language: profile?.language ?? 'en-IN',
+      });
+    }, 7_000);
+    return () => clearInterval(id);
+  }, [
+    fullscreenExitAlert,
+    profile?.displayName,
+    profile?.language,
+    profile?.preferences.coachingTone,
+    sessionState.pauseReason,
     sessionState.state,
   ]);
 
@@ -452,6 +491,10 @@ export default function StudyRoomPage() {
     try {
       if (!document.fullscreenElement) {
         await document.documentElement.requestFullscreen();
+        if (document.fullscreenElement) {
+          enteredFullscreenRef.current = true;
+          setFullscreenExitAlert(false);
+        }
       } else {
         await document.exitFullscreen();
       }
@@ -464,11 +507,11 @@ export default function StudyRoomPage() {
     }
   };
 
-  // Restore saved Always-On Voice preference after hydration
+  // Restore saved Always-On Automated Voice preference (defaults ON unless explicitly turned off)
   useEffect(() => {
     try {
-      if (window.localStorage.getItem('doit_always_on_voice') === '1') {
-        queueMicrotask(() => setAlwaysOnVoice(true));
+      if (window.localStorage.getItem('doit_always_on_voice') === '0') {
+        queueMicrotask(() => setAlwaysOnVoice(false));
       }
     } catch {
       // ignore storage failure
@@ -478,18 +521,25 @@ export default function StudyRoomPage() {
   const handleStartOrResume = async () => {
     speechQueue.unlockAudio();
     sfx.play('start');
+    setFullscreenExitAlert(false);
     if (!cameraUserOffRef.current) {
       setCameraEnabled(true);
     }
     let fsRefused = false;
     let fsActive = Boolean(document.fullscreenElement);
-    if (profile?.preferences.strictFullscreen && !fsActive) {
+    if (!fsActive) {
       try {
         await document.documentElement.requestFullscreen();
-        fsActive = true;
+        fsActive = Boolean(document.fullscreenElement);
+        if (fsActive) {
+          enteredFullscreenRef.current = true;
+          setIsFullscreen(true);
+        }
       } catch {
         fsRefused = true;
       }
+    } else {
+      enteredFullscreenRef.current = true;
     }
 
     if (sessionState.state === 'ready') {
@@ -577,8 +627,9 @@ export default function StudyRoomPage() {
   );
 
   const { status: wakeStatus, lastHeard } = useWakeWordListener({
-    enabled: alwaysOnVoice,
-    suspended: mikoSpeaking || askDialogOpen,
+    enabled: alwaysOnVoice && sessionState.state !== 'break' && sessionState.state !== 'ended',
+    directListen: true,
+    suspended: mikoSpeaking || askingTutor,
     mikoName: profile?.preferences.mikoName ?? 'MIKO',
     language: profile?.language ?? 'en-IN',
     onWake: ({ trailingQuery, isAgreementCheck }) => {
@@ -597,20 +648,9 @@ export default function StudyRoomPage() {
             text: hearing.replyText,
             language: profile?.language ?? 'en-IN',
           });
-          pushToast({
-            title: `${profile?.preferences.mikoName ?? 'MIKO'}`,
-            description: hearing.replyText,
-            variant: 'info',
-          });
           return;
         }
-        pushToast({
-          title: `${profile?.preferences.mikoName ?? 'MIKO'} heard you`,
-          description: `"${trailingQuery}"`,
-          variant: 'info',
-        });
         void handleAskMikoSubmit(undefined, trailingQuery);
-        setActiveTab('whiteboard');
         return;
       }
 
@@ -626,33 +666,23 @@ export default function StudyRoomPage() {
         text: ack.text,
         language: profile?.language ?? 'en-IN',
       });
-      pushToast({
-        title: `${profile?.preferences.mikoName ?? 'MIKO'} is listening`,
-        description: ack.text,
-        variant: 'info',
-      });
     },
-    onUnsupported: (msg) => {
+    onUnsupported: () => {
       setAlwaysOnVoice(false);
-      try {
-        window.localStorage.setItem('doit_always_on_voice', '0');
-      } catch {
-        // ignore
-      }
-      pushToast({
-        title: 'Always-On Voice Unavailable',
-        description: msg,
-        variant: 'warning',
-      });
     },
   });
+
+  const generatedLessonQuestions = React.useMemo(() => {
+    const joined = chunks.map((c) => c.excerpt).join('\n\n') || task?.objective || '';
+    return craftOrderedAiStyleQuestionsLocally(joined, task?.title ?? 'Lesson', 4);
+  }, [chunks, task?.objective, task?.title]);
 
   const mikoPose = deriveMikoStateFromContext({
     sessionState: sessionState.state,
     vision: sessionState.visionObservation,
-    isListening: voiceState === 'listening' || wakeStatus === 'awaiting_question',
+    isListening: alwaysOnVoice || wakeStatus === 'awaiting_question' || wakeStatus === 'listening',
     isSpeaking: mikoSpeaking,
-    isThinking: askingTutor || voiceState === 'processing',
+    isThinking: askingTutor,
     phoneSuspected: sessionState.phoneSuspected,
     gazeX: gaze.x,
     gazeY: gaze.y,
@@ -704,13 +734,11 @@ export default function StudyRoomPage() {
               <FocusStatusBar
                 vision={sessionState.visionObservation}
                 micState={
-                  voiceState === 'listening' || wakeStatus === 'awaiting_question'
+                  wakeStatus === 'awaiting_question' || alwaysOnVoice
                     ? 'listening'
-                    : alwaysOnVoice
-                      ? 'wake'
-                      : profile?.preferences.micEnabled
-                        ? 'ready'
-                        : 'off'
+                    : profile?.preferences.micEnabled
+                      ? 'ready'
+                      : 'off'
                 }
                 online={online}
                 mode={capabilities.mode}
@@ -748,7 +776,44 @@ export default function StudyRoomPage() {
         </header>
 
         {/* Main Immersive Workspace */}
-        <div className="flex-1 w-full max-w-6xl mx-auto px-4 pt-4 pb-32 sm:pb-8 space-y-4">
+        <div
+          className={`flex-1 w-full max-w-6xl mx-auto px-4 pt-4 pb-32 sm:pb-8 space-y-4 transition ${
+            fullscreenExitAlert ? 'ring-2 ring-[#FF4D4F] rounded-[14px]' : ''
+          }`}
+        >
+          {/* Fullscreen Exit RED ALERT Banner */}
+          {fullscreenExitAlert && (
+            <div
+              role="alert"
+              className="rounded-[12px] bg-[#FF4D4F]/18 border-2 border-[#FF4D4F] shadow-[0_0_40px_rgba(255,77,79,0.4)] px-4 py-3.5 flex flex-wrap items-center justify-between gap-3 animate-pulse"
+            >
+              <div className="space-y-0.5">
+                <p className="text-sm font-bold text-[#FF7B72] flex items-center gap-2">
+                  <AlertTriangle className="w-4 h-4 shrink-0" />
+                  FULLSCREEN EXITED — COME ON, COME ON! RETURN TO FOCUS NOW!
+                </p>
+                <p className="text-xs text-[#F7F8F8]">
+                  You left fullscreen during your study block. Click Return to Fullscreen or Pause your session.
+                </p>
+              </div>
+              <div className="flex flex-wrap gap-2">
+                <Button size="sm" variant="danger" onClick={handleToggleFullscreen}>
+                  Return to Fullscreen Now
+                </Button>
+                <Button
+                  size="sm"
+                  variant="secondary"
+                  onClick={() => {
+                    setFullscreenExitAlert(false);
+                    dispatch({ type: 'MANUAL_PAUSE', payload: { nowMs: Date.now() } });
+                  }}
+                >
+                  Pause Study
+                </Button>
+              </div>
+            </div>
+          )}
+
           {/* Cross-Tab Lock / Session Alerts */}
           {tabLockConflict && (
             <div className="rounded-[12px] bg-[#FB7185]/12 border border-[#FB7185]/40 px-4 py-2.5 text-xs text-[#FB7185] flex items-center justify-between gap-2">
@@ -898,11 +963,10 @@ export default function StudyRoomPage() {
                   }
                   if (next) {
                     speechQueue.playTone('listening');
-                    const agentName = profile?.preferences.mikoName ?? 'MIKO';
                     speechQueue.speak({
                       id: `wake-enable-${Date.now()}`,
                       priority: 3,
-                      text: `Always-on voice activated! Say "Hey ${agentName}" anytime to talk with me.`,
+                      text: `Automated hands-free mic is active! Just speak aloud anytime and I will answer automatically.`,
                       language: profile?.language ?? 'en-IN',
                     });
                   }
@@ -915,8 +979,8 @@ export default function StudyRoomPage() {
               >
                 <Mic className="w-3.5 h-3.5" />
                 {alwaysOnVoice
-                  ? `Hey ${profile?.preferences.mikoName ?? 'MIKO'}: On`
-                  : `Hey ${profile?.preferences.mikoName ?? 'MIKO'} Voice`}
+                  ? 'Automated Mic: On'
+                  : 'Automated Mic: Off'}
               </button>
 
               <label className="inline-flex items-center gap-1.5 text-xs text-[#8A8F98]">
@@ -990,7 +1054,71 @@ export default function StudyRoomPage() {
             })}
           </div>
 
-          {activeTab === 'source' && <SourceViewer chunks={chunks} />}
+          {activeTab === 'source' && (
+            <div className="space-y-4">
+              <SourceViewer chunks={chunks} />
+
+              {/* Auto-Synthesized Lesson Syllabus & Conceptual Questions */}
+              <div className="rounded-[12px] bg-[#0F1011] border border-[#23252A] p-4 space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <h2 className="font-heading text-xs font-semibold uppercase tracking-wider text-[#9AA5F6] flex items-center gap-1.5">
+                      <Sparkles className="w-3.5 h-3.5" />
+                      Lesson Syllabus &amp; Practice Questions (Auto-Generated)
+                    </h2>
+                    <p className="text-xs text-[#8A8F98] mt-0.5">
+                      Speak any question aloud (hands-free Automated Mic is listening) or tap a question below for a spoken explanation.
+                    </p>
+                  </div>
+                </div>
+
+                {generatedLessonQuestions.length > 0 && (
+                  <div className="grid sm:grid-cols-2 gap-2">
+                    {generatedLessonQuestions.map((gq, idx) => (
+                      <button
+                        key={gq.id}
+                        type="button"
+                        onClick={() => handleAskMikoSubmit(undefined, gq.question)}
+                        className="text-left rounded-[9px] bg-[#141516] border border-[#23252A] hover:border-[#5E6AD2]/60 p-3 space-y-1 transition cursor-pointer"
+                      >
+                        <span className="text-[11px] font-semibold text-[#9AA5F6]">
+                          Q{idx + 1} • {gq.topic}
+                        </span>
+                        <p className="text-xs text-[#F7F8F8] leading-snug">{gq.question}</p>
+                      </button>
+                    ))}
+                  </div>
+                )}
+
+                {tutorAnswer && (
+                  <div className="rounded-[10px] bg-[#141516] border border-[#27A644]/35 p-3.5 space-y-2 text-xs">
+                    <p className="text-[#F7F8F8] leading-relaxed">{tutorAnswer.explanation}</p>
+                    {tutorAnswer.workedExample && (
+                      <p className="text-[#D0D6E0]">
+                        <strong className="text-[#27A644]">Example:</strong> {tutorAnswer.workedExample}
+                      </p>
+                    )}
+                    <p className="text-[#94A3B8]">
+                      <strong>Check:</strong> {tutorAnswer.checkQuestion}
+                    </p>
+                  </div>
+                )}
+
+                <div className="flex flex-col sm:flex-row gap-2 pt-1">
+                  <input
+                    value={doubtQuery}
+                    onChange={(e) => setDoubtQuery(e.target.value)}
+                    placeholder="Or type any quick doubt here..."
+                    className="flex-1 rounded-[8px] bg-[#08090A] border border-[#23252A] px-3 py-1.5 text-xs text-[#F7F8F8] placeholder:text-[#62666D]"
+                  />
+                  <Button size="sm" variant="secondary" onClick={() => handleAskMikoSubmit()} disabled={askingTutor}>
+                    <Sparkles className="w-3.5 h-3.5" />
+                    {askingTutor ? 'Explaining...' : 'Explain'}
+                  </Button>
+                </div>
+              </div>
+            </div>
+          )}
           {activeTab === 'notes' && task && (
             <DigitalNotebook key={task.id} taskId={task.id} initialNotes={task.notesMarkdown ?? ''} />
           )}
@@ -1032,28 +1160,32 @@ export default function StudyRoomPage() {
           reducedMotion={profile?.preferences.reducedMotion}
           muted={profile?.preferences.muted}
           onToggleMute={() => updatePreferences({ muted: !(profile?.preferences.muted ?? false) })}
-          onAskMiko={() => {
-            setAskAutoMic(false);
-            setAskDialogOpen(true);
-          }}
-          onVoiceAsk={() => {
-            speechQueue.unlockAudio();
-            setAskAutoMic(true);
-            setAskDialogOpen(true);
-          }}
         />
 
         {/* Bottom Docked Study Controls */}
         <StudyBottomControls
           state={sessionState.state}
           isFullscreen={isFullscreen}
+          autoMicEnabled={alwaysOnVoice}
+          onToggleAutoMic={() => {
+            speechQueue.unlockAudio();
+            const next = !alwaysOnVoice;
+            setAlwaysOnVoice(next);
+            try {
+              window.localStorage.setItem('doit_always_on_voice', next ? '1' : '0');
+            } catch {
+              // ignore
+            }
+          }}
           onStartOrResume={handleStartOrResume}
           onPause={() => {
             sfx.play('pause');
+            setFullscreenExitAlert(false);
             dispatch({ type: 'MANUAL_PAUSE', payload: { nowMs: Date.now() } });
           }}
           onBreak={() => {
             sfx.play('break');
+            setFullscreenExitAlert(false);
             dispatch({
               type: 'START_BREAK',
               payload: { nowMs: Date.now(), breakSeconds: 5 * 60 },
@@ -1066,96 +1198,16 @@ export default function StudyRoomPage() {
               payload: { nowMs: Date.now(), autoStartOptIn: true },
             });
           }}
-          onAskMiko={() => {
-            setAskAutoMic(false);
-            setAskDialogOpen(true);
-          }}
-          onVoiceAsk={() => {
-            speechQueue.unlockAudio();
-            setAskAutoMic(true);
-            setAskDialogOpen(true);
-          }}
           onFinishTopic={handleFinishTopic}
           onToggleFullscreen={handleToggleFullscreen}
           onExit={() => {
+            setFullscreenExitAlert(false);
             setCameraEnabled(false);
             dispatch({ type: 'END_SESSION', payload: { nowMs: Date.now() } });
             router.push('/today');
           }}
         />
       </div>
-
-      {/* Ask MIKO Modal with Auto-Voice Mic & Live Spoken Answer */}
-      <Dialog
-        open={askDialogOpen}
-        onClose={() => {
-          setAskAutoMic(false);
-          setAskDialogOpen(false);
-        }}
-        title={`Ask ${profile?.preferences.mikoName ?? 'MIKO'} (Grounded Voice & Whiteboard)`}
-        description="Speak or type your doubt — MIKO auto-sends on pause, renders equations on the white paper board, and talks back."
-        maxWidthClass="max-w-2xl"
-      >
-        <div className="space-y-4">
-          <VoiceRecorder
-            language={profile?.language ?? 'en-IN'}
-            liveSarvamReady={capabilities.liveSarvamReady}
-            autoSendOnSilence
-            autoStart={askAutoMic}
-            label="Voice Ask (Auto-Send)"
-            onStateChange={setVoiceState}
-            onTranscript={(text) => {
-              setAskAutoMic(false);
-              handleAskMikoSubmit(undefined, text);
-            }}
-          />
-
-          <div className="flex flex-col sm:flex-row gap-2">
-            <input
-              value={doubtQuery}
-              onChange={(e) => setDoubtQuery(e.target.value)}
-              placeholder="Or type: Why is first-order half-life independent of [A]₀?"
-              className="flex-1 rounded-[8px] bg-[#08090A] border border-[#23252A] px-3 py-2 text-sm text-[#F7F8F8] placeholder:text-[#62666D]"
-            />
-            <Button variant="mint" onClick={() => handleAskMikoSubmit()} disabled={askingTutor}>
-              <Sparkles className="w-4 h-4" />
-              {askingTutor ? 'Thinking...' : 'Explain'}
-            </Button>
-            <Button variant="secondary" onClick={() => handleAskMikoSubmit('te-IN')} disabled={askingTutor}>
-              Telugu
-            </Button>
-          </div>
-
-          {tutorAnswer && (
-            <div className="rounded-[10px] bg-[#141516] border border-[#23252A] p-4 space-y-3 text-sm">
-              <p className="text-[#F7F8F8] leading-relaxed">{tutorAnswer.explanation}</p>
-              {tutorAnswer.workedExample && (
-                <div className="rounded-[8px] bg-[#0F1011] border border-[#23252A] p-3 text-xs text-[#27A644]">
-                  <strong>Worked Example:</strong> <span className="text-[#D0D6E0]">{tutorAnswer.workedExample}</span>
-                </div>
-              )}
-              <p className="text-xs text-[#D0D6E0]">
-                <strong>Quick Check:</strong> {tutorAnswer.checkQuestion}
-              </p>
-              {tutorAnswer.citations.length > 0 && (
-                <div className="pt-2 border-t border-[#23252A] text-[11px] text-[#8A8F98]">
-                  Cited: {tutorAnswer.citations.map((c) => `[${c.sourceId} p.${c.page}]`).join(', ')}
-                </div>
-              )}
-              <Button
-                size="sm"
-                variant="mint"
-                onClick={() => {
-                  setAskDialogOpen(false);
-                  setActiveTab('whiteboard');
-                }}
-              >
-                Open Visual Steps on White Whiteboard
-              </Button>
-            </div>
-          )}
-        </div>
-      </Dialog>
     </AppShell>
   );
 }

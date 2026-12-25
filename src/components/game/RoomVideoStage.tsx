@@ -15,6 +15,7 @@ import {
 import { Button } from '@/components/ui/Button';
 import { StaticMiko } from '@/components/miko/StaticMiko';
 import { detectWakePhrase } from '@/features/miko/wakeWord';
+import { toSpeechRecognitionLang } from '@/lib/i18n/languages';
 import { sfx } from '@/features/miko/sfx';
 import { speechQueue } from '@/features/miko/speechQueue';
 import type { MikoAnimationState } from '@/lib/contracts/entities';
@@ -445,7 +446,7 @@ export function RoomVideoStage({
       if (cancelled) return;
       try {
         rec = new SpeechCtor();
-        rec.lang = language === 'te-IN' ? 'te-IN' : 'en-IN';
+        rec.lang = toSpeechRecognitionLang(language);
         rec.continuous = true;
         rec.interimResults = true;
 

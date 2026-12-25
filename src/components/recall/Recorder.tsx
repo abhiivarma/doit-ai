@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Mic, Square, Volume2, Loader2 } from 'lucide-react';
 import type { StudyLanguage } from '@/lib/contracts/entities';
+import { toSpeechRecognitionLang } from '@/lib/i18n/languages';
 import { speechQueue } from '@/features/miko/speechQueue';
 import { Button } from '@/components/ui/Button';
 
@@ -129,7 +130,7 @@ export function VoiceRecorder({
       if (WinSpeech) {
         try {
           const rec = new WinSpeech();
-          rec.lang = language === 'te-IN' ? 'te-IN' : 'en-IN';
+          rec.lang = toSpeechRecognitionLang(language);
           rec.continuous = true;
           rec.interimResults = true;
           rec.onresult = (ev) => {

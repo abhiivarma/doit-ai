@@ -64,7 +64,6 @@ export async function POST(req: Request) {
       filename: (audio as File).name || 'recording.webm',
       languageCode: langParam,
       mode,
-      keyterms: ['half-life', 'first-order', 'ligand', 'rate constant', 'ln(2)/k'],
       requestId,
     });
 

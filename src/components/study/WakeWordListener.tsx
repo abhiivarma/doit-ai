@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState } from 'react';
 import { speechQueue } from '@/features/miko/speechQueue';
+import { toSpeechRecognitionLang } from '@/lib/i18n/languages';
 import { detectConversationalCheck, detectWakePhrase } from '@/features/miko/wakeWord';
 
 interface SpeechRecEvent {
@@ -26,6 +27,7 @@ interface SpeechRecInstance {
 export function useWakeWordListener({
   enabled,
   suspended,
+  directListen = false,
   mikoName,
   language,
   onWake,
@@ -33,6 +35,8 @@ export function useWakeWordListener({
 }: {
   enabled: boolean;
   suspended: boolean;
+  /** When true (Automated Hands-Free Mic), natural spoken questions trigger automatically without requiring the wake word. */
+  directListen?: boolean;
   mikoName: string;
   language: string;
   onWake: (payload: { trailingQuery: string; isAgreementCheck: boolean; rawHeard: string }) => void;
@@ -44,6 +48,7 @@ export function useWakeWordListener({
   const onWakeRef = useRef(onWake);
   const onUnsupportedRef = useRef(onUnsupported);
   const mikoNameRef = useRef(mikoName);
+  const directListenRef = useRef(directListen);
   const cooldownUntilRef = useRef(0);
   const awaitingQuestionUntilRef = useRef(0);
   const recognitionRef = useRef<SpeechRecInstance | null>(null);
@@ -52,7 +57,8 @@ export function useWakeWordListener({
     onWakeRef.current = onWake;
     onUnsupportedRef.current = onUnsupported;
     mikoNameRef.current = mikoName;
-  }, [onWake, onUnsupported, mikoName]);
+    directListenRef.current = directListen;
+  }, [onWake, onUnsupported, mikoName, directListen]);
 
   useEffect(() => {
     if (!enabled || suspended) {
@@ -83,12 +89,37 @@ export function useWakeWordListener({
 
     let cancelled = false;
     let restartTimer: ReturnType<typeof setTimeout> | null = null;
+    let silenceTimer: ReturnType<typeof setTimeout> | null = null;
+    let pendingDirectText = '';
+
+    const emitDirectQuery = (raw: string) => {
+      const clean = raw.trim();
+      if (!clean) return;
+      const now = Date.now();
+      if (now < cooldownUntilRef.current || speechQueue.isSpeakingOrCoolingDown()) return;
+      const wake = detectWakePhrase(clean, mikoNameRef.current);
+      const queryText = wake.matched && wake.trailingQuery ? wake.trailingQuery : clean;
+      if (queryText.split(/\s+/).filter(Boolean).length < 2 && !wake.matched) return;
+      cooldownUntilRef.current = now + 2600;
+      awaitingQuestionUntilRef.current = 0;
+      pendingDirectText = '';
+      if (silenceTimer) {
+        clearTimeout(silenceTimer);
+        silenceTimer = null;
+      }
+      setStatus('listening');
+      onWakeRef.current({
+        trailingQuery: queryText,
+        isAgreementCheck: wake.matched ? wake.isAgreementCheck : false,
+        rawHeard: clean,
+      });
+    };
 
     const startRec = () => {
       if (cancelled) return;
       try {
         const rec = new SpeechCtor();
-        rec.lang = language === 'te-IN' ? 'te-IN' : 'en-IN';
+        rec.lang = toSpeechRecognitionLang(language);
         rec.continuous = true;
         rec.interimResults = true;
 
@@ -100,6 +131,24 @@ export function useWakeWordListener({
             const transcript = res[0]?.transcript?.trim() ?? '';
             if (!transcript) continue;
             setLastHeard(transcript);
+
+            // Automated Hands-Free mode: respond naturally to any spoken utterance after brief pause or final
+            if (directListenRef.current && now >= cooldownUntilRef.current) {
+              pendingDirectText = transcript;
+              if (silenceTimer) clearTimeout(silenceTimer);
+              if (res.isFinal) {
+                emitDirectQuery(transcript);
+                return;
+              }
+              if (transcript.split(/\s+/).filter(Boolean).length >= 2) {
+                silenceTimer = setTimeout(() => {
+                  if (!cancelled && pendingDirectText) {
+                    emitDirectQuery(pendingDirectText);
+                  }
+                }, 1250);
+              }
+              continue;
+            }
 
             // If MIKO was just woken cleanly and user finished speaking a follow-up question
             if (now < awaitingQuestionUntilRef.current && res.isFinal) {
@@ -184,6 +233,7 @@ export function useWakeWordListener({
     return () => {
       cancelled = true;
       if (restartTimer) clearTimeout(restartTimer);
+      if (silenceTimer) clearTimeout(silenceTimer);
       if (recognitionRef.current) {
         try {
           recognitionRef.current.onend = null;

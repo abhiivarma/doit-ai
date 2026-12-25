@@ -18,6 +18,7 @@ import {
   resetAllLocalData,
   seedChemistryDemo,
 } from '@/lib/local/db';
+import { STUDY_LANGUAGE_OPTIONS } from '@/lib/i18n/languages';
 import type { CoachingTone, StudyLanguage } from '@/lib/contracts/entities';
 
 export default function SettingsPage() {
@@ -85,11 +86,14 @@ export default function SettingsPage() {
               <select
                 value={profile?.language ?? 'en-IN'}
                 onChange={(e) => updateProfile({ language: e.target.value as StudyLanguage })}
+                style={{ colorScheme: 'dark' }}
                 className="mt-1.5 w-full rounded-[8px] bg-[#08090A] border border-[#23252A] px-3 py-2 text-sm text-[#F7F8F8]"
               >
-                <option value="en-IN">English (India)</option>
-                <option value="te-IN">Telugu (తెలుగు)</option>
-                <option value="mixed-te-en">Mixed Telugu-English</option>
+                {STUDY_LANGUAGE_OPTIONS.map((opt) => (
+                  <option key={opt.id} value={opt.id}>
+                    {opt.label} ({opt.nativeLabel})
+                  </option>
+                ))}
               </select>
             </label>
 

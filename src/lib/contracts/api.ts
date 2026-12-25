@@ -1,4 +1,7 @@
 import { z } from 'zod';
+import { SARVAM_STUDY_LANGUAGES } from '@/lib/i18n/languages';
+
+export const StudyLanguageSchema = z.enum(SARVAM_STUDY_LANGUAGES);
 
 export const ApiErrorCodeSchema = z.enum([
   'INVALID_INPUT',
@@ -45,7 +48,7 @@ export const WhiteboardOpSchema = z.object({
 export const PlanRequestSchema = z.object({
   goal: z.string().min(2).max(240),
   examDate: z.string().nullable().optional(),
-  language: z.enum(['en-IN', 'te-IN', 'mixed-te-en']).default('en-IN'),
+  language: StudyLanguageSchema.default('en-IN'),
   dailyMinutes: z.number().int().min(10).max(720).default(60),
   chunks: z
     .array(
@@ -63,7 +66,7 @@ export const PlanRequestSchema = z.object({
 export const TeachRequestSchema = z.object({
   question: z.string().min(2).max(600),
   topicTitle: z.string().min(1).max(200),
-  language: z.enum(['en-IN', 'te-IN', 'mixed-te-en']).default('en-IN'),
+  language: StudyLanguageSchema.default('en-IN'),
   romanizedCaptions: z.boolean().default(true),
   callMode: z.boolean().default(false),
   conversationHistory: z
@@ -91,7 +94,7 @@ export const QuizRequestSchema = z.object({
   taskId: z.string().min(1).max(120),
   objective: z.string().min(2).max(400),
   questionType: z.enum(['oral_viva', 'short_written', 'mcq', 'code_predict', 'flashcard']).default('oral_viva'),
-  language: z.enum(['en-IN', 'te-IN', 'mixed-te-en']).default('en-IN'),
+  language: StudyLanguageSchema.default('en-IN'),
   chunks: z
     .array(
       z.object({
@@ -110,7 +113,7 @@ export const GradeRequestSchema = z.object({
   answer: z.string().min(1).max(3000),
   attemptKey: z.string().min(1).max(120),
   assisted: z.boolean().optional().default(false),
-  language: z.enum(['en-IN', 'te-IN', 'mixed-te-en']).default('en-IN'),
+  language: StudyLanguageSchema.default('en-IN'),
   sealedRubricToken: z.string().optional(),
   chunks: z
     .array(
@@ -126,7 +129,7 @@ export const GradeRequestSchema = z.object({
 
 export const TtsRequestSchema = z.object({
   text: z.string().min(1).max(2000),
-  language: z.enum(['en-IN', 'te-IN', 'mixed-te-en']).default('en-IN'),
+  language: StudyLanguageSchema.default('en-IN'),
   speaker: z.string().max(80).optional(),
   pace: z.number().min(0.6).max(1.6).default(1.0),
   includeRomanizedCaption: z.boolean().default(true),

@@ -111,6 +111,17 @@ test.describe('Glassmorphic 5-Step Setup Wizard & Chapter Selector', () => {
     await page.waitForURL('**/today');
     await expect(page.getByText(/OSI Model/i).first()).toBeVisible({ timeout: 10_000 });
 
+    // Verify no "Welcome" sidebar link, Dashboard links to /today, and user displayName is NOT poisoned with class string
+    await expect(page.getByRole('link', { name: /^Welcome$/i })).toHaveCount(0);
+    await expect(page.getByRole('link', { name: /Dashboard/i }).first()).toBeVisible();
+    await expect(page.getByText(/B\.Tech \/ Undergraduate\s*•\s*MIKO/i)).toHaveCount(0);
+
+    // Navigate to Challenges and confirm flashcards/boss belong to Computer Networks — zero Chemistry fallback
+    await page.goto('/challenges');
+    await page.waitForLoadState('networkidle');
+    await expect(page.getByText(/Computer Networks/i).first()).toBeVisible();
+    await expect(page.getByText(/Coordination Compounds|CK-01|differential rate law/i)).toHaveCount(0);
+
     expect(errors).toEqual([]);
   });
 });

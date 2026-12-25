@@ -92,6 +92,13 @@ export default function RoomsLobbyPage() {
     };
 
     await db.rooms.put(record);
+    // Register on shared server room registry so ANY browser/incognito/device can join by invite code!
+    await fetch('/api/rooms/shared', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ action: 'create', room: record }),
+    }).catch(() => undefined);
+
     try {
       const bc = new BroadcastChannel('doit-ai-rooms');
       bc.postMessage({ type: 'ROOM_UPDATED', room: record });
@@ -112,6 +119,8 @@ export default function RoomsLobbyPage() {
       return;
     }
 
+    const userAlias = alias.trim() || 'Scholar';
+
     if (cloudRoomsReady) {
       const supa = createSupabaseBrowserClient();
       const cloudUser = supa ? (await supa.auth.getUser().catch(() => null))?.data.user : null;
@@ -119,7 +128,7 @@ export default function RoomsLobbyPage() {
         const res = await fetch('/api/rooms/join', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ inviteCode: code, alias: alias.trim() || 'Scholar' }),
+          body: JSON.stringify({ inviteCode: code, alias: userAlias }),
         });
         const json = (await res.json()) as {
           ok: boolean;
@@ -133,16 +142,49 @@ export default function RoomsLobbyPage() {
       }
     }
 
+    // Look up across browsers/incognito/devices via shared server room store first
+    try {
+      const sharedRes = await fetch('/api/rooms/shared', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action: 'join', inviteCode: code, alias: userAlias }),
+      });
+      const sharedJson = (await sharedRes.json()) as {
+        ok: boolean;
+        data?: { room: LocalRoomRecord };
+      };
+      if (sharedJson.ok && sharedJson.data?.room) {
+        const syncedRoom: LocalRoomRecord = {
+          ...sharedJson.data.room,
+          members: sharedJson.data.room.members.map((m) => ({
+            ...m,
+            isSelf: m.alias.toLowerCase() === userAlias.toLowerCase(),
+          })),
+        };
+        await db.rooms.put(syncedRoom);
+        try {
+          const bc = new BroadcastChannel('doit-ai-rooms');
+          bc.postMessage({ type: 'ROOM_UPDATED', room: syncedRoom });
+          bc.close();
+        } catch {
+          // ignore
+        }
+        router.push(`/rooms/${syncedRoom.id}`);
+        return;
+      }
+    } catch {
+      // fall through to browser IndexedDB check
+    }
+
     const found = await db.rooms.where('inviteCode').equals(code).first();
     if (!found) {
       pushToast({
-        title: 'Room code not found on this browser',
-        description: 'Create a room first, or configure Supabase for cross-device invites.',
+        title: `Room code "${code}" not found`,
+        description: 'Check the 6-character code or ask the host to share an active room.',
         variant: 'warning',
       });
       return;
     }
-    const userAlias = alias.trim() || 'Scholar';
     const exists = found.members.some((m) => m.alias.toLowerCase() === userAlias.toLowerCase());
     if (!exists) {
       const joinedRoom: LocalRoomRecord = {
@@ -201,7 +243,7 @@ export default function RoomsLobbyPage() {
 
           <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-[#141516] border border-[#23252A] text-xs text-[#27A644]">
             <Radio className="w-3.5 h-3.5" />
-            {cloudRoomsReady ? 'Cloud Realtime Active' : 'Multi-Tab Live Sync Active'}
+            {cloudRoomsReady ? 'Cross-Browser & Supabase Ready' : 'Cross-Browser Room Sync Active'}
           </span>
         </header>
 
@@ -280,7 +322,7 @@ export default function RoomsLobbyPage() {
               <div className="rounded-[8px] bg-[#141516] border border-[#23252A] p-3 flex items-start gap-2.5 text-xs text-[#8A8F98]">
                 <Shield className="w-4 h-4 text-[#27A644] shrink-0 mt-0.5" />
                 <span>
-                  Rooms synchronize live focus timers &amp; verified XP across tabs via BroadcastChannel cleanly on localhost, and over Supabase Realtime when configured. Zero simulated bots.
+                  Rooms sync by 6-character code across different browsers, incognito windows, and local sessions via the server room store cleanly.
                 </span>
               </div>
             </div>

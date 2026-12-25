@@ -6,15 +6,18 @@ import { AppShell } from '@/components/ui/AppShell';
 import { StudyHeatmap } from '@/components/game/StudyHeatmap';
 import { AnalyticsCharts, type TopicAccuracyDatum } from '@/components/game/AnalyticsCharts';
 import { buildStudyHeatmap } from '@/features/game/streaks';
+import { resolveActiveCourse } from '@/lib/local/activeCourse';
 import { db, seedChemistryDemo } from '@/lib/local/db';
 import type {
   AttemptRecord,
+  Course,
   RewardLedgerEntry,
   StudySessionRecord,
   StudyTask,
 } from '@/lib/contracts/entities';
 
 export default function ProgressPage() {
+  const [courses, setCourses] = useState<Course[]>([]);
   const [tasks, setTasks] = useState<StudyTask[]>([]);
   const [sessions, setSessions] = useState<StudySessionRecord[]>([]);
   const [attempts, setAttempts] = useState<AttemptRecord[]>([]);
@@ -23,12 +26,14 @@ export default function ProgressPage() {
   useEffect(() => {
     async function load() {
       await seedChemistryDemo();
-      const [t, s, a, r] = await Promise.all([
+      const [c, t, s, a, r] = await Promise.all([
+        db.courses.toArray(),
         db.tasks.toArray(),
         db.sessions.toArray(),
         db.attempts.toArray(),
         db.rewardLedger.toArray(),
       ]);
+      setCourses(c);
       setTasks(t);
       setSessions(s);
       setAttempts(a);
@@ -37,11 +42,17 @@ export default function ProgressPage() {
     load();
   }, []);
 
+  const activeCourse = resolveActiveCourse(courses);
+  const scopedTasks = activeCourse ? tasks.filter((t) => t.courseId === activeCourse.id) : tasks;
+  const scopedTaskIds = new Set(scopedTasks.map((t) => t.id));
+  const scopedSessions = sessions.filter((s) => scopedTaskIds.has(s.taskId));
+  const scopedAttempts = attempts.filter((a) => scopedTaskIds.has(a.taskId));
+
   const totalFocusMinutes = Math.round(
-    sessions.reduce((sum, s) => sum + s.activeSeconds, 0) / 60
+    scopedSessions.reduce((sum, s) => sum + s.activeSeconds, 0) / 60
   );
-  const completedTasks = tasks.filter((t) => t.status === 'completed').length;
-  const verifiedAttempts = attempts.filter((a) => a.verification !== 'self_reported');
+  const completedTasks = scopedTasks.filter((t) => t.status === 'completed').length;
+  const verifiedAttempts = scopedAttempts.filter((a) => a.verification !== 'self_reported');
   const avgRecall =
     verifiedAttempts.length > 0
       ? Math.round(
@@ -49,11 +60,11 @@ export default function ProgressPage() {
             verifiedAttempts.length
         )
       : 0;
-  const interruptions = sessions.reduce((sum, s) => sum + s.interruptionCount, 0);
+  const interruptions = scopedSessions.reduce((sum, s) => sum + s.interruptionCount, 0);
 
   const heatmapCells = buildStudyHeatmap({ sessions, rewards });
 
-  const chartData: TopicAccuracyDatum[] = tasks.map((t) => {
+  const chartData: TopicAccuracyDatum[] = scopedTasks.map((t) => {
     const taskMins = Math.round(
       sessions
         .filter((s) => s.taskId === t.id)

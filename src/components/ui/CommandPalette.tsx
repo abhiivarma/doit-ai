@@ -45,15 +45,15 @@ export function CommandPalette() {
     return [
       {
         id: 'start-study',
-        label: 'Start study session (Half-life demo or Next task)',
+        label: 'Start next study session (Active Course)',
         category: 'Focus',
         shortcut: 'S',
         icon: <Play className="w-4 h-4 text-[#F7F8F8]" />,
-        run: () => go('/study/task-ck-02'),
+        run: () => go('/study/next'),
       },
       {
         id: 'today-plan',
-        label: "Open Today's study plan & tasks",
+        label: "Open Dashboard & Today's study plan",
         category: 'Plan',
         shortcut: 'T',
         icon: <Calendar className="w-4 h-4 text-[#8A8F98]" />,

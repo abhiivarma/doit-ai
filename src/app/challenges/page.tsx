@@ -1,61 +1,141 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
 import { Swords, RotateCw, ArrowLeft, ArrowRight, Sparkles, Check } from 'lucide-react';
 import { AppShell } from '@/components/ui/AppShell';
 import { Button } from '@/components/ui/Button';
 import { CHEMISTRY_QUESTIONS } from '@/fixtures/chemistry';
 import { PYTHON_QUESTIONS } from '@/fixtures/python';
+import { resolveActiveCourse, setSavedActiveCourseId } from '@/lib/local/activeCourse';
 import { db, seedChemistryDemo } from '@/lib/local/db';
+import { craftOrderedAiStyleQuestionsLocally } from '@/features/learning/questionSplit';
 import { getDailyChallengeProgress } from '@/features/game/streaks';
 import { useApp } from '@/components/providers/AppProvider';
-import type { RewardLedgerEntry, StudySessionRecord, StudyTask } from '@/lib/contracts/entities';
+import type { Course, MaterialChunk, RewardLedgerEntry, StudySessionRecord, StudyTask } from '@/lib/contracts/entities';
+
+interface FlashcardItem {
+  id: string;
+  taskId: string;
+  prompt: string;
+  answer: string;
+  tag: string;
+}
 
 export default function ChallengesPage() {
   const { profile, pushToast } = useApp();
   const [flipped, setFlipped] = useState(false);
   const [cardIdx, setCardIdx] = useState(0);
   const [masteredIds, setMasteredIds] = useState<Set<string>>(new Set());
+  const [courses, setCourses] = useState<Course[]>([]);
+  const [selectedCourseId, setSelectedCourseId] = useState<string>('');
   const [rewards, setRewards] = useState<RewardLedgerEntry[]>([]);
   const [sessions, setSessions] = useState<StudySessionRecord[]>([]);
-  const [customTasks, setCustomTasks] = useState<StudyTask[]>([]);
-
-  const baseCards = [...Object.values(CHEMISTRY_QUESTIONS), ...Object.values(PYTHON_QUESTIONS)].map((q) => ({
-    id: q.id,
-    taskId: q.taskId,
-    prompt: q.prompt,
-    answer: q.sampleAnswer,
-    tag: q.sourceReferences.join(', '),
-  }));
-
-  const dynamicCards = customTasks
-    .filter((t) => !baseCards.some((b) => b.taskId === t.id))
-    .map((t) => ({
-      id: `CARD-${t.id}`,
-      taskId: t.id,
-      prompt: `${t.title}: ${t.objective}`,
-      answer: `Target evidence: ${t.completionEvidence}`,
-      tag: t.chapterTitle,
-    }));
-
-  const cards = [...baseCards, ...dynamicCards];
-  const currentCard = cards[cardIdx % cards.length];
+  const [allTasks, setAllTasks] = useState<StudyTask[]>([]);
+  const [allChunks, setAllChunks] = useState<MaterialChunk[]>([]);
 
   useEffect(() => {
     async function load() {
       await seedChemistryDemo();
-      const [r, s, t] = await Promise.all([
+      const [c, r, s, t, ch] = await Promise.all([
+        db.courses.toArray(),
         db.rewardLedger.toArray(),
         db.sessions.toArray(),
         db.tasks.orderBy('orderIndex').toArray(),
+        db.chunks.toArray(),
       ]);
+      setCourses(c);
       setRewards(r);
       setSessions(s);
-      setCustomTasks(t);
+      setAllTasks(t);
+      setAllChunks(ch);
+      const preferred = resolveActiveCourse(c);
+      if (preferred) setSelectedCourseId(preferred.id);
     }
     load();
   }, []);
+
+  const activeCourse =
+    courses.find((c) => c.id === selectedCourseId) ??
+    resolveActiveCourse(courses);
+
+  const cards = useMemo<FlashcardItem[]>(() => {
+    if (activeCourse?.id === 'course-ap-chem-demo') {
+      return Object.values(CHEMISTRY_QUESTIONS).map((q) => ({
+        id: q.id,
+        taskId: q.taskId,
+        prompt: q.prompt,
+        answer: q.sampleAnswer,
+        tag: q.sourceReferences.join(', '),
+      }));
+    }
+    if (activeCourse?.id === 'course-python-demo') {
+      return Object.values(PYTHON_QUESTIONS).map((q) => ({
+        id: q.id,
+        taskId: q.taskId,
+        prompt: q.prompt,
+        answer: q.sampleAnswer,
+        tag: q.sourceReferences.join(', '),
+      }));
+    }
+
+    const scopedTasks = activeCourse
+      ? allTasks.filter((t) => t.courseId === activeCourse.id)
+      : allTasks;
+    const scopedChunks = activeCourse
+      ? allChunks.filter((c) => c.courseId === activeCourse.id)
+      : allChunks;
+
+    const list: FlashcardItem[] = [];
+    scopedTasks.forEach((t, idx) => {
+      const matchingChunk = scopedChunks.find((c) => t.sourceRefs.includes(c.id)) ?? scopedChunks[idx];
+      const generated = craftOrderedAiStyleQuestionsLocally(
+        matchingChunk?.excerpt || `${t.title}. ${t.objective}`,
+        t.title,
+        2
+      );
+      if (generated.length > 0) {
+        generated.forEach((gq, gIdx) => {
+          list.push({
+            id: `FC-${t.id}-${gIdx}`,
+            taskId: t.id,
+            prompt: gq.question,
+            answer: `${gq.hint}\n\nConcept Summary: ${matchingChunk?.excerpt ?? t.objective}`,
+            tag: `${t.chapterTitle} • ${gq.topic}`,
+          });
+        });
+      } else {
+        list.push({
+          id: `FC-${t.id}`,
+          taskId: t.id,
+          prompt: `Explain the core principles of ${t.title} with one example.`,
+          answer: t.objective || t.completionEvidence,
+          tag: t.chapterTitle,
+        });
+      }
+    });
+
+    if (list.length > 0) return list;
+    return [
+      {
+        id: 'FC-EMPTY',
+        taskId: 'next',
+        prompt: 'Upload a syllabus or create a course plan to generate course-specific flashcards.',
+        answer: 'Open Dashboard or My Courses to upload your chapters or PDF.',
+        tag: activeCourse?.title || 'Study Deck',
+      },
+    ];
+  }, [activeCourse, allChunks, allTasks]);
+
+  const safeIdx = cardIdx % cards.length;
+  const currentCard = cards[safeIdx];
+  const scopedTasksForCourse = activeCourse
+    ? allTasks.filter((t) => t.courseId === activeCourse.id)
+    : allTasks;
+  const bossTask =
+    scopedTasksForCourse.find((t) => t.isBossChallenge) ??
+    scopedTasksForCourse[scopedTasksForCourse.length - 1] ??
+    null;
 
   const challenges = getDailyChallengeProgress({ profile, rewards, sessions });
 
@@ -82,10 +162,38 @@ export default function ChallengesPage() {
             <h1 className="font-heading text-2xl font-semibold text-[#F7F8F8] mt-1">
               Challenges &amp; Flashcard Revision
             </h1>
+            {activeCourse && (
+              <p className="text-xs text-[#8A8F98] mt-0.5">
+                Active Deck: <strong className="text-[#D0D6E0]">{activeCourse.title}</strong>
+              </p>
+            )}
           </div>
-          <span className="text-xs px-3 py-1 rounded-full bg-[#141516] border border-[#23252A] text-[#27A644] font-timer">
-            {masteredIds.size}/{cards.length} recalled this round
-          </span>
+
+          <div className="flex flex-wrap items-center gap-2">
+            {courses.length > 1 && (
+              <select
+                aria-label="Flashcard course selector"
+                value={activeCourse?.id ?? ''}
+                onChange={(e) => {
+                  setSelectedCourseId(e.target.value);
+                  setSavedActiveCourseId(e.target.value);
+                  setCardIdx(0);
+                  setFlipped(false);
+                }}
+                style={{ colorScheme: 'dark' }}
+                className="rounded-[8px] bg-[#0F1011] border border-[#23252A] px-2.5 py-1.5 text-xs text-[#F7F8F8] max-w-[220px]"
+              >
+                {courses.map((c) => (
+                  <option key={c.id} value={c.id}>
+                    {c.title}
+                  </option>
+                ))}
+              </select>
+            )}
+            <span className="text-xs px-3 py-1 rounded-full bg-[#141516] border border-[#23252A] text-[#27A644] font-timer">
+              {masteredIds.size}/{cards.length} recalled this round
+            </span>
+          </div>
         </header>
 
         {/* Daily Quests */}
@@ -114,7 +222,7 @@ export default function ChallengesPage() {
         <section className="rounded-[14px] bg-[#0F1011] border border-[#23252A] p-6 space-y-4">
           <div className="flex items-center justify-between text-xs text-[#8A8F98]">
             <span>
-              Flashcard {cardIdx + 1} of {cards.length} • {currentCard.tag || currentCard.id}
+              Flashcard {safeIdx + 1} of {cards.length} • {currentCard.tag || currentCard.id}
             </span>
             <span>Tap card to flip</span>
           </div>
@@ -122,10 +230,10 @@ export default function ChallengesPage() {
           <button
             type="button"
             onClick={() => setFlipped((f) => !f)}
-            className="w-full min-h-[200px] rounded-[12px] bg-[#0F1011] border border-[#23252A] hover:border-[#D0D6E0]/50 p-6 text-left flex flex-col justify-between transition"
+            className="w-full min-h-[200px] rounded-[12px] bg-[#0F1011] border border-[#23252A] hover:border-[#D0D6E0]/50 p-6 text-left flex flex-col justify-between transition cursor-pointer"
           >
             <span className="text-[11px] font-semibold uppercase tracking-wider text-[#D0D6E0]">
-              {flipped ? 'Verified Answer & Source' : 'Recall Prompt'}
+              {flipped ? 'Verified Concept & Hints' : 'Recall Prompt'}
             </span>
             <p className="text-base sm:text-lg font-medium text-[#F7F8F8] whitespace-pre-wrap my-3">
               {flipped ? currentCard.answer : currentCard.prompt}
@@ -175,24 +283,26 @@ export default function ChallengesPage() {
           </div>
         </section>
 
-        {/* Boss Battle Card */}
-        <section className="rounded-[14px] bg-[#0F1011] border border-[#E3B341]/45 p-6 flex flex-wrap items-center justify-between gap-4">
-          <div className="space-y-1">
-            <span className="inline-flex items-center gap-1.5 font-game text-xs font-bold text-[#E3B341]">
-              <Swords className="w-4 h-4" />
-              CHAPTER BOSS BATTLE
-            </span>
-            <h2 className="font-heading text-lg font-semibold text-[#F7F8F8]">
-              Coordination Compounds • Ligands &amp; Classification
-            </h2>
-            <p className="text-xs text-[#8A8F98]">
-              Prove concept mastery without hints to earn verified XP and advance your roadmap.
-            </p>
-          </div>
-          <Link href="/recall/task-cc-04">
-            <Button variant="gold">Enter Boss Recall</Button>
-          </Link>
-        </section>
+        {/* Course-Scoped Chapter Boss Battle Card */}
+        {bossTask && (
+          <section className="rounded-[14px] bg-[#0F1011] border border-[#E3B341]/45 p-6 flex flex-wrap items-center justify-between gap-4">
+            <div className="space-y-1">
+              <span className="inline-flex items-center gap-1.5 font-game text-xs font-bold text-[#E3B341]">
+                <Swords className="w-4 h-4" />
+                CHAPTER BOSS BATTLE
+              </span>
+              <h2 className="font-heading text-lg font-semibold text-[#F7F8F8]">
+                {bossTask.title}
+              </h2>
+              <p className="text-xs text-[#8A8F98]">
+                Prove concept mastery without hints to earn verified XP and advance your roadmap.
+              </p>
+            </div>
+            <Link href={`/recall/${bossTask.id}`}>
+              <Button variant="gold">Enter Boss Recall</Button>
+            </Link>
+          </section>
+        )}
       </div>
     </AppShell>
   );

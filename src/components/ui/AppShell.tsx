@@ -31,9 +31,8 @@ import { CommandPalette } from './CommandPalette';
 import { ToastViewport } from './Toast';
 
 const NAV_ITEMS = [
-  { href: '/', label: 'Welcome', icon: Home },
-  { href: '/today', label: 'Today', icon: Zap },
-  { href: '/study/task-ck-02', label: 'Study Room', icon: PlayCircle },
+  { href: '/today', label: 'Dashboard', icon: Home },
+  { href: '/study/next', label: 'Study Room', icon: PlayCircle },
   { href: '/plan', label: 'My Courses', icon: BookOpen },
   { href: '/roadmap', label: 'Learning Roadmap', icon: Map },
   { href: '/library', label: 'Materials', icon: FolderOpen },
@@ -83,7 +82,7 @@ export function AppShell({
       {/* Desktop Left Navigation Rail — Linear Obsidian + Hairlines */}
       <aside className="hidden md:flex md:w-[236px] md:shrink-0 flex-col bg-[#0F1011] border-r border-[#23252A] sticky top-0 h-screen">
         <div className="h-14 px-4 flex items-center justify-between border-b border-[#23252A]">
-          <Link href="/" className="flex items-center gap-2.5">
+          <Link href="/today" className="flex items-center gap-2.5">
             <Image src="/icons/doit-mark.svg" alt="DOIT AI" width={26} height={26} className="w-6.5 h-6.5 rounded-[7px]" />
             <div>
               <span className="font-heading font-semibold text-sm tracking-tight text-[#F7F8F8] block leading-none">
@@ -225,8 +224,8 @@ export function AppShell({
         className="md:hidden fixed bottom-0 inset-x-0 z-30 bg-[#0F1011]/95 backdrop-blur-md border-t border-[#23252A] px-2 py-1.5 flex items-center justify-around"
       >
         {[
-          { href: '/today', label: 'Today', icon: Zap },
-          { href: '/study/task-ck-02', label: 'Study', icon: PlayCircle },
+          { href: '/today', label: 'Dashboard', icon: Zap },
+          { href: '/study/next', label: 'Study', icon: PlayCircle },
           { href: '/roadmap', label: 'Roadmap', icon: Map },
           { href: '/library', label: 'Materials', icon: FolderOpen },
           { href: '/progress', label: 'Progress', icon: BarChart3 },

@@ -1,5 +1,6 @@
 import { NextResponse } from 'next/server';
 import { TtsRequestSchema } from '@/lib/contracts/api';
+import { toSarvamTtsLanguage } from '@/lib/i18n/languages';
 import { toBasicRomanizedTelugu } from '@/lib/i18n/teLatin';
 import { budgetGuard } from '@/lib/server/budget';
 import {
@@ -38,7 +39,7 @@ export async function POST(req: Request) {
   }
 
   const { text, language, speaker, pace, includeRomanizedCaption } = parsed.data;
-  const targetLang: 'en-IN' | 'te-IN' = language === 'en-IN' ? 'en-IN' : 'te-IN';
+  const targetLang = toSarvamTtsLanguage(language);
 
   try {
     const { audioBuffer } = await callSarvamTts({

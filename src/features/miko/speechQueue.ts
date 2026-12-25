@@ -1,4 +1,5 @@
 import { sfx } from './sfx';
+import type { StudyLanguage } from '@/lib/contracts/entities';
 
 export type SpeechPriority = 1 | 2 | 3 | 4 | 5;
 
@@ -6,7 +7,7 @@ export interface QueuedSpeechItem {
   id: string;
   priority: SpeechPriority;
   text: string;
-  language: 'en-IN' | 'te-IN' | 'mixed-te-en';
+  language: StudyLanguage;
   speaker?: string;
   romanizedCaption?: string;
 }

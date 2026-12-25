@@ -1,5 +1,6 @@
 import 'server-only';
 import { budgetGuard, SARVAM_RATES_INR } from './budget';
+import { getStudyLanguageMeta, type SarvamTtsLanguageCode } from '@/lib/i18n/languages';
 
 const SARVAM_BASE = 'https://api.sarvam.ai';
 
@@ -157,7 +158,7 @@ const BULBUL_V3_SPEAKERS = new Set([
 
 export async function callSarvamTts(params: {
   text: string;
-  languageCode: 'en-IN' | 'te-IN';
+  languageCode: SarvamTtsLanguageCode;
   speaker?: string;
   pace?: number;
   requestId: string;
@@ -170,10 +171,11 @@ export async function callSarvamTts(params: {
 
   const apiKey = process.env.SARVAM_API_KEY!;
   const configuredModel = process.env.SARVAM_TTS_MODEL || 'bulbul:v3';
+  const langMeta = getStudyLanguageMeta(params.languageCode);
   const defaultSpeaker =
     params.languageCode === 'te-IN'
       ? process.env.SARVAM_VOICE_TE || 'kavya'
-      : 'priya';
+      : langMeta.defaultSpeaker;
 
   const requestedSpeaker = (params.speaker || defaultSpeaker).trim();
   const resolvedModel = BULBUL_V3_SPEAKERS.has(requestedSpeaker.toLowerCase())
@@ -205,7 +207,7 @@ export async function callSarvamTts(params: {
     let res = await attemptTts(resolvedModel, requestedSpeaker);
     if (!res.ok) {
       // Automatic fallback to verified flagship Bulbul v3 voices
-      const fallbackSpeaker = params.languageCode === 'te-IN' ? 'kavya' : 'priya';
+      const fallbackSpeaker = langMeta.defaultSpeaker || 'priya';
       res = await attemptTts('bulbul:v3', fallbackSpeaker);
     }
 

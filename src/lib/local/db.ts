@@ -151,7 +151,23 @@ export const db = new DoitLocalDatabase();
 
 export async function ensureGuestProfile(): Promise<LearnerProfile> {
   const existing = await db.profiles.get(GUEST_OWNER_ID);
-  if (existing) return existing;
+  if (existing) {
+    // Heal earlier bug where class level strings (e.g. "Class 12 / Inter 2nd Year") were stored in displayName
+    if (/^(?:class\s*\d+|b\.tech|jee\s*\/\s*neet)/i.test(existing.displayName.trim())) {
+      const healed: LearnerProfile = {
+        ...existing,
+        displayName: '',
+        preferences: {
+          ...existing.preferences,
+          classLevel: existing.preferences.classLevel || existing.displayName.trim(),
+        },
+        updatedAt: new Date().toISOString(),
+      };
+      await db.profiles.put(healed);
+      return healed;
+    }
+    return existing;
+  }
 
   const now = new Date().toISOString();
   const profile: LearnerProfile = {

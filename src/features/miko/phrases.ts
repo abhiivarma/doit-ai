@@ -56,15 +56,15 @@ export function getMikoStrictExitPrompt(ctx: MikoPhraseContext): {
   romanizedCaption?: string;
 } {
   const name = ctx.displayName?.trim();
-  const prefix = name ? `${name}, ` : 'Hey! ';
+  const prefix = name ? `${name}, ` : '';
   if (ctx.language === 'te-IN') {
     return {
-      text: `${prefix}ఫుల్ స్క్రీన్ నుండి ఎందుకు బయటకు వచ్చావ్? వెంటనే ఫోకస్ మోడ్‌కి తిరిగి రా!`,
-      romanizedCaption: `${prefix}Full screen nundi enduku bayataku vachav? Focus mode ki tirigi raa!`,
+      text: `${prefix}కమ్ ఆన్, కమ్ ఆన్! ఫుల్ స్క్రీన్ నుండి ఎందుకు బయటకు వచ్చావ్? వెంటనే ఫోకస్ మోడ్‌కి తిరిగి రా!`,
+      romanizedCaption: `${prefix}Come on, come on! Full screen nundi enduku bayataku vachav? Focus mode ki tirigi raa!`,
     };
   }
   return {
-    text: `${prefix}You exited fullscreen in Strict Focus mode! Come right back and finish your block!`,
+    text: `${prefix}Come on, come on! You exited fullscreen! Return to fullscreen focus right now and finish your block!`,
   };
 }
 

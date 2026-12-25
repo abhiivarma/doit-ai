@@ -5,6 +5,7 @@ import { Phone, PhoneOff, Mic, MicOff, Volume2, Hand } from 'lucide-react';
 import { Button } from '@/components/ui/Button';
 import { SARVAM_ROOM_VOICES } from '@/components/game/RoomVideoStage';
 import { speechQueue } from '@/features/miko/speechQueue';
+import { toSpeechRecognitionLang } from '@/lib/i18n/languages';
 import { sfx } from '@/features/miko/sfx';
 
 interface SpeechRecEventLike {
@@ -205,7 +206,7 @@ export function MikoVoiceCallPanel({
       if (cancelled) return;
       try {
         rec = new SpeechCtor();
-        rec.lang = language === 'te-IN' ? 'te-IN' : 'en-IN';
+        rec.lang = toSpeechRecognitionLang(language);
         rec.continuous = true;
         rec.interimResults = true;
 

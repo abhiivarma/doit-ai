@@ -1,7 +1,8 @@
 import { z } from 'zod';
 import { TeachRequestSchema, WhiteboardOpSchema } from '@/lib/contracts/api';
+import { getStudyLanguageMeta, toSarvamTtsLanguage } from '@/lib/i18n/languages';
 import { sanitizeUntrustedText } from '@/features/learning/rubric';
-import { separateQuestionsLocally } from '@/features/learning/questionSplit';
+import { craftOrderedAiStyleQuestionsLocally, separateQuestionsLocally } from '@/features/learning/questionSplit';
 import { toBasicRomanizedTelugu } from '@/lib/i18n/teLatin';
 import { budgetGuard } from '@/lib/server/budget';
 import {
@@ -47,6 +48,7 @@ export async function POST(req: Request) {
     text: sanitizeUntrustedText(turn.text).slice(0, 320),
   }));
 
+  const langMeta = getStudyLanguageMeta(language);
   const snap = budgetGuard.getSnapshot();
   if (snap.aiEnabled && snap.hasKey && snap.remainingInr > 0.05) {
     try {
@@ -56,6 +58,7 @@ export async function POST(req: Request) {
           question: sanitizeUntrustedText(question),
           topicTitle,
           language,
+          targetLanguageInstruction: `Respond strictly in natural conversational ${langMeta.label} (${langMeta.nativeLabel}) unless code-mixing is requested.`,
           ...(safeHistory.length > 0 ? { conversationHistory: safeHistory } : {}),
           chunks: safeChunks,
         }),
@@ -160,6 +163,7 @@ export async function POST(req: Request) {
           try {
             romanizedCaption = await callSarvamTransliterate({
               input: cleanExplanation.slice(0, 500),
+              sourceLanguageCode: toSarvamTtsLanguage(language),
               requestId: `${requestId}_tr`,
             });
           } catch {
@@ -199,21 +203,50 @@ export async function POST(req: Request) {
   const isPython = primary.sourceId.startsWith('PY') || topicTitle.toLowerCase().includes('python');
 
   const separated = separateQuestionsLocally(primary.excerpt, topicTitle);
+  const generatedPractice = craftOrderedAiStyleQuestionsLocally(
+    safeChunks.map((c) => c.excerpt).join('\n\n'),
+    topicTitle,
+    4
+  );
+  const firstCleanExcerpt = primary.excerpt
+    .replace(/\[Page\s+\d+\]/gi, '')
+    .replace(/^(?:Chapter|Unit|Module|Lesson)\s*\d+\s*[:.—-]*/i, '')
+    .trim()
+    .slice(0, 200);
+  const leadQuestion = separated[0] ?? generatedPractice[0];
+
   let explanation =
-    separated.length > 0
-      ? `I analyzed your ${primary.sourceId} material (p.${primary.page}) and separated ${separated.length} distinct question(s) around ${separated[0].topic}. Let's tackle Question 1 carefully before moving on.`
-      : `Let's break down ${topicTitle} using ${primary.sourceId} (p.${primary.page}): focus on the core mechanism, why it happens, and test yourself with one concrete example.`;
+    firstCleanExcerpt.length >= 12
+      ? `In ${topicTitle}, the core focus covers ${firstCleanExcerpt}. Work through a concrete example step by step, then verify the rule with a quick check question.`
+      : `Let's study ${topicTitle} step by step with one concrete example and a short recall check.`;
   let workedExample =
-    separated.length > 0
-      ? separated[0].hint
-      : 'Break the core statement into cause -> equation/definition -> unit or edge check.';
+    leadQuestion?.hint ?? `Write down the main definition and solve one boundary example from ${topicTitle}.`;
   let checkQuestion =
-    separated.length > 0
-      ? separated[0].question
-      : 'In your own words, what is the key relationship proved in this passage?';
+    leadQuestion?.question ?? `In your own words, what is the core idea of ${topicTitle}?`;
   let whiteboardOps: Array<z.infer<typeof WhiteboardOpSchema>> = [
-    { id: 'wb-1', type: 'text', x: 40, y: 40, content: topicTitle, color: '#F7F8F8', stepIndex: 0 },
-    { id: 'wb-2', type: 'highlight', x: 40, y: 95, content: primary.excerpt.slice(0, 110), color: '#5E6AD2', stepIndex: 1 },
+    { id: 'wb-1', type: 'text', x: 40, y: 40, content: topicTitle, color: '#0F172A', stepIndex: 0 },
+    {
+      id: 'wb-2',
+      type: 'highlight',
+      x: 40,
+      y: 95,
+      content: (firstCleanExcerpt || topicTitle).slice(0, 140),
+      color: '#5E6AD2',
+      stepIndex: 1,
+    },
+    ...(leadQuestion
+      ? [
+          {
+            id: 'wb-3',
+            type: 'shape' as const,
+            x: 40,
+            y: 162,
+            content: leadQuestion.question.slice(0, 160),
+            color: '#27A644',
+            stepIndex: 2,
+          },
+        ]
+      : []),
   ];
 
   if (isChem) {

@@ -1,4 +1,5 @@
-export type StudyLanguage = 'en-IN' | 'te-IN' | 'mixed-te-en';
+import type { StudyLanguage } from '@/lib/i18n/languages';
+export type { StudyLanguage };
 export type ResponseFormat = 'voice' | 'text' | 'mixed';
 export type CoachingTone = 'gentle' | 'energetic';
 export type AppMode = 'practice_demo' | 'live_sarvam';
@@ -60,6 +61,7 @@ export interface LearnerPreferences {
   mikoVisorStyle: string;
   mikoAccessory: string;
   shellTheme?: string;
+  classLevel?: string;
   coachingTone: CoachingTone;
   studyEnvironment: StudyEnvironmentId;
   voiceIdEn: string;

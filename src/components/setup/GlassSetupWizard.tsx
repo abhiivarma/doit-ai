@@ -23,6 +23,7 @@ import { VoiceRecorder } from '@/components/recall/Recorder';
 import { useApp } from '@/components/providers/AppProvider';
 import { setSavedActiveCourseId } from '@/lib/local/activeCourse';
 import { db, GUEST_OWNER_ID } from '@/lib/local/db';
+import { STUDY_LANGUAGE_OPTIONS } from '@/lib/i18n/languages';
 import { chunkExtractedPages, sortChunksInOrder } from '@/features/learning/chunk';
 import { readDocumentWithSarvamOrLocal } from '@/features/learning/docReader';
 import {
@@ -94,6 +95,7 @@ export function GlassSetupWizard({
 
   const [step, setStep] = useState<WizardStep>(1);
   const [classLevel, setClassLevel] = useState<string>('Class 12 / Inter 2nd Year');
+  const [learnerName, setLearnerName] = useState<string>(profile?.displayName ?? '');
   const [subjectTitle, setSubjectTitle] = useState<string>('');
   const [language, setLanguage] = useState<StudyLanguage>(profile?.language ?? 'en-IN');
 
@@ -270,15 +272,18 @@ export function GlassSetupWizard({
     setSavingPlan(true);
     try {
       await updateProfile({
-        displayName: profile?.displayName?.trim() || classLevel,
+        ...(learnerName.trim() ? { displayName: learnerName.trim() } : {}),
         language,
       });
-      if (camPerm === 'granted' || micPerm === 'granted') {
-        await updatePreferences({
-          cameraEnabled: camPerm === 'granted',
-          micEnabled: micPerm === 'granted',
-        });
-      }
+      await updatePreferences({
+        classLevel,
+        ...(camPerm === 'granted' || micPerm === 'granted'
+          ? {
+              cameraEnabled: camPerm === 'granted',
+              micEnabled: micPerm === 'granted',
+            }
+          : {}),
+      });
 
       const courseId = createId('course');
       const matId = createId('mat');
@@ -498,7 +503,7 @@ export function GlassSetupWizard({
             })}
           </div>
 
-          <div className="grid sm:grid-cols-2 gap-3">
+          <div className="grid sm:grid-cols-3 gap-3">
             <label className="block space-y-1.5 text-xs text-[#CBD5E1]">
               <span>Class / Standard (Editable)</span>
               <input
@@ -515,35 +520,39 @@ export function GlassSetupWizard({
                 type="text"
                 value={subjectTitle}
                 onChange={(e) => setSubjectTitle(e.target.value)}
-                placeholder="e.g., Chemistry, Physics, Mathematics"
+                placeholder="e.g., Maths, Physics, Python"
+                className="w-full rounded-[10px] bg-black/40 border border-white/[0.12] focus:border-[#5E6AD2] focus:outline-none px-3 py-2 text-sm text-[#F7F8F8] placeholder:text-[#64748B]"
+              />
+            </label>
+            <label className="block space-y-1.5 text-xs text-[#CBD5E1]">
+              <span>Your Name (Optional)</span>
+              <input
+                type="text"
+                value={learnerName}
+                onChange={(e) => setLearnerName(e.target.value)}
+                placeholder="Optional (e.g., Abhi)"
                 className="w-full rounded-[10px] bg-black/40 border border-white/[0.12] focus:border-[#5E6AD2] focus:outline-none px-3 py-2 text-sm text-[#F7F8F8] placeholder:text-[#64748B]"
               />
             </label>
           </div>
 
           <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
-            <div className="flex items-center gap-1.5 text-xs">
-              {(
-                [
-                  { id: 'en-IN', label: 'English' },
-                  { id: 'te-IN', label: 'Telugu (తెలుగు)' },
-                  { id: 'mixed-te-en', label: 'Mixed Te-En' },
-                ] as const
-              ).map((langOpt) => (
-                <button
-                  key={langOpt.id}
-                  type="button"
-                  onClick={() => setLanguage(langOpt.id)}
-                  className={`px-2.5 py-1 rounded-[8px] border text-[11px] font-medium transition cursor-pointer ${
-                    language === langOpt.id
-                      ? 'bg-[#27A644]/20 text-[#3FB950] border-[#27A644]/45'
-                      : 'bg-white/[0.04] text-[#94A3B8] border-white/[0.08] hover:text-[#F7F8F8]'
-                  }`}
-                >
-                  {langOpt.label}
-                </button>
-              ))}
-            </div>
+            <label className="inline-flex items-center gap-2 text-xs text-[#CBD5E1]">
+              <span>Sarvam Voice Language:</span>
+              <select
+                aria-label="Study language"
+                value={language}
+                onChange={(e) => setLanguage(e.target.value as StudyLanguage)}
+                style={{ colorScheme: 'dark' }}
+                className="rounded-[9px] bg-black/45 border border-white/[0.15] focus:border-[#5E6AD2] focus:outline-none px-2.5 py-1.5 text-xs text-[#F7F8F8]"
+              >
+                {STUDY_LANGUAGE_OPTIONS.map((langOpt) => (
+                  <option key={langOpt.id} value={langOpt.id}>
+                    {langOpt.label} — {langOpt.nativeLabel}
+                  </option>
+                ))}
+              </select>
+            </label>
 
             <Button
               type="button"

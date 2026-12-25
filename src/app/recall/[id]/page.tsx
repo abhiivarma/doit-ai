@@ -9,6 +9,7 @@ import { MikoDock } from '@/components/miko/MikoDock';
 import { VoiceRecorder, type VoiceState } from '@/components/recall/Recorder';
 import { AnswerPhotoCrop } from '@/components/recall/AnswerPhotoCrop';
 import { useApp } from '@/components/providers/AppProvider';
+import { resolveActiveCourse } from '@/lib/local/activeCourse';
 import { db, GUEST_OWNER_ID, seedChemistryDemo } from '@/lib/local/db';
 import { retrieveGroundedChunks } from '@/features/learning/retrieve';
 import { createId } from '@/lib/utils';
@@ -53,10 +54,15 @@ export default function RecallRoomPage() {
   useEffect(() => {
     async function init() {
       await seedChemistryDemo();
-      let t = await db.tasks.get(taskIdParam);
+      const [allCourses, allTasks] = await Promise.all([
+        db.courses.toArray(),
+        db.tasks.orderBy('orderIndex').toArray(),
+      ]);
+      let t = taskIdParam !== 'next' ? allTasks.find((x) => x.id === taskIdParam) : undefined;
       if (!t) {
-        const all = await db.tasks.orderBy('orderIndex').toArray();
-        t = all.find((x) => x.status !== 'completed') ?? all[0];
+        const preferred = resolveActiveCourse(allCourses);
+        const scoped = preferred ? allTasks.filter((x) => x.courseId === preferred.id) : allTasks;
+        t = scoped.find((x) => x.status !== 'completed') ?? scoped[0] ?? allTasks[0];
       }
       if (!t) return;
       setTask(t);

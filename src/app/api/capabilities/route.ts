@@ -1,4 +1,5 @@
 import { budgetGuard } from '@/lib/server/budget';
+import { SARVAM_STUDY_LANGUAGES } from '@/lib/i18n/languages';
 import { apiSuccess, getRequestId } from '@/lib/server/limits';
 import { isSupabaseServerConfigured } from '@/lib/supabase/server';
 
@@ -20,7 +21,7 @@ export async function GET() {
         limitInr: snap.limitInr,
         remainingInr: snap.remainingInr,
       },
-      supportedLanguages: ['en-IN', 'te-IN', 'mixed-te-en'],
+      supportedLanguages: [...SARVAM_STUDY_LANGUAGES],
     },
     requestId
   );

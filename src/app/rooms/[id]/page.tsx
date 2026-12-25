@@ -77,21 +77,62 @@ export default function RoomDetailPage() {
   const [buildingTimetable, setBuildingTimetable] = useState(false);
 
   useEffect(() => {
+    const hydrateRoomState = (r: LocalRoomRecord) => {
+      setRoom(r);
+      setSecondsLeft((prev) => (prev === 25 * 60 ? r.durationMinutes * 60 : prev));
+      if (r.syllabusTitle) setSyllabusTitle(r.syllabusTitle);
+      if (r.syllabusRaw) setSyllabusRaw(r.syllabusRaw);
+      if (r.examDate) setExamDate(r.examDate);
+      if (r.examTime) setExamTime(r.examTime);
+      if (r.preferredStartTime) setDailyStartTime(r.preferredStartTime);
+      if (r.dailyStudyMinutes) setDailyMinutes(r.dailyStudyMinutes);
+    };
+
     db.rooms
       .get(roomId)
       .then((r) => {
         if (r) {
-          setRoom(r);
-          setSecondsLeft(r.durationMinutes * 60);
-          if (r.syllabusTitle) setSyllabusTitle(r.syllabusTitle);
-          if (r.syllabusRaw) setSyllabusRaw(r.syllabusRaw);
-          if (r.examDate) setExamDate(r.examDate);
-          if (r.examTime) setExamTime(r.examTime);
-          if (r.preferredStartTime) setDailyStartTime(r.preferredStartTime);
-          if (r.dailyStudyMinutes) setDailyMinutes(r.dailyStudyMinutes);
+          hydrateRoomState(r);
+          // Also ensure server registry holds this room when visiting directly
+          void fetch('/api/rooms/shared', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ action: 'create', room: r }),
+          }).catch(() => undefined);
+          return;
         }
+        // If opened in another browser or incognito, fetch from shared server store
+        void fetch(`/api/rooms/shared?id=${encodeURIComponent(roomId)}`)
+          .then((res) => res.json())
+          .then(async (json: { ok: boolean; data?: { room: LocalRoomRecord } }) => {
+            if (json.ok && json.data?.room) {
+              await db.rooms.put(json.data.room);
+              hydrateRoomState(json.data.room);
+            }
+          })
+          .catch(() => undefined);
       })
       .catch(() => undefined);
+
+    const pollId = setInterval(() => {
+      fetch(`/api/rooms/shared?id=${encodeURIComponent(roomId)}`)
+        .then((res) => res.json())
+        .then(async (json: { ok: boolean; data?: { room: LocalRoomRecord } }) => {
+          if (json.ok && json.data?.room) {
+            const incoming = json.data.room;
+            const cur = roomRef.current;
+            const incomingMsgLen = incoming.messages?.length ?? 0;
+            const curMsgLen = cur?.messages?.length ?? 0;
+            const incomingMemLen = incoming.members?.length ?? 0;
+            const curMemLen = cur?.members?.length ?? 0;
+            if (!cur || incomingMsgLen !== curMsgLen || incomingMemLen !== curMemLen || incoming.syllabusTitle !== cur.syllabusTitle) {
+              await db.rooms.put(incoming);
+              setRoom(incoming);
+            }
+          }
+        })
+        .catch(() => undefined);
+    }, 3000);
 
     let bc: BroadcastChannel | null = null;
     try {
@@ -120,6 +161,7 @@ export default function RoomDetailPage() {
     }
 
     return () => {
+      clearInterval(pollId);
       bc?.close();
     };
   }, [roomId]);
@@ -168,6 +210,11 @@ export default function RoomDetailPage() {
     } catch {
       // ignore if BroadcastChannel unavailable
     }
+    void fetch('/api/rooms/shared', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ action: 'sync', room: updated }),
+    }).catch(() => undefined);
   };
 
   // MIKO talks in between sprint milestones (halfway check-in & completion prompt)

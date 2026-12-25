@@ -11,6 +11,7 @@ import { VoiceRecorder } from '@/components/recall/Recorder';
 import { useWakeWordListener } from '@/components/study/WakeWordListener';
 import { StaticMiko } from '@/components/miko/StaticMiko';
 import { speechQueue } from '@/features/miko/speechQueue';
+import { STUDY_LANGUAGE_OPTIONS } from '@/lib/i18n/languages';
 import { detectConversationalCheck } from '@/features/miko/wakeWord';
 import { useApp } from '@/components/providers/AppProvider';
 import { resolveActiveCourse } from '@/lib/local/activeCourse';
@@ -20,10 +21,10 @@ import { readDocumentWithSarvamOrLocal } from '@/features/learning/docReader';
 import { sortQuestionsInOrder, type SeparatedQuestionItem } from '@/features/learning/questionSplit';
 import { retrieveGroundedChunks } from '@/features/learning/retrieve';
 import { createId } from '@/lib/utils';
-import type { MaterialChunk, StudyTask, WhiteboardOp } from '@/lib/contracts/entities';
+import type { MaterialChunk, StudyLanguage, StudyTask, WhiteboardOp } from '@/lib/contracts/entities';
 
 export default function TutorPage() {
-  const { profile, capabilities, pushToast, updatePreferences } = useApp();
+  const { profile, capabilities, pushToast, updateProfile, updatePreferences } = useApp();
   const [tasks, setTasks] = useState<StudyTask[]>([]);
   const [chunks, setChunks] = useState<MaterialChunk[]>([]);
   const [selectedTaskId, setSelectedTaskId] = useState('task-ck-02');
@@ -138,7 +139,7 @@ export default function TutorPage() {
   }, [chunks, profile?.language, selectedTask, viewerChunks]);
 
   const askTutor = useCallback(
-    async (lang?: 'en-IN' | 'te-IN' | 'mixed-te-en', customQuestion?: string, overrideChunks?: MaterialChunk[]) => {
+    async (lang?: StudyLanguage, customQuestion?: string, overrideChunks?: MaterialChunk[]) => {
       speechQueue.unlockAudio();
       const q = (customQuestion ?? question).trim();
       if (!q) return;
@@ -492,6 +493,23 @@ export default function TutorPage() {
               <Mic className="w-3.5 h-3.5" />
               {handsFreeDiscuss ? 'AI Discussion Voice: On' : 'Always-On Talk With MIKO'}
             </button>
+            <select
+              aria-label="Tutor Sarvam language"
+              value={profile?.language ?? 'en-IN'}
+              onChange={(e) => {
+                speechQueue.unlockAudio();
+                const nextLang = e.target.value as StudyLanguage;
+                void updateProfile({ language: nextLang });
+              }}
+              style={{ colorScheme: 'dark' }}
+              className="rounded-[8px] bg-[#0F1011] border border-[#23252A] px-2.5 py-1.5 text-xs text-[#F7F8F8]"
+            >
+              {STUDY_LANGUAGE_OPTIONS.map((l) => (
+                <option key={l.id} value={l.id}>
+                  {l.label} ({l.nativeLabel})
+                </option>
+              ))}
+            </select>
             {handsFreeDiscuss && lastHeard && (
               <span className="text-[11px] text-[#D0D6E0] truncate max-w-[180px]">
                 &ldquo;{lastHeard}&rdquo;
