@@ -32,6 +32,11 @@ import {
   type MikoInteractionState,
 } from '@/components/miko/InteractiveMiko';
 import { SprintDock } from '@/components/study/SprintDock';
+import { ConfettiCelebration } from '@/components/study/ConfettiCelebration';
+import {
+  getStudyBuddyReaction,
+  type BuddyReaction,
+} from '@/features/session/studyBuddyMessages';
 import {
   clearSprintState,
   clampFocusMinutes,
@@ -114,6 +119,12 @@ export default function WelcomePage() {
   const [sprint, setSprint] = useState<Day1SprintState>(getDefaultSprintState);
   const [sprintHydrated, setSprintHydrated] = useState(false);
   const [customMinutesInput, setCustomMinutesInput] = useState('25');
+  const [buddyReaction, setBuddyReaction] = useState<BuddyReaction | null>(null);
+  const [confettiActive, setConfettiActive] = useState(false);
+  const [partyMode, setPartyMode] = useState(false);
+  const [celebrationMinutes, setCelebrationMinutes] = useState<number | null>(null);
+  const [chimeMuted, setChimeMuted] = useState(false);
+  const partyTimeoutRef = useRef<number | null>(null);
   const prevPhaseRef = useRef<Day1SprintState['phase']>('focus');
   const prevXpRef = useRef<number>(0);
   const wasHydratedRef = useRef(false);
@@ -150,12 +161,24 @@ export default function WelcomePage() {
     prevXpRef.current = sprint.xp;
 
     if (prevPhase === 'focus' && sprint.phase === 'break') {
-      sfx.play('break');
+      const totalMins = sprint.selectedFocusMinutes;
+      const doneReaction = getStudyBuddyReaction(totalMins * 60, totalMins * 60);
+      if (!chimeMuted) {
+        sfx.play('reward');
+      }
+      queueMicrotask(() => {
+        setBuddyReaction(doneReaction);
+        setCelebrationMinutes(totalMins);
+        setConfettiActive(true);
+        setPartyMode(true);
+      });
+      if (partyTimeoutRef.current) window.clearTimeout(partyTimeoutRef.current);
+      partyTimeoutRef.current = window.setTimeout(() => {
+        setPartyMode(false);
+      }, 5200);
       pushToast({
-        title: xpDelta > 0 ? `Focus complete! +${xpDelta} XP` : 'Focus complete!',
-        description: sprint.autoStartBreak
-          ? `Starting ${sprint.autoBreakMinutes}m break automatically.`
-          : `${sprint.autoBreakMinutes}m break is ready when you are.`,
+        title: xpDelta > 0 ? `🎉 ${totalMins}/${totalMins} complete! +${xpDelta} Mastery XP` : 'Focus complete!',
+        description: doneReaction.message,
         variant: 'xp',
       });
     } else if (prevPhase === 'break' && sprint.phase === 'completed') {
@@ -170,7 +193,7 @@ export default function WelcomePage() {
         });
       }
     }
-  }, [sprintHydrated, sprint.phase, sprint.xp, sprint.autoStartBreak, sprint.autoBreakMinutes, pushToast]);
+  }, [sprintHydrated, sprint.phase, sprint.xp, sprint.autoStartBreak, sprint.autoBreakMinutes, sprint.selectedFocusMinutes, chimeMuted, pushToast]);
 
   useEffect(() => {
     if (!sprintHydrated || sprint.runState !== 'running') return;
@@ -184,7 +207,7 @@ export default function WelcomePage() {
 
         // Phase hit 00:00 -> automatic pure state transition
         if (prev.phase === 'focus') {
-          const earnedXp = prev.awardedCurrentBlock ? 0 : 20;
+          const earnedXp = prev.awardedCurrentBlock ? 0 : prev.selectedFocusMinutes;
           const nextStreak = prev.awardedCurrentBlock ? prev.streak : prev.streak + 1;
           return {
             ...prev,
@@ -287,6 +310,10 @@ export default function WelcomePage() {
   const handleDockStart = () => {
     sfx.unlock();
     sfx.play('start');
+    setBuddyReaction(null);
+    setCelebrationMinutes(null);
+    setConfettiActive(false);
+    setPartyMode(false);
     setSprint((prev) => {
       if (prev.phase === 'completed') {
         return {
@@ -299,6 +326,51 @@ export default function WelcomePage() {
       }
       return { ...prev, runState: 'running' };
     });
+  };
+
+  const handleDockStopQuit = () => {
+    sfx.unlock();
+    sfx.play('pause');
+    const totalSeconds = Math.max(60, sprint.selectedFocusMinutes * 60);
+    const elapsedSeconds = Math.max(0, totalSeconds - sprint.secondsLeft);
+    const reaction = getStudyBuddyReaction(totalSeconds, elapsedSeconds);
+    setBuddyReaction(reaction);
+    setSprint((prev) => (prev.runState === 'running' ? { ...prev, runState: 'paused' } : prev));
+  };
+
+  const handleBuddyPrimary = () => {
+    sfx.unlock();
+    sfx.play('start');
+    setBuddyReaction(null);
+    setSprint((prev) => ({ ...prev, phase: 'focus', runState: 'running' }));
+  };
+
+  const handleBuddySecondary = () => {
+    sfx.unlock();
+    sfx.play('click');
+    setBuddyReaction(null);
+    setSprint((prev) => ({
+      ...prev,
+      phase: 'focus',
+      runState: 'idle',
+      secondsLeft: prev.selectedFocusMinutes * 60,
+      awardedCurrentBlock: false,
+    }));
+  };
+
+  const handleTakeFiveMinBreak = () => {
+    sfx.unlock();
+    sfx.play('break');
+    setConfettiActive(false);
+    setPartyMode(false);
+    setCelebrationMinutes(null);
+    setBuddyReaction(null);
+    setSprint((prev) => ({
+      ...prev,
+      phase: 'break',
+      runState: 'running',
+      secondsLeft: 5 * 60,
+    }));
   };
 
   const handleDockPause = () => {
@@ -341,7 +413,7 @@ export default function WelcomePage() {
     setSprint((prev) => {
       if (prev.phase === 'completed') return prev;
       if (prev.phase === 'focus') {
-        const earnedXp = prev.awardedCurrentBlock ? 0 : 20;
+        const earnedXp = prev.awardedCurrentBlock ? 0 : prev.selectedFocusMinutes;
         const nextStreak = prev.awardedCurrentBlock ? prev.streak : prev.streak + 1;
         return {
           ...prev,
@@ -365,6 +437,10 @@ export default function WelcomePage() {
   const handleStartNextBlock = () => {
     sfx.unlock();
     sfx.play('start');
+    setConfettiActive(false);
+    setPartyMode(false);
+    setCelebrationMinutes(null);
+    setBuddyReaction(null);
     setSprint((prev) => ({
       ...prev,
       phase: 'focus',
@@ -377,6 +453,10 @@ export default function WelcomePage() {
   const handleResetDemo = () => {
     sfx.unlock();
     sfx.play('click');
+    setConfettiActive(false);
+    setPartyMode(false);
+    setCelebrationMinutes(null);
+    setBuddyReaction(null);
     clearSprintState();
     const fresh = getDefaultSprintState();
     setSprint(fresh);
@@ -450,6 +530,7 @@ export default function WelcomePage() {
 
   return (
     <div className="relative min-h-screen bg-[#05070C] text-[#F7F8F8] flex flex-col overflow-x-hidden">
+      <ConfettiCelebration active={confettiActive} onComplete={() => setConfettiActive(false)} />
       {/* Liquid Glassmorphic Atmospheric Floor */}
       <div
         aria-hidden
@@ -606,33 +687,52 @@ export default function WelcomePage() {
 
             <div className="relative z-10 flex flex-col items-center bg-transparent">
               <InteractiveMiko
-                state={sprint.phase === 'completed' ? 'celebrating' : (wizardMeta?.mikoState ?? activeHeroMode.state)}
+                state={
+                  partyMode || sprint.phase === 'completed'
+                    ? 'celebrating'
+                    : buddyReaction?.mood === 'playful'
+                      ? 'smiling'
+                      : buddyReaction?.mood === 'determined'
+                        ? 'concerned'
+                        : (wizardMeta?.mikoState ?? activeHeroMode.state)
+                }
                 visorColor={profile?.preferences.mikoColor ?? '#5E6AD2'}
                 visorStyle={profile?.preferences.mikoVisorStyle ?? 'visor:mint-pulse'}
                 accessory={profile?.preferences.mikoAccessory ?? 'none'}
                 shellTheme={profile?.preferences.shellTheme}
                 lowPowerMode={profile?.preferences.lowPowerMode ?? false}
                 reducedMotion={profile?.preferences.reducedMotion ?? false}
+                partyMode={partyMode}
                 size={236}
                 onInteractionChange={setMikoInteraction}
               />
             </div>
 
-            <div className="relative z-10 w-full max-w-md rounded-[16px] bg-[#101218]/65 backdrop-blur-2xl border border-white/[0.12] shadow-[0_16px_48px_rgba(0,0,0,0.45),inset_0_1px_0_rgba(255,255,255,0.1)] p-4 space-y-3">
+            <div
+              className={`relative z-10 w-full max-w-md rounded-[16px] bg-[#101218]/65 backdrop-blur-2xl border shadow-[0_16px_48px_rgba(0,0,0,0.45),inset_0_1px_0_rgba(255,255,255,0.1)] p-4 space-y-3 transition-colors ${
+                partyMode
+                  ? 'border-[#3ECF8E]/70 animate-celebrate-border'
+                  : 'border-white/[0.12]'
+              }`}
+            >
               <div className="flex items-center justify-between gap-2 text-[11px] border-b border-white/[0.08] pb-2.5">
                 <span className="inline-flex items-center gap-1.5 font-semibold text-[#F7F8F8]">
                   <Cpu className="w-3.5 h-3.5 text-[#9AA5F6]" />
                   {profile?.preferences.mikoName ?? 'MIKO'} • {wizardMeta ? 'Setup Guide' : activeHeroMode.label}
                 </span>
                 <span className="px-2 py-0.5 rounded-full bg-white/[0.06] border border-white/[0.1] text-[10px] font-medium text-[#E2E8F0] capitalize">
-                  {mikoInteraction.interaction !== 'idle' && mikoInteraction.interaction !== 'tracking'
-                    ? mikoInteraction.interaction
-                    : (wizardMeta?.badge ?? activeHeroMode.badge)}
+                  {partyMode
+                    ? 'Party Mode!'
+                    : buddyReaction
+                      ? buddyReaction.mood
+                      : mikoInteraction.interaction !== 'idle' && mikoInteraction.interaction !== 'tracking'
+                        ? mikoInteraction.interaction
+                        : (wizardMeta?.badge ?? activeHeroMode.badge)}
                 </span>
               </div>
 
               <p className="text-xs sm:text-[13px] text-[#E2E8F0] leading-relaxed">
-                {mikoInteraction.line ?? wizardMeta?.tip ?? activeHeroMode.line}
+                {buddyReaction?.message ?? mikoInteraction.line ?? wizardMeta?.tip ?? activeHeroMode.line}
               </p>
 
               <div className="grid grid-cols-3 gap-2 pt-1 text-[11px]">
@@ -801,8 +901,16 @@ export default function WelcomePage() {
 
             <SprintDock
               sprint={sprint}
+              buddyReaction={buddyReaction}
+              celebrationMinutes={celebrationMinutes}
+              chimeMuted={chimeMuted}
+              onToggleMute={() => setChimeMuted((prev) => !prev)}
               onStart={handleDockStart}
               onPause={handleDockPause}
+              onStopQuit={handleDockStopQuit}
+              onBuddyPrimary={handleBuddyPrimary}
+              onBuddySecondary={handleBuddySecondary}
+              onTakeFiveMinBreak={handleTakeFiveMinBreak}
               onAddFive={handleDockAddFive}
               onSkipBreak={handleDockSkipBreak}
               onDone={handleDockDone}

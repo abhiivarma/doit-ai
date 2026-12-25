@@ -14,17 +14,30 @@ import {
   Target,
   ArrowRight,
   Sparkles,
+  Square,
+  Volume2,
+  VolumeX,
+  Star,
 } from 'lucide-react';
 import { Button } from '@/components/ui/Button';
 import {
   formatClock,
   type Day1SprintState,
 } from '@/features/session/day1Sprint';
+import type { BuddyReaction } from '@/features/session/studyBuddyMessages';
 
 interface SprintDockProps {
   sprint: Day1SprintState;
+  buddyReaction?: BuddyReaction | null;
+  celebrationMinutes?: number | null;
+  chimeMuted?: boolean;
+  onToggleMute?: () => void;
   onStart: () => void;
   onPause: () => void;
+  onStopQuit?: () => void;
+  onBuddyPrimary?: () => void;
+  onBuddySecondary?: () => void;
+  onTakeFiveMinBreak?: () => void;
   onAddFive: () => void;
   onSkipBreak: () => void;
   onDone: () => void;
@@ -36,8 +49,16 @@ interface SprintDockProps {
 
 export function SprintDock({
   sprint,
+  buddyReaction = null,
+  celebrationMinutes = null,
+  chimeMuted = false,
+  onToggleMute,
   onStart,
   onPause,
+  onStopQuit,
+  onBuddyPrimary,
+  onBuddySecondary,
+  onTakeFiveMinBreak,
   onAddFive,
   onSkipBreak,
   onDone,
@@ -74,11 +95,17 @@ export function SprintDock({
   const runStateLabel =
     runState === 'running' ? 'Running' : runState === 'paused' ? 'Paused' : 'Ready';
 
+  const isCelebrating = celebrationMinutes !== null;
+
   return (
     <section
       id="study-dock"
       aria-label="Live Study Block Dock"
-      className="relative z-10 w-full rounded-[12px] bg-[#0F1011] border border-[#23252A] overflow-hidden"
+      className={`relative z-10 w-full rounded-[12px] bg-[#0F1011] border overflow-hidden transition-shadow ${
+        isCelebrating
+          ? 'border-[#3ECF8E]/70 animate-celebrate-border'
+          : 'border-[#23252A]'
+      }`}
     >
       {/* Thin top progress rail */}
       <div className="h-1 w-full bg-[#141516]">
@@ -150,6 +177,17 @@ export function SprintDock({
               <Flame className="w-3.5 h-3.5 text-[#F0B45C]" />
               {streak} streak
             </span>
+            {onToggleMute && (
+              <button
+                type="button"
+                onClick={onToggleMute}
+                aria-label={chimeMuted ? 'Unmute celebration chime' : 'Mute celebration chime'}
+                title={chimeMuted ? 'Unmute chime' : 'Mute chime'}
+                className="inline-flex items-center justify-center p-1.5 rounded-[7px] text-[#8A8F98] hover:text-[#F7F8F8] bg-[#141516] hover:bg-[#191A1B] border border-[#23252A] transition cursor-pointer"
+              >
+                {chimeMuted ? <VolumeX className="w-3.5 h-3.5" /> : <Volume2 className="w-3.5 h-3.5" />}
+              </button>
+            )}
             <button
               type="button"
               onClick={onResetDemo}
@@ -250,6 +288,18 @@ export function SprintDock({
               Skip Break
             </Button>
 
+            {onStopQuit && phase === 'focus' && (runState === 'running' || runState === 'paused') && (
+              <Button
+                variant="secondary"
+                size="sm"
+                onClick={onStopQuit}
+                data-testid="dock-stop-quit-btn"
+              >
+                <Square className="w-3 h-3" />
+                Stop / Quit
+              </Button>
+            )}
+
             <Button
               variant="violet"
               size="sm"
@@ -262,6 +312,81 @@ export function SprintDock({
             </Button>
           </div>
         </div>
+
+        {/* Dynamic Study Buddy Early-Quit Reaction Card */}
+        {buddyReaction && buddyReaction.tier !== 'completed' && (
+          <div
+            data-testid="buddy-quit-card"
+            className={`flex flex-wrap items-center justify-between gap-3 rounded-[10px] px-4 py-3 border ${
+              buddyReaction.tier === 'almost_there'
+                ? 'bg-[#1D1810] border-[#FACC15]/50'
+                : buddyReaction.tier === 'too_early'
+                  ? 'bg-[#1F151A] border-[#F472B6]/45'
+                  : 'bg-[#141821] border-[#3B82F6]/45'
+            }`}
+          >
+            <div className="space-y-0.5 max-w-2xl">
+              <p className="text-xs sm:text-sm font-medium text-[#F7F8F8] leading-relaxed">
+                {buddyReaction.message}
+              </p>
+              <p className="text-[10px] font-mono text-[#8A8F98] tabular-nums">
+                {buddyReaction.elapsedMinutes}m / {buddyReaction.totalMinutes}m done ({Math.round(buddyReaction.progress * 100)}%)
+              </p>
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              <Button variant="mint" size="sm" onClick={onBuddyPrimary} data-testid="buddy-primary-btn">
+                {buddyReaction.primaryButtonLabel}
+              </Button>
+              <Button variant="secondary" size="sm" onClick={onBuddySecondary} data-testid="buddy-secondary-btn">
+                {buddyReaction.secondaryButtonLabel}
+              </Button>
+            </div>
+          </div>
+        )}
+
+        {/* Full Party Celebration Banner + Floating +XP Pill */}
+        {celebrationMinutes !== null && (
+          <div
+            data-testid="celebration-banner"
+            className="relative flex flex-wrap items-center justify-between gap-3 rounded-[12px] bg-[#132219] border border-[#3ECF8E]/65 px-4 py-3.5 animate-celebrate-border"
+          >
+            <div className="space-y-1 max-w-2xl">
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="font-heading text-sm sm:text-base font-bold text-[#F7F8F8]">
+                  🎉 {celebrationMinutes}/{celebrationMinutes} COMPLETE!
+                </span>
+                <span
+                  data-testid="floating-xp-pill"
+                  className="animate-xp-float inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-[#262116] border border-[#FACC15]/70 text-[#FACC15] font-mono text-[11px] font-bold"
+                >
+                  <Star className="w-3 h-3 fill-[#FACC15] text-[#FACC15]" />
+                  +{celebrationMinutes} Mastery XP
+                </span>
+              </div>
+              {buddyReaction?.tier === 'completed' && (
+                <p className="text-xs sm:text-sm text-[#DCE7E0] leading-relaxed">
+                  {buddyReaction.message}
+                </p>
+              )}
+              <div className="h-1.5 w-48 max-w-full rounded-full bg-[#1C2A22] overflow-hidden mt-1">
+                <div className="h-full w-full rounded-full bg-gradient-to-r from-[#3ECF8E] via-[#FACC15] to-[#3B82F6]" />
+              </div>
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              <Button variant="mint" size="sm" onClick={onStartNextBlock} data-testid="celebration-next-btn">
+                Start another block
+              </Button>
+              <Button
+                variant="secondary"
+                size="sm"
+                onClick={onTakeFiveMinBreak ?? onStart}
+                data-testid="celebration-break-btn"
+              >
+                Take a 5m break
+              </Button>
+            </div>
+          </div>
+        )}
 
         {/* Completion Prompt */}
         {phase === 'completed' && (

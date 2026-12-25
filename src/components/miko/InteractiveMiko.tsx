@@ -23,6 +23,7 @@ export interface InteractiveMikoProps {
   shellTheme?: string;
   lowPowerMode?: boolean;
   reducedMotion?: boolean;
+  partyMode?: boolean;
   size?: number;
   className?: string;
   onInteractionChange?: (meta: {
@@ -64,6 +65,7 @@ export function InteractiveMiko({
   shellTheme = 'default',
   lowPowerMode = false,
   reducedMotion = false,
+  partyMode = false,
   size = 236,
   className = '',
   onInteractionChange,
@@ -515,6 +517,37 @@ export function InteractiveMiko({
         </div>
       )}
 
+      {/* Party mode orbiting twinkling stars + cute party hat */}
+      {partyMode && (
+        <>
+          <div
+            aria-hidden
+            className="pointer-events-none absolute inset-1 z-20 animate-star-orbit"
+          >
+            <svg viewBox="0 0 24 24" className="absolute -top-1 left-1/2 -translate-x-1/2 w-4 h-4 text-[#FACC15]">
+              <path d="M12 2 L14 10 L22 12 L14 14 L12 22 L10 14 L2 12 L10 10 Z" fill="currentColor" />
+            </svg>
+            <svg viewBox="0 0 24 24" className="absolute bottom-2 left-3 w-3.5 h-3.5 text-[#3ECF8E]">
+              <path d="M12 2 L14 10 L22 12 L14 14 L12 22 L10 14 L2 12 L10 10 Z" fill="currentColor" />
+            </svg>
+            <svg viewBox="0 0 24 24" className="absolute bottom-3 right-2 w-3.5 h-3.5 text-[#5865F2]">
+              <path d="M12 2 L14 10 L22 12 L14 14 L12 22 L10 14 L2 12 L10 10 Z" fill="currentColor" />
+            </svg>
+          </div>
+          <svg
+            aria-hidden
+            data-testid="miko-party-hat"
+            viewBox="0 0 64 56"
+            className="pointer-events-none absolute -top-3 left-1/2 -translate-x-1/2 -rotate-12 w-12 h-11 z-30 drop-shadow-lg"
+          >
+            <path d="M32 6 L54 48 Q32 54 10 48 Z" fill="#5865F2" stroke="#FACC15" strokeWidth="2.5" />
+            <path d="M21 28 L43 22" stroke="#3ECF8E" strokeWidth="4" strokeLinecap="round" />
+            <path d="M16 40 L48 34" stroke="#FACC15" strokeWidth="4" strokeLinecap="round" />
+            <circle cx="32" cy="6" r="5" fill="#FACC15" />
+          </svg>
+        </>
+      )}
+
       {/* Draggable / tiltable / squash-and-stretch physics stage */}
       <div
         ref={stageRef}
@@ -523,7 +556,7 @@ export function InteractiveMiko({
         onPointerUp={handlePointerUp}
         onPointerCancel={handlePointerUp}
         style={{ willChange: 'transform', transformOrigin: '50% 62%' }}
-        className="relative z-10 cursor-grab active:cursor-grabbing bg-transparent"
+        className={`relative z-10 cursor-grab active:cursor-grabbing bg-transparent ${partyMode && !reducedMotion ? 'animate-miko-party' : ''}`}
         title="Poke or drag MIKO!"
       >
         <LazyMikoCanvas
