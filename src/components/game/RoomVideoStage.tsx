@@ -16,7 +16,16 @@ import { Button } from '@/components/ui/Button';
 import { StaticMiko } from '@/components/miko/StaticMiko';
 import { detectWakePhrase } from '@/features/miko/wakeWord';
 import { sfx } from '@/features/miko/sfx';
+import { speechQueue } from '@/features/miko/speechQueue';
 import type { MikoAnimationState } from '@/lib/contracts/entities';
+
+export const SARVAM_ROOM_VOICES = [
+  { id: 'priya', label: 'Priya • Warm EN (v3)' },
+  { id: 'simran_en_edtech_bot', label: 'Simran • Tutor (v4)' },
+  { id: 'kavya', label: 'Kavya • Telugu/EN (v3)' },
+  { id: 'ritu', label: 'Ritu • Crisp EN (v3)' },
+  { id: 'shubh', label: 'Shubh • Studio Male (v3)' },
+] as const;
 
 interface RemotePeerTile {
   peerId: string;
@@ -106,6 +115,8 @@ export function RoomVideoStage({
   mikoSpeaking,
   mikoThinking,
   mikoLastLine,
+  selectedVoice = 'priya',
+  onSelectVoice,
   members,
   onDiscussionUtterance,
   onAskMikoTrigger,
@@ -117,6 +128,8 @@ export function RoomVideoStage({
   mikoSpeaking: boolean;
   mikoThinking: boolean;
   mikoLastLine?: string | null;
+  selectedVoice?: string;
+  onSelectVoice?: (voiceId: string) => void;
   members: Array<{ id: string; alias: string; isSelf: boolean; status?: string }>;
   onDiscussionUtterance: (utterance: string, directOrQuestion: boolean) => void;
   onAskMikoTrigger: (promptText: string) => void;
@@ -134,10 +147,18 @@ export function RoomVideoStage({
   const pcsRef = useRef<Map<string, RTCPeerConnection>>(new Map());
   const bcRef = useRef<BroadcastChannel | null>(null);
   const onUtteranceRef = useRef(onDiscussionUtterance);
+  const echoCooldownUntilRef = useRef<number>(0);
 
   useEffect(() => {
     onUtteranceRef.current = onDiscussionUtterance;
   }, [onDiscussionUtterance]);
+
+  useEffect(() => {
+    if (!mikoSpeaking) {
+      // Brief acoustic cooldown after speaker playback ends so speakers don't self-trigger SpeechRecognition
+      echoCooldownUntilRef.current = Date.now() + 650;
+    }
+  }, [mikoSpeaking]);
 
   const stopLocalMedia = useCallback(() => {
     if (localStreamRef.current) {
@@ -430,23 +451,19 @@ export function RoomVideoStage({
 
         rec.onresult = (ev) => {
           if (cancelled) return;
+          if (Date.now() < echoCooldownUntilRef.current) return;
           for (let i = ev.resultIndex; i < ev.results.length; i += 1) {
             const res = ev.results[i];
             const text = res[0]?.transcript?.trim() ?? '';
             if (!text) continue;
             setOverheardText(text);
-            if (res.isFinal && text.split(/\s+/).filter(Boolean).length >= 2) {
-              const wake = detectWakePhrase(text, mikoName);
-              const isQuestion =
-                wake.matched ||
-                text.includes('?') ||
-                /^(what|why|how|when|where|which|who|can you|could you|would you|will you|are you|did you|do you|tell me|teach me|give me|explain|define|solve|derive|analyze|quiz|should we|can we)\b/i.test(
-                  text
-                ) ||
-                /\b(can you hear me|do you hear me|are you hearing|are you listening|can you see me|hello miko|hi miko|mic check|testing mic)\b/i.test(
-                  text
-                );
-              onUtteranceRef.current(wake.matched && wake.trailingQuery ? wake.trailingQuery : text, isQuestion);
+            const wordCount = text.split(/\s+/).filter(Boolean).length;
+            const wake = detectWakePhrase(text, mikoName);
+            const singleWordPrompt = /^(hello|hi|miko|explain|repeat|why|how|what)$/i.test(text);
+            if (res.isFinal && (wordCount >= 2 || wake.matched || singleWordPrompt)) {
+              const cleanQuery = wake.matched && wake.trailingQuery ? wake.trailingQuery : text;
+              // Always treat natural spoken statements, answers, and questions while Listening Live is active as direct triggers so MIKO answers & speaks right away.
+              onUtteranceRef.current(cleanQuery, true);
             }
           }
         };
@@ -509,10 +526,33 @@ export function RoomVideoStage({
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
+          {onSelectVoice && (
+            <label className="inline-flex items-center gap-1.5 text-[11px] text-[#8A8F98]">
+              <Volume2 className="w-3.5 h-3.5 text-[#8DD6FF]" />
+              <select
+                aria-label="Select Sarvam voice"
+                value={selectedVoice}
+                onChange={(e) => {
+                  speechQueue.unlockAudio();
+                  sfx.play('click');
+                  onSelectVoice(e.target.value);
+                }}
+                className="rounded-[7px] bg-[#161B22] border border-[#30363D] px-2 py-1 text-[11px] text-[#F0F6FC] hover:border-[#8DD6FF] focus:outline-none"
+              >
+                {SARVAM_ROOM_VOICES.map((v) => (
+                  <option key={v.id} value={v.id}>
+                    {v.label}
+                  </option>
+                ))}
+              </select>
+            </label>
+          )}
+
           <Button
             size="sm"
             variant={camOn ? 'mint' : 'secondary'}
             onClick={() => {
+              speechQueue.unlockAudio();
               sfx.play('click');
               setCamOn((v) => !v);
             }}
@@ -525,6 +565,7 @@ export function RoomVideoStage({
             size="sm"
             variant={micOn ? 'mint' : 'secondary'}
             onClick={() => {
+              speechQueue.unlockAudio();
               sfx.play('click');
               setMicOn((v) => !v);
             }}
@@ -537,6 +578,7 @@ export function RoomVideoStage({
             size="sm"
             variant={aiDiscussOn ? 'violet' : 'secondary'}
             onClick={() => {
+              speechQueue.unlockAudio();
               sfx.play('click');
               const next = !aiDiscussOn;
               setAiDiscussOn(next);
@@ -618,7 +660,10 @@ export function RoomVideoStage({
           <div className="absolute top-2 right-2 flex items-center gap-1">
             <button
               type="button"
-              onClick={() => onAskMikoTrigger('Ask our study group a quick discussion question from our syllabus!')}
+              onClick={() => {
+                speechQueue.unlockAudio();
+                onAskMikoTrigger('Ask our study group a quick discussion question from our syllabus!');
+              }}
               className="px-2 py-0.5 rounded bg-[#161B22]/90 border border-[#30363D] hover:border-[#8DD6FF] text-[10px] text-[#8DD6FF] inline-flex items-center gap-1"
             >
               <Sparkles className="w-2.5 h-2.5" />
@@ -636,6 +681,8 @@ export function RoomVideoStage({
                   <Volume2 className="w-3 h-3 animate-pulse" />
                   Talking
                 </>
+              ) : mikoThinking ? (
+                'Thinking...'
               ) : aiDiscussOn ? (
                 'Listening'
               ) : (

@@ -1,7 +1,7 @@
 'use client';
 
-import { useCallback, useEffect, useState } from 'react';
-import { Sparkles, Send, BookOpen, Languages, Volume2, Mic } from 'lucide-react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import { Sparkles, Send, BookOpen, Languages, Volume2, Mic, ListOrdered } from 'lucide-react';
 import { AppShell } from '@/components/ui/AppShell';
 import { Button } from '@/components/ui/Button';
 import { Whiteboard } from '@/components/study/Whiteboard';
@@ -13,6 +13,8 @@ import { speechQueue } from '@/features/miko/speechQueue';
 import { detectConversationalCheck } from '@/features/miko/wakeWord';
 import { useApp } from '@/components/providers/AppProvider';
 import { db, seedChemistryDemo } from '@/lib/local/db';
+import { sortChunksInOrder } from '@/features/learning/chunk';
+import { sortQuestionsInOrder, type SeparatedQuestionItem } from '@/features/learning/questionSplit';
 import { retrieveGroundedChunks } from '@/features/learning/retrieve';
 import type { MaterialChunk, StudyTask, WhiteboardOp } from '@/lib/contracts/entities';
 
@@ -21,10 +23,13 @@ export default function TutorPage() {
   const [tasks, setTasks] = useState<StudyTask[]>([]);
   const [chunks, setChunks] = useState<MaterialChunk[]>([]);
   const [selectedTaskId, setSelectedTaskId] = useState('task-ck-02');
+  const [showAllSources, setShowAllSources] = useState(false);
   const [question, setQuestion] = useState('Why does doubling initial concentration leave first-order half-life unchanged?');
   const [loading, setLoading] = useState(false);
   const [speaking, setSpeaking] = useState(false);
   const [handsFreeDiscuss, setHandsFreeDiscuss] = useState(false);
+  const [generatingQuestions, setGeneratingQuestions] = useState(false);
+  const [orderedQuestions, setOrderedQuestions] = useState<SeparatedQuestionItem[]>([]);
   const [response, setResponse] = useState<{
     mode: string;
     explanation: string;
@@ -41,17 +46,69 @@ export default function TutorPage() {
       muted: profile?.preferences.muted ?? false,
       volume: profile?.preferences.volume ?? 0.85,
       textOnly: profile?.preferences.textOnlyMode ?? false,
+      voiceIdEn: profile?.preferences.voiceIdEn ?? 'priya',
+      voiceIdTe: profile?.preferences.voiceIdTe ?? 'kavya',
       onSpeakingState: setSpeaking,
     });
     async function load() {
       await seedChemistryDemo();
       const [t, c] = await Promise.all([db.tasks.orderBy('orderIndex').toArray(), db.chunks.toArray()]);
       setTasks(t);
-      setChunks(c);
+      setChunks(sortChunksInOrder(c));
     }
     load();
     return () => speechQueue.stopAll();
-  }, [profile?.preferences.muted, profile?.preferences.textOnlyMode, profile?.preferences.volume]);
+  }, [
+    profile?.preferences.muted,
+    profile?.preferences.textOnlyMode,
+    profile?.preferences.volume,
+    profile?.preferences.voiceIdEn,
+    profile?.preferences.voiceIdTe,
+  ]);
+
+  const selectedTask = useMemo(
+    () => tasks.find((t) => t.id === selectedTaskId) ?? null,
+    [tasks, selectedTaskId]
+  );
+
+  const viewerChunks = useMemo(() => {
+    if (showAllSources || !selectedTask?.courseId) {
+      return sortChunksInOrder(chunks);
+    }
+    const scoped = chunks.filter((c) => c.courseId === selectedTask.courseId);
+    return sortChunksInOrder(scoped.length > 0 ? scoped : chunks);
+  }, [chunks, selectedTask, showAllSources]);
+
+  const generateSortedQuestions = useCallback(async () => {
+    const sourceList = viewerChunks.length > 0 ? viewerChunks : chunks;
+    if (sourceList.length === 0) return;
+    setGeneratingQuestions(true);
+    try {
+      const joined = sourceList
+        .slice(0, 8)
+        .map((c) => `[Page ${c.page}] ${c.title}: ${c.excerpt}`)
+        .join('\n\n')
+        .slice(0, 7500);
+      const res = await fetch('/api/materials/analyze', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          title: selectedTask?.chapterTitle || selectedTask?.title || 'Study Practice',
+          text: joined,
+          language: profile?.language ?? 'en-IN',
+        }),
+      });
+      const json = (await res.json()) as {
+        ok: boolean;
+        data?: { separatedQuestions?: SeparatedQuestionItem[] };
+      };
+      if (json.ok && json.data?.separatedQuestions) {
+        setOrderedQuestions(sortQuestionsInOrder(json.data.separatedQuestions));
+      }
+    } finally {
+      setGeneratingQuestions(false);
+    }
+  }, [chunks, profile?.language, selectedTask, viewerChunks]);
 
   const askTutor = useCallback(
     async (lang?: 'en-IN' | 'te-IN' | 'mixed-te-en', customQuestion?: string) => {
@@ -293,8 +350,87 @@ export default function TutorPage() {
 
         <div className="grid lg:grid-cols-2 gap-6 items-start">
           <Whiteboard ops={response?.whiteboardOps ?? []} onAskTelugu={() => askTutor('te-IN')} />
-          <SourceViewer chunks={chunks} activeSourceCode={activeCite} />
+          <div className="space-y-3 min-w-0">
+            <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+              <div className="inline-flex rounded-[8px] bg-[#0F1011] border border-[#23252A] p-0.5">
+                <button
+                  type="button"
+                  onClick={() => setShowAllSources(false)}
+                  className={`px-2.5 py-1 rounded-[6px] font-medium transition ${
+                    !showAllSources ? 'bg-[#21262D] text-[#F0F6FC]' : 'text-[#8A8F98] hover:text-[#F0F6FC]'
+                  }`}
+                >
+                  Current Course ({viewerChunks.length})
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setShowAllSources(true)}
+                  className={`px-2.5 py-1 rounded-[6px] font-medium transition ${
+                    showAllSources ? 'bg-[#21262D] text-[#F0F6FC]' : 'text-[#8A8F98] hover:text-[#F0F6FC]'
+                  }`}
+                >
+                  All Library ({chunks.length})
+                </button>
+              </div>
+              <Button
+                size="sm"
+                variant="violet"
+                onClick={generateSortedQuestions}
+                disabled={generatingQuestions}
+              >
+                <ListOrdered className="w-3.5 h-3.5" />
+                {generatingQuestions ? 'Generating AI Questions...' : 'Generate Sorted AI Questions'}
+              </Button>
+            </div>
+            <SourceViewer chunks={viewerChunks} activeSourceCode={activeCite} />
+          </div>
         </div>
+
+        {/* Automatically Sorted AI-Generated Practice Questions (Never Copied Verbatim) */}
+        {orderedQuestions.length > 0 && (
+          <div className="rounded-[12px] bg-[#0D1117] border border-[#30363D] p-5 space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <h2 className="font-heading text-sm font-semibold text-[#F0F6FC] flex items-center gap-2">
+                  <ListOrdered className="w-4 h-4 text-[#3FB950]" />
+                  AI-Generated Practice Questions (Automatically Sorted Q1–Q{orderedQuestions.length})
+                </h2>
+                <p className="text-xs text-[#8A8F98] mt-0.5">
+                  Fresh original questions synthesized in sequential concept order by Sarvam AI — click any question to ask MIKO aloud.
+                </p>
+              </div>
+            </div>
+            <div className="grid md:grid-cols-2 gap-3">
+              {orderedQuestions.map((oq, idx) => (
+                <div
+                  key={oq.id}
+                  className="rounded-[9px] bg-[#161B22] border border-[#30363D] p-3.5 flex flex-col justify-between gap-2.5"
+                >
+                  <div>
+                    <div className="flex items-center justify-between gap-2 text-[11px]">
+                      <span className="font-semibold text-[#3FB950]">
+                        Q{oq.order ?? idx + 1} • {oq.topic}
+                      </span>
+                      {oq.page && <span className="text-[#8A8F98]">Page {oq.page}</span>}
+                    </div>
+                    <p className="text-sm text-[#F0F6FC] mt-1">{oq.question}</p>
+                  </div>
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-[11px] text-[#9198A1] truncate">{oq.hint}</span>
+                    <Button
+                      size="sm"
+                      variant="mint"
+                      className="shrink-0 whitespace-nowrap"
+                      onClick={() => askTutor(undefined, oq.question)}
+                    >
+                      Ask MIKO
+                    </Button>
+                  </div>
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
       </div>
     </AppShell>
   );

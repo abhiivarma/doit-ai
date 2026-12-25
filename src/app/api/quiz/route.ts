@@ -118,11 +118,17 @@ export async function POST(req: Request) {
   }
 
   const chunk = safeChunks[0];
+  const cleanConcept = objective
+    .replace(/\b\d+\/\d+\/\d+\b/g, ' ')
+    .replace(/\[\s*\]/g, ' ')
+    .replace(/\b(?:Q\.?\s*\d+|\([ivxlcdm0-9]+\))\b/gi, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
   const fallbackQuestion: StudyQuestion = {
     id: `LOC-${taskId}`,
     taskId,
     kind: questionType,
-    prompt: `In your own words, explain the core principle in: "${objective}" using evidence from ${chunk.sourceId}.`,
+    prompt: `In your own words, explain the core principle behind "${cleanConcept}" and illustrate it with one concrete example.`,
     rubric: [
       {
         id: 'core-concept',

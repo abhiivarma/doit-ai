@@ -193,10 +193,18 @@ export default function StudyRoomPage() {
       muted: profile?.preferences.muted ?? false,
       volume: profile?.preferences.volume ?? 0.85,
       textOnly: profile?.preferences.textOnlyMode ?? false,
+      voiceIdEn: profile?.preferences.voiceIdEn ?? 'priya',
+      voiceIdTe: profile?.preferences.voiceIdTe ?? 'kavya',
       onCaption: (cap) => setMikoCaption(cap),
       onSpeakingState: (spk) => setMikoSpeaking(spk),
     });
-  }, [profile?.preferences.muted, profile?.preferences.volume, profile?.preferences.textOnlyMode]);
+  }, [
+    profile?.preferences.muted,
+    profile?.preferences.volume,
+    profile?.preferences.textOnlyMode,
+    profile?.preferences.voiceIdEn,
+    profile?.preferences.voiceIdTe,
+  ]);
 
   // Periodic monotonic clock tick + cross-tab lock renewal + checkpoint evaluation
   useEffect(() => {

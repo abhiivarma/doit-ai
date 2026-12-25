@@ -47,7 +47,7 @@ type RoomChannel = 'lounge' | 'syllabus-timetable' | 'exam-schedule';
 export default function RoomDetailPage() {
   const params = useParams<{ id: string }>();
   const roomId = decodeURIComponent(params.id || '');
-  const { capabilities, profile, pushToast } = useApp();
+  const { capabilities, profile, pushToast, updatePreferences } = useApp();
 
   const [room, setRoom] = useState<LocalRoomRecord | null>(null);
   const [channel, setChannel] = useState<RoomChannel>('lounge');
@@ -62,7 +62,8 @@ export default function RoomDetailPage() {
   const [mikoSpeaking, setMikoSpeaking] = useState(false);
   const [mikoLastLine, setMikoLastLine] = useState<string | null>(null);
   const milestonesSentRef = useRef<Set<string>>(new Set());
-  const discussionBufferRef = useRef<string[]>([]);
+  const askingMikoRef = useRef(false);
+  const pendingUtteranceRef = useRef<string | null>(null);
   const roomRef = useRef<LocalRoomRecord | null>(null);
 
   // In-Room Syllabus Upload & Exam Date/Time Timetable Generator
@@ -133,10 +134,19 @@ export default function RoomDetailPage() {
       muted: !mikoRoomVoice || (profile?.preferences.muted ?? false),
       volume: profile?.preferences.volume ?? 0.85,
       textOnly: profile?.preferences.textOnlyMode ?? false,
+      voiceIdEn: profile?.preferences.voiceIdEn ?? 'priya',
+      voiceIdTe: profile?.preferences.voiceIdTe ?? 'kavya',
       onSpeakingState: setMikoSpeaking,
       onCaption: (cap) => setMikoLastLine(cap),
     });
-  }, [mikoRoomVoice, profile?.preferences.muted, profile?.preferences.textOnlyMode, profile?.preferences.volume]);
+  }, [
+    mikoRoomVoice,
+    profile?.preferences.muted,
+    profile?.preferences.textOnlyMode,
+    profile?.preferences.volume,
+    profile?.preferences.voiceIdEn,
+    profile?.preferences.voiceIdTe,
+  ]);
 
   useEffect(() => {
     if (!running) return;
@@ -245,12 +255,19 @@ export default function RoomDetailPage() {
   const askMikoInRoom = async (questionText: string, baseRoom?: LocalRoomRecord) => {
     const currentRoom = baseRoom ?? roomRef.current ?? room;
     if (!currentRoom || !questionText.trim()) return;
+    if (askingMikoRef.current) {
+      pendingUtteranceRef.current = questionText;
+      return;
+    }
+    askingMikoRef.current = true;
     setAskingMiko(true);
     speechQueue.unlockAudio();
 
     try {
       const mikoName = profile?.preferences.mikoName ?? 'MIKO';
       const targetLang = profile?.language ?? 'en-IN';
+      const preferredVoice = profile?.preferences.voiceIdEn ?? 'priya';
+      const speakSpeaker = targetLang === 'te-IN' ? (profile?.preferences.voiceIdTe ?? 'kavya') : preferredVoice;
       const latest = roomRef.current ?? currentRoom;
 
       // 1. Immediate natural reply for voice/presence checks like "Can you hear me?"
@@ -270,14 +287,16 @@ export default function RoomDetailPage() {
         };
         await db.rooms.put(updated);
         setRoom(updated);
+        roomRef.current = updated;
         sfx.play('chat');
         broadcastRoom(updated, 'ROOM_CHAT');
         if (mikoRoomVoice) {
           speechQueue.speak({
             id: `room-hear-${Date.now()}`,
             priority: 2,
+            speaker: speakSpeaker,
             text: hearing.replyText,
-            language: targetLang,
+            language: targetLang === 'en-IN' && speakSpeaker === 'kavya' ? 'te-IN' : targetLang,
           });
         }
         return;
@@ -309,11 +328,20 @@ export default function RoomDetailPage() {
         });
       }
 
+      const recentThread = (latest.messages ?? [])
+        .filter((m) => m.kind !== 'system')
+        .slice(-3)
+        .map((m) => `${m.senderAlias}: ${m.content.replace(/^\(Voice\)\s*/i, '').slice(0, 90)}`)
+        .join(' | ');
+      const promptWithContext = recentThread
+        ? `Recent chat: [${recentThread.slice(0, 240)}] — Current spoken/asked message: ${questionText}`.slice(0, 580)
+        : questionText.slice(0, 580);
+
       const res = await fetch('/api/teach', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          question: questionText.slice(0, 580),
+          question: promptWithContext,
           topicTitle: topicTitle.slice(0, 180),
           language: targetLang,
           romanizedCaptions: profile?.preferences.romanizedTeluguCaptions ?? true,
@@ -352,44 +380,41 @@ export default function RoomDetailPage() {
         };
         await db.rooms.put(updated);
         setRoom(updated);
+        roomRef.current = updated;
         sfx.play('chat');
         broadcastRoom(updated, 'ROOM_CHAT');
 
         if (mikoRoomVoice) {
           const spokenReply = json.data.checkQuestion
-            ? `${json.data.explanation} Quick question for the room: ${json.data.checkQuestion}`
+            ? `${json.data.explanation} ${json.data.checkQuestion}`
             : json.data.explanation;
           speechQueue.speak({
             id: `room-teach-${Date.now()}`,
             priority: 2,
+            speaker: speakSpeaker,
             text: spokenReply,
             romanizedCaption: json.data.romanizedCaption,
-            language: targetLang,
+            language: targetLang === 'en-IN' && speakSpeaker === 'kavya' ? 'te-IN' : targetLang,
           });
         }
       }
     } finally {
+      askingMikoRef.current = false;
       setAskingMiko(false);
+      const nextQueued = pendingUtteranceRef.current;
+      pendingUtteranceRef.current = null;
+      if (nextQueued && nextQueued.trim() && roomRef.current) {
+        void askMikoInRoom(nextQueued, roomRef.current);
+      }
     }
   };
 
-  const handleDiscussionUtterance = async (utterance: string, directOrQuestion: boolean) => {
+  const handleDiscussionUtterance = async (utterance: string) => {
     const clean = utterance.trim();
     if (!clean || !roomRef.current) return;
 
-    const latest = await sendMessage(`(Voice) ${clean}`, 'chat', directOrQuestion);
-    if (directOrQuestion) {
-      discussionBufferRef.current = [];
-      return;
-    }
-
-    discussionBufferRef.current = [...discussionBufferRef.current, clean].slice(-4);
-    if (discussionBufferRef.current.length >= 2) {
-      const topicSummary = discussionBufferRef.current.join(' | ').slice(0, 320);
-      discussionBufferRef.current = [];
-      const coHostPrompt = `Our group was just discussing: "${topicSummary}". Reply briefly to our discussion, add one clear helpful point, and ask us one short check question!`;
-      await askMikoInRoom(coHostPrompt, latest ?? roomRef.current ?? undefined);
-    }
+    // Immediately respond aloud and in chat to every final spoken utterance so live conversation feels natural and zero questions go unanswered.
+    await sendMessage(`(Voice) ${clean}`, 'chat', true);
   };
 
   const sendMessage = async (
@@ -835,6 +860,25 @@ export default function RoomDetailPage() {
               mikoSpeaking={mikoSpeaking}
               mikoThinking={askingMiko}
               mikoLastLine={mikoLastLine}
+              selectedVoice={profile?.preferences.voiceIdEn ?? 'priya'}
+              onSelectVoice={(voiceId) => {
+                speechQueue.unlockAudio();
+                void updatePreferences(
+                  voiceId === 'kavya'
+                    ? { voiceIdEn: voiceId, voiceIdTe: 'kavya' }
+                    : { voiceIdEn: voiceId }
+                );
+                if (mikoRoomVoice) {
+                  const voiceName = voiceId === 'simran_en_edtech_bot' ? 'Simran' : voiceId;
+                  speechQueue.speak({
+                    id: `voice-preview-${Date.now()}`,
+                    priority: 2,
+                    speaker: voiceId,
+                    text: `Hi! I am now speaking with Sarvam's ${voiceName} voice. Go ahead and ask me anything!`,
+                    language: voiceId === 'kavya' ? 'te-IN' : (profile?.language ?? 'en-IN'),
+                  });
+                }
+              }}
               members={room.members}
               onDiscussionUtterance={handleDiscussionUtterance}
               onAskMikoTrigger={(prompt) => {
@@ -1234,7 +1278,7 @@ export default function RoomDetailPage() {
                       {room.separatedQuestions && room.separatedQuestions.length > 0 && (
                         <div className="rounded-[10px] bg-[#161B22] border border-[#58A6FF]/35 p-3.5 space-y-2.5">
                           <p className="text-xs font-semibold text-[#8DD6FF]">
-                            Separated &amp; Analyzed Questions ({room.separatedQuestions.length})
+                            AI-Generated Ordered Questions ({room.separatedQuestions.length})
                           </p>
                           <div className="space-y-2">
                             {room.separatedQuestions.map((sq, idx) => (
@@ -1244,7 +1288,7 @@ export default function RoomDetailPage() {
                               >
                                 <div className="min-w-0">
                                   <span className="text-[10px] font-semibold uppercase text-[#3FB950]">
-                                    Q{idx + 1} • {sq.topic}
+                                    Q{sq.order ?? idx + 1} • {sq.topic}
                                   </span>
                                   <p className="text-[#F0F6FC] mt-0.5">{sq.question}</p>
                                 </div>

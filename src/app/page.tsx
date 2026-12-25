@@ -11,22 +11,65 @@ import {
   RotateCcw,
   Sparkles,
   ShieldCheck,
-  BookOpen,
-  Mic,
   ArrowRight,
   UserCheck,
+  Users,
+  CalendarClock,
+  Trophy,
+  Video,
+  CheckCircle2,
+  Cpu,
 } from 'lucide-react';
 import { useApp } from '@/components/providers/AppProvider';
 import { db, seedChemistryDemo, seedPythonTemplate } from '@/lib/local/db';
+import { sfx } from '@/features/miko/sfx';
 import { Button } from '@/components/ui/Button';
 import { Dialog } from '@/components/ui/Dialog';
 import { StaticMiko } from '@/components/miko/StaticMiko';
 import { createSupabaseBrowserClient, isSupabaseBrowserConfigured } from '@/lib/supabase/browser';
+import type { MikoAnimationState } from '@/lib/contracts/entities';
 
 const LazyMikoCanvas = dynamic(() => import('@/components/miko/MikoCanvas').then((m) => m.MikoCanvas), {
   ssr: false,
-  loading: () => <StaticMiko state="greeting" size={200} />,
+  loading: () => <StaticMiko state="greeting" size={240} />,
 });
+
+const HERO_MODES: Array<{
+  id: string;
+  label: string;
+  state: MikoAnimationState;
+  line: string;
+  badge: string;
+}> = [
+  {
+    id: 'focus',
+    label: 'Co-Study',
+    state: 'greeting',
+    line: '"Pick one achievable 20-minute block. I will watch the clock and help when you get stuck."',
+    badge: 'Focus Engine Ready',
+  },
+  {
+    id: 'voice',
+    label: 'Live Voice',
+    state: 'listening',
+    line: '"Ask me aloud anytime — say Hey MIKO or Can you hear me? and I answer right back."',
+    badge: 'Saaras v4 + Bulbul v4 Flash',
+  },
+  {
+    id: 'room',
+    label: 'Discord Cams',
+    state: 'speaking',
+    line: '"Hop into a shared video room, drop your syllabus, and let us prep together before exam day."',
+    badge: 'Multi-Tab WebRTC + Chat',
+  },
+  {
+    id: 'reward',
+    label: 'Mastery XP',
+    state: 'celebrating',
+    line: '"Prove recall with real citations to earn XP, coins, spaced reviews, and custom visors!"',
+    badge: 'Verified +30 XP Flow',
+  },
+];
 
 export default function WelcomePage() {
   const router = useRouter();
@@ -37,6 +80,7 @@ export default function WelcomePage() {
   const [emailInput, setEmailInput] = useState('');
   const [authStatus, setAuthStatus] = useState<string | null>(null);
   const [startingChem, setStartingChem] = useState(false);
+  const [heroModeIdx, setHeroModeIdx] = useState(0);
 
   useEffect(() => {
     async function checkResumable() {
@@ -65,6 +109,8 @@ export default function WelcomePage() {
   const [navError, setNavError] = useState<string | null>(null);
 
   const handleTryChemistry = async () => {
+    sfx.unlock();
+    sfx.play('start');
     setNavError(null);
     setStartingChem(true);
     try {
@@ -82,6 +128,8 @@ export default function WelcomePage() {
   };
 
   const handleTryPython = async () => {
+    sfx.unlock();
+    sfx.play('click');
     setNavError(null);
     try {
       await seedPythonTemplate().catch(() => undefined);
@@ -116,58 +164,98 @@ export default function WelcomePage() {
     );
   };
 
-  return (
-    <div className="min-h-screen bg-[#08090A] text-[#F7F8F8] flex flex-col">
-      {/* Minimal Linear Top Bar */}
-      <header className="w-full max-w-6xl mx-auto px-4 md:px-6 h-16 flex items-center justify-between border-b border-[#23252A]/60">
-        <div className="flex items-center gap-3">
-          <Image src="/icons/doit-mark.svg" alt="DOIT AI" width={30} height={30} className="w-7.5 h-7.5 rounded-[8px]" />
-          <div>
-            <span className="font-heading font-semibold text-base tracking-tight text-[#F7F8F8]">
-              DOIT AI
-            </span>
-            <span className="ml-2 text-xs text-[#8A8F98] hidden sm:inline">
-              Stop planning. Start doing.
-            </span>
-          </div>
-        </div>
+  const activeHeroMode = HERO_MODES[heroModeIdx];
 
-        <div className="flex items-center gap-2.5">
-          <span
-            className={`text-[11px] font-medium px-2.5 py-1 rounded-full border ${
-              capabilities.liveSarvamReady
-                ? 'bg-[#238636]/20 text-[#3FB950] border-[#3FB950]/40'
-                : 'bg-[#0F1011] text-[#8A8F98] border-[#23252A]'
-            }`}
-          >
-            {capabilities.liveSarvamReady ? 'Live Sarvam Ready' : 'Practice Demo Mode'}
-          </span>
-          <Button variant="secondary" size="sm" onClick={() => setAuthDialogOpen(true)}>
-            <UserCheck className="w-3.5 h-3.5" />
-            {profile?.isGuest === false ? profile.displayName : 'Guest / Sign in'}
-          </Button>
+  return (
+    <div className="relative min-h-screen bg-[#08090A] text-[#F7F8F8] flex flex-col overflow-x-hidden">
+      {/* Architectural Linear Grid + Horizon Ambient Light (Zero Blobs) */}
+      <div
+        aria-hidden
+        className="pointer-events-none fixed inset-0 z-0"
+        style={{
+          backgroundImage:
+            'radial-gradient(ellipse 75% 48% at 50% -6%, rgba(63,185,80,0.09), transparent 70%), radial-gradient(ellipse 45% 40% at 82% 24%, rgba(141,214,255,0.07), transparent 70%), linear-gradient(to right, rgba(255,255,255,0.025) 1px, transparent 1px), linear-gradient(to bottom, rgba(255,255,255,0.025) 1px, transparent 1px)',
+          backgroundSize: '100% 100%, 100% 100%, 64px 64px, 64px 64px',
+        }}
+      />
+
+      {/* Sticky Top Glass Navigation Bar */}
+      <header className="sticky top-0 z-30 w-full backdrop-blur-xl bg-[#08090A]/80 border-b border-white/[0.07]">
+        <div className="w-full max-w-6xl mx-auto px-4 md:px-6 h-15 flex items-center justify-between gap-4">
+          <div className="flex items-center gap-3 shrink-0">
+            <Image src="/icons/doit-mark.svg" alt="DOIT AI" width={28} height={28} className="w-7 h-7 rounded-[7px]" />
+            <div className="flex items-baseline gap-2.5">
+              <span className="font-heading font-semibold text-[15px] tracking-tight text-[#F7F8F8]">
+                DOIT AI
+              </span>
+              <span className="text-[11px] text-[#8A8F98] hidden sm:inline">
+                Stop planning. Start doing.
+              </span>
+            </div>
+          </div>
+
+          <nav className="hidden lg:flex items-center gap-1 text-xs text-[#8A8F98]">
+            {[
+              { href: '/today', label: 'Focus Hub' },
+              { href: '/plan', label: 'Syllabus → Plan' },
+              { href: '/rooms', label: 'Discord Study Rooms' },
+              { href: '/tutor', label: 'AI Tutor' },
+              { href: '/calendar', label: 'Exam Timetable' },
+            ].map((item) => (
+              <Link
+                key={item.href}
+                href={item.href}
+                className="px-2.5 py-1.5 rounded-[7px] hover:bg-white/[0.05] hover:text-[#F7F8F8] transition"
+              >
+                {item.label}
+              </Link>
+            ))}
+          </nav>
+
+          <div className="flex items-center gap-2 shrink-0">
+            <span
+              className={`hidden sm:inline-flex items-center gap-1.5 text-[11px] font-medium px-2.5 py-1 rounded-full border ${
+                capabilities.liveSarvamReady
+                  ? 'bg-[#238636]/18 text-[#3FB950] border-[#3FB950]/40'
+                  : 'bg-[#0F1011] text-[#8A8F98] border-[#23252A]'
+              }`}
+            >
+              <span
+                className={`w-1.5 h-1.5 rounded-full ${
+                  capabilities.liveSarvamReady ? 'bg-[#3FB950] animate-pulse' : 'bg-[#8A8F98]'
+                }`}
+              />
+              {capabilities.liveSarvamReady ? 'Live Sarvam Ready' : 'Practice Demo Mode'}
+            </span>
+            <Button variant="secondary" size="sm" onClick={() => setAuthDialogOpen(true)}>
+              <UserCheck className="w-3.5 h-3.5" />
+              {profile?.isGuest === false ? profile.displayName : 'Guest / Sign in'}
+            </Button>
+          </div>
         </div>
       </header>
 
-      {/* Interactive Hero */}
-      <main className="flex-1 w-full max-w-6xl mx-auto px-4 md:px-6 py-8 md:py-14 flex flex-col justify-center gap-10">
-        <section className="rounded-[16px] bg-[#0F1011] border border-[#23252A] p-6 sm:p-10 grid lg:grid-cols-[1.25fr_0.9fr] gap-8 items-center">
-          <div className="space-y-5">
-            <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-[#141516] border border-[#23252A] text-xs font-medium text-[#8DD6FF]">
-              <Sparkles className="w-3.5 h-3.5" />
-              <span>AI Study Companion • Telugu &amp; English • Zero Surveillance</span>
+      {/* Borderless Flagship Hero Stage */}
+      <main className="relative z-10 flex-1 w-full max-w-6xl mx-auto px-4 md:px-6 pt-8 pb-14 sm:pt-12 sm:pb-16 flex flex-col justify-between gap-10">
+        <section className="grid lg:grid-cols-[1.18fr_0.82fr] gap-8 lg:gap-10 items-center">
+          {/* Left Hero Copy & Action Spine */}
+          <div className="space-y-6">
+            <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-[#141516]/90 border border-[#23252A] text-[11px] font-medium text-[#8DD6FF]">
+              <Sparkles className="w-3.5 h-3.5 text-[#3FB950]" />
+              <span>Sarvam 105B • Multilingual Voice • Zero-Upload Presence</span>
             </div>
 
-            <h1 className="font-heading text-3xl sm:text-5xl font-semibold tracking-tight text-[#F7F8F8] leading-[1.08]">
-              What will you finish today?
-            </h1>
+            <div className="space-y-3.5">
+              <h1 className="font-heading text-4xl sm:text-5xl lg:text-[56px] font-semibold tracking-[-0.035em] text-[#F7F8F8] leading-[1.04]">
+                What will you <span className="text-[#3FB950]">finish today?</span>
+              </h1>
+              <p className="text-base sm:text-[17px] text-[#94A3B8] max-w-xl leading-relaxed">
+                Turn an overwhelming syllabus like <span className="text-[#F7F8F8] font-medium">&ldquo;I still have Chemistry left&rdquo;</span> into one crisp daily block. Study alongside MIKO with live voice answers, Discord study cams, and exam timetables.
+              </p>
+            </div>
 
-            <p className="text-base sm:text-lg text-[#8A8F98] max-w-xl leading-relaxed">
-              Turn an overwhelming syllabus like <span className="text-[#F7F8F8] font-medium">&ldquo;I still have Chemistry left&rdquo;</span> into one focused study block, stay present with MIKO beside your desk, and prove what you learned.
-            </p>
-
-            {/* Primary & Secondary Actions */}
-            <div className="flex flex-wrap items-center gap-3 pt-2">
+            {/* Primary CTA Cluster */}
+            <div className="flex flex-wrap items-center gap-3 pt-1">
               <Button
                 variant="mint"
                 size="lg"
@@ -186,6 +274,13 @@ export default function WelcomePage() {
                 </Button>
               </Link>
 
+              <Link href="/rooms">
+                <Button variant="secondary" size="lg">
+                  <Users className="w-4 h-4 text-[#8DD6FF]" />
+                  Discord Study Room
+                </Button>
+              </Link>
+
               {resumableTaskId && (
                 <Link href={`/study/${resumableTaskId}`}>
                   <Button variant="secondary" size="lg">
@@ -196,7 +291,8 @@ export default function WelcomePage() {
               )}
             </div>
 
-            <div className="flex flex-wrap items-center gap-4 pt-2 text-xs text-[#8A8F98]">
+            {/* Micro Trust & Quick Switch Strip */}
+            <div className="flex flex-wrap items-center gap-x-4 gap-y-2 text-xs text-[#8A8F98]">
               {navError && (
                 <p className="w-full text-xs text-[#FF7B72]">
                   {navError} — <Link href="/today" className="underline text-[#8DD6FF]">Open /today directly</Link>
@@ -205,74 +301,182 @@ export default function WelcomePage() {
               <button
                 type="button"
                 onClick={handleTryPython}
-                className="inline-flex items-center gap-1.5 text-[#8DD6FF] hover:underline font-medium"
+                className="inline-flex items-center gap-1.5 text-[#8DD6FF] hover:text-[#B8E6FF] font-medium transition"
               >
                 Try Python skill demo
                 <ArrowRight className="w-3.5 h-3.5" />
               </button>
-              <span>•</span>
-              <span>No login required</span>
-              <span>•</span>
-              <span>Local camera &amp; mic only when clicked</span>
+              <span className="text-[#23252A]">•</span>
+              <span className="inline-flex items-center gap-1.5">
+                <CheckCircle2 className="w-3.5 h-3.5 text-[#3FB950]" />
+                No login wall
+              </span>
+              <span className="text-[#23252A]">•</span>
+              <span className="inline-flex items-center gap-1.5">
+                <ShieldCheck className="w-3.5 h-3.5 text-[#8DD6FF]" />
+                Camera &amp; mic stay opt-in
+              </span>
+            </div>
+
+            {/* Interactive MIKO Mode Switcher (Direct Preview on Landing) */}
+            <div className="pt-2">
+              <div className="grid grid-cols-2 sm:inline-flex w-full sm:w-auto items-center gap-1.5 p-1 rounded-[10px] bg-[#0F1011] border border-[#23252A]">
+                {HERO_MODES.map((m, idx) => (
+                  <button
+                    key={m.id}
+                    type="button"
+                    onClick={() => {
+                      sfx.unlock();
+                      sfx.play('click');
+                      setHeroModeIdx(idx);
+                    }}
+                    className={`px-3 py-1.5 rounded-[7px] text-xs font-medium transition ${
+                      heroModeIdx === idx
+                        ? 'bg-[#161B22] text-[#F7F8F8] border border-[#30363D]'
+                        : 'text-[#8A8F98] hover:text-[#F7F8F8]'
+                    }`}
+                  >
+                    {m.label}
+                  </button>
+                ))}
+              </div>
             </div>
           </div>
 
-          {/* Transparent Floating MIKO Stage — Zero Box Behind Bot */}
-          <div className="flex flex-col items-center justify-center text-center gap-2 bg-transparent">
-            <LazyMikoCanvas
-              state="greeting"
-              visorColor={profile?.preferences.mikoColor ?? '#3FB950'}
-              visorStyle={profile?.preferences.mikoVisorStyle ?? 'visor:mint-pulse'}
-              accessory={profile?.preferences.mikoAccessory ?? 'none'}
-              shellTheme={profile?.preferences.shellTheme}
-              lowPowerMode={profile?.preferences.lowPowerMode ?? false}
-              reducedMotion={profile?.preferences.reducedMotion ?? false}
-              size={210}
+          {/* Right Stage: Floating 3D MIKO + Crisp Live Workspace Telemetry */}
+          <div className="relative flex flex-col items-center justify-center">
+            {/* Soft studio halo strictly behind floating 3D robot */}
+            <div
+              aria-hidden
+              className="pointer-events-none absolute top-4 w-64 h-64 rounded-full blur-3xl opacity-30"
+              style={{
+                background:
+                  activeHeroMode.state === 'celebrating'
+                    ? 'radial-gradient(circle, rgba(227,179,65,0.45), transparent 70%)'
+                    : 'radial-gradient(circle, rgba(63,185,80,0.42), transparent 70%)',
+              }}
             />
-            <p className="text-xs text-[#8A8F98] max-w-xs">
-              <span className="font-semibold text-[#8DD6FF]">{profile?.preferences.mikoName ?? 'MIKO'}:</span>{' '}
-              &ldquo;Let&apos;s finish just this one block together. No pressure.&rdquo;
-            </p>
+
+            <div className="relative z-10 flex flex-col items-center bg-transparent">
+              <LazyMikoCanvas
+                state={activeHeroMode.state}
+                visorColor={profile?.preferences.mikoColor ?? '#3FB950'}
+                visorStyle={profile?.preferences.mikoVisorStyle ?? 'visor:mint-pulse'}
+                accessory={profile?.preferences.mikoAccessory ?? 'none'}
+                shellTheme={profile?.preferences.shellTheme}
+                lowPowerMode={profile?.preferences.lowPowerMode ?? false}
+                reducedMotion={profile?.preferences.reducedMotion ?? false}
+                size={238}
+              />
+            </div>
+
+            {/* Clean Architectural Speech & Telemetry Frame */}
+            <div className="relative z-10 w-full max-w-md rounded-[12px] bg-[#0D1117]/95 border border-[#30363D] p-4 space-y-3 shadow-2xl">
+              <div className="flex items-center justify-between gap-2 text-[11px] border-b border-[#21262D] pb-2.5">
+                <span className="inline-flex items-center gap-1.5 font-semibold text-[#8DD6FF]">
+                  <Cpu className="w-3.5 h-3.5 text-[#3FB950]" />
+                  {profile?.preferences.mikoName ?? 'MIKO'} • {activeHeroMode.label}
+                </span>
+                <span className="px-2 py-0.5 rounded-full bg-[#161B22] border border-[#30363D] text-[10px] font-medium text-[#3FB950]">
+                  {activeHeroMode.badge}
+                </span>
+              </div>
+
+              <p className="text-xs sm:text-[13px] text-[#E6EDF3] leading-relaxed">
+                {activeHeroMode.line}
+              </p>
+
+              <div className="grid grid-cols-3 gap-2 pt-1 text-[11px]">
+                <div className="rounded-[7px] bg-[#161B22] border border-[#21262D] px-2.5 py-1.5">
+                  <span className="block text-[#8A8F98] text-[10px]">Study Block</span>
+                  <span className="font-timer font-semibold text-[#F7F8F8]">20:00</span>
+                </div>
+                <div className="rounded-[7px] bg-[#161B22] border border-[#21262D] px-2.5 py-1.5">
+                  <span className="block text-[#8A8F98] text-[10px]">Languages</span>
+                  <span className="font-medium text-[#8DD6FF]">EN + TE</span>
+                </div>
+                <div className="rounded-[7px] bg-[#161B22] border border-[#21262D] px-2.5 py-1.5">
+                  <span className="block text-[#8A8F98] text-[10px]">Mastery XP</span>
+                  <span className="font-timer font-semibold text-[#E3B341]">+30 XP</span>
+                </div>
+              </div>
+            </div>
           </div>
         </section>
 
-        {/* Three Honest Core Pillars */}
-        <section className="grid md:grid-cols-3 gap-4">
-          <div className="rounded-[12px] bg-[#0D1117] border border-[#30363D] p-5 space-y-2">
-            <div className="w-8 h-8 rounded-[8px] bg-[#238636]/15 border border-[#3FB950]/30 flex items-center justify-center text-[#3FB950]">
-              <BookOpen className="w-4 h-4" />
+        {/* Bottom 4-Module Interactive Bento Strip */}
+        <section className="grid sm:grid-cols-2 lg:grid-cols-4 gap-3.5">
+          <Link
+            href="/plan"
+            className="group rounded-[12px] bg-[#0D1117] border border-[#30363D] hover:border-[#3FB950]/55 p-4 space-y-2.5 transition"
+          >
+            <div className="flex items-center justify-between">
+              <div className="w-8 h-8 rounded-[8px] bg-[#238636]/15 border border-[#3FB950]/30 flex items-center justify-center text-[#3FB950]">
+                <CalendarClock className="w-4 h-4" />
+              </div>
+              <ArrowRight className="w-3.5 h-3.5 text-[#62666D] group-hover:text-[#3FB950] transition" />
             </div>
-            <h2 className="font-heading text-base font-semibold text-[#F0F6FC]">
-              1. One Clear Next Block
+            <h2 className="font-heading text-sm font-semibold text-[#F0F6FC]">
+              1. Video &amp; Syllabus → Timetable
             </h2>
-            <p className="text-sm text-[#9198A1] leading-relaxed">
-              Upload syllabus images/PDFs or edit your course hierarchy directly, packed to your daily minute budget.
+            <p className="text-xs text-[#9198A1] leading-relaxed">
+              Upload lectures, images, or PDFs to separate questions automatically and generate a dated exam countdown plan.
             </p>
-          </div>
+          </Link>
 
-          <div className="rounded-[12px] bg-[#0D1117] border border-[#30363D] p-5 space-y-2">
-            <div className="w-8 h-8 rounded-[8px] bg-[#58A6FF]/15 border border-[#58A6FF]/30 flex items-center justify-center text-[#8DD6FF]">
-              <ShieldCheck className="w-4 h-4" />
+          <Link
+            href="/study/task-ck-02"
+            className="group rounded-[12px] bg-[#0D1117] border border-[#30363D] hover:border-[#8DD6FF]/55 p-4 space-y-2.5 transition"
+          >
+            <div className="flex items-center justify-between">
+              <div className="w-8 h-8 rounded-[8px] bg-[#58A6FF]/15 border border-[#58A6FF]/30 flex items-center justify-center text-[#8DD6FF]">
+                <ShieldCheck className="w-4 h-4" />
+              </div>
+              <ArrowRight className="w-3.5 h-3.5 text-[#62666D] group-hover:text-[#8DD6FF] transition" />
             </div>
-            <h2 className="font-heading text-base font-semibold text-[#F0F6FC]">
-              2. Supportive Focus Presence
+            <h2 className="font-heading text-sm font-semibold text-[#F0F6FC]">
+              2. Presence &amp; Voice Focus
             </h2>
-            <p className="text-sm text-[#9198A1] leading-relaxed">
-              Optional on-device MediaPipe checks distinguish reading a physical notebook from leaving your desk—zero video uploaded.
+            <p className="text-xs text-[#9198A1] leading-relaxed">
+              On-device MediaPipe book vs. away detection, 3s/8s away shout alerts, SFX chimes, and white KaTeX whiteboard.
             </p>
-          </div>
+          </Link>
 
-          <div className="rounded-[12px] bg-[#0D1117] border border-[#30363D] p-5 space-y-2">
-            <div className="w-8 h-8 rounded-[8px] bg-[#E3B341]/15 border border-[#E3B341]/30 flex items-center justify-center text-[#E3B341]">
-              <Mic className="w-4 h-4" />
+          <Link
+            href="/rooms"
+            className="group rounded-[12px] bg-[#0D1117] border border-[#30363D] hover:border-[#5E6AD2]/65 p-4 space-y-2.5 transition"
+          >
+            <div className="flex items-center justify-between">
+              <div className="w-8 h-8 rounded-[8px] bg-[#5E6AD2]/20 border border-[#5E6AD2]/40 flex items-center justify-center text-[#9AA5FF]">
+                <Video className="w-4 h-4" />
+              </div>
+              <ArrowRight className="w-3.5 h-3.5 text-[#62666D] group-hover:text-[#9AA5FF] transition" />
             </div>
-            <h2 className="font-heading text-base font-semibold text-[#F0F6FC]">
-              3. Voice Q&amp;A, Recall &amp; XP
+            <h2 className="font-heading text-sm font-semibold text-[#F0F6FC]">
+              3. Discord Cams &amp; AI Co-Host
             </h2>
-            <p className="text-sm text-[#9198A1] leading-relaxed">
-              Ask doubts by voice with auto-send, sketch on a pure white whiteboard, verify recall with quoted citations, and unlock rewards.
+            <p className="text-xs text-[#9198A1] leading-relaxed">
+              Live peer video/audio stage, synced sprints, shared exam schedule, and MIKO listening &amp; quizzing live.
             </p>
-          </div>
+          </Link>
+
+          <Link
+            href="/rewards"
+            className="group rounded-[12px] bg-[#0D1117] border border-[#30363D] hover:border-[#E3B341]/55 p-4 space-y-2.5 transition"
+          >
+            <div className="flex items-center justify-between">
+              <div className="w-8 h-8 rounded-[8px] bg-[#E3B341]/15 border border-[#E3B341]/30 flex items-center justify-center text-[#E3B341]">
+                <Trophy className="w-4 h-4" />
+              </div>
+              <ArrowRight className="w-3.5 h-3.5 text-[#62666D] group-hover:text-[#E3B341] transition" />
+            </div>
+            <h2 className="font-heading text-sm font-semibold text-[#F0F6FC]">
+              4. Verified Recall &amp; Armory
+            </h2>
+            <p className="text-xs text-[#9198A1] leading-relaxed">
+              Oral &amp; typed checks graded against exact page citations, +1d/+3d/+7d reviews, coins, and custom MIKO skins.
+            </p>
+          </Link>
         </section>
       </main>
 

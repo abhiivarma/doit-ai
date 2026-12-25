@@ -95,7 +95,7 @@ test.describe('Extended Quality Gates & Responsive Layout Checks', () => {
     await page.getByPlaceholder(/Organic Chemistry End-Sem Exam/i).fill('Discord Room Physics Test');
     await page.getByPlaceholder(/Paste syllabus chapters\/topics/i).fill('(i) What is Snell law of refraction? (ii) Explain total internal reflection and critical angle.');
     await page.getByRole('button', { name: /Generate & Share Exam Timetable/i }).click();
-    await expect(page.getByText(/Separated & Analyzed Questions/i)).toBeVisible({ timeout: 20_000 });
+    await expect(page.getByText(/AI-Generated Ordered Questions/i)).toBeVisible({ timeout: 25_000 });
     await expect(page.getByText(/Revision & Backlog Reserve/i).first()).toBeVisible({ timeout: 15_000 });
     const roomOverflow = await page.evaluate(
       () => document.documentElement.scrollWidth > window.innerWidth + 2

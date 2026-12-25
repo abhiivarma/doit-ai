@@ -124,10 +124,32 @@ export async function extractMaterialLocally(file: File): Promise<LocalExtractio
     for (let i = 1; i <= totalPages; i += 1) {
       const page = await doc.getPage(i);
       const textContent = await page.getTextContent();
-      const strings = textContent.items
-        .map((item) => ('str' in item ? String(item.str) : ''))
-        .filter(Boolean);
-      const joined = strings.join(' ').replace(/\s+/g, ' ').trim();
+      const positioned = textContent.items
+        .map((item, idx) => {
+          const obj = item as { str?: unknown; transform?: unknown };
+          const str = typeof obj.str === 'string' ? obj.str : '';
+          const tf = Array.isArray(obj.transform) ? obj.transform : null;
+          const x = tf && typeof tf[4] === 'number' ? tf[4] : idx;
+          const y = tf && typeof tf[5] === 'number' ? tf[5] : 0;
+          return { str, x, y, idx, hasCoords: Boolean(tf && tf.length >= 6) };
+        })
+        .filter((item) => item.str.trim().length > 0);
+
+      // Sort items top-to-bottom (higher PDF y = higher on page), then left-to-right so numbered questions stay sequential
+      if (positioned.length > 0 && positioned.every((p) => p.hasCoords)) {
+        positioned.sort((a, b) => {
+          const lineA = Math.round(a.y / 6);
+          const lineB = Math.round(b.y / 6);
+          if (lineA !== lineB) return lineB - lineA;
+          return a.x - b.x;
+        });
+      }
+
+      const joined = positioned
+        .map((item) => item.str)
+        .join(' ')
+        .replace(/\s+/g, ' ')
+        .trim();
       pages.push({
         page: i,
         text: joined,
@@ -135,7 +157,7 @@ export async function extractMaterialLocally(file: File): Promise<LocalExtractio
       });
     }
 
-    const nonEmpty = pages.filter((p) => p.text.length > 0);
+    const nonEmpty = pages.filter((p) => p.text.length > 0).sort((a, b) => a.page - b.page);
     if (nonEmpty.length === 0) {
       return {
         ok: false,

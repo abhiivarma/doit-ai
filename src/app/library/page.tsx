@@ -1,7 +1,7 @@
 'use client';
 
 import { useCallback, useEffect, useState } from 'react';
-import { Upload, FileText, Trash2, Search, AlertTriangle, Plus } from 'lucide-react';
+import { Upload, FileText, Trash2, Search, AlertTriangle, Plus, ListOrdered } from 'lucide-react';
 import { AppShell } from '@/components/ui/AppShell';
 import { Button } from '@/components/ui/Button';
 import { SourceViewer } from '@/components/study/SourceViewer';
@@ -9,8 +9,8 @@ import { useApp } from '@/components/providers/AppProvider';
 import { db, GUEST_OWNER_ID, seedChemistryDemo } from '@/lib/local/db';
 import { extractMaterialLocally } from '@/features/learning/extract';
 import { extractTranscriptFromMediaFile } from '@/features/learning/videoExtract';
-import type { SeparatedQuestionItem } from '@/features/learning/questionSplit';
-import { chunkExtractedPages } from '@/features/learning/chunk';
+import { sortQuestionsInOrder, type SeparatedQuestionItem } from '@/features/learning/questionSplit';
+import { chunkExtractedPages, sortChunksInOrder } from '@/features/learning/chunk';
 import { createId } from '@/lib/utils';
 import type { Course, MaterialChunk, StudyMaterial } from '@/lib/contracts/entities';
 
@@ -19,6 +19,7 @@ export default function LibraryPage() {
   const [courses, setCourses] = useState<Course[]>([]);
   const [materials, setMaterials] = useState<StudyMaterial[]>([]);
   const [chunks, setChunks] = useState<MaterialChunk[]>([]);
+  const [orderedAiQuestions, setOrderedAiQuestions] = useState<SeparatedQuestionItem[]>([]);
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedSourceCode, setSelectedSourceCode] = useState<string | undefined>(undefined);
   const [manualTitle, setManualTitle] = useState('');
@@ -35,7 +36,7 @@ export default function LibraryPage() {
     ]);
     setCourses(c);
     setMaterials(m);
-    setChunks(ch);
+    setChunks(sortChunksInOrder(ch));
   }, []);
 
   useEffect(() => {
@@ -50,7 +51,7 @@ export default function LibraryPage() {
       if (!active) return;
       setCourses(c);
       setMaterials(m);
-      setChunks(ch);
+      setChunks(sortChunksInOrder(ch));
     }
     init();
     return () => {
@@ -67,9 +68,10 @@ export default function LibraryPage() {
     const courseId = courses[0]?.id ?? 'course-ap-chem-demo';
     const matId = createId('mat');
     const sourceCode = `${opts.sourcePrefix}-${String(materials.length + 1).padStart(2, '0')}`;
-    const rawText = opts.pages.map((p) => p.text).join('\n\n');
+    const sortedPages = [...opts.pages].sort((a, b) => a.page - b.page);
+    const rawText = sortedPages.map((p) => `[Page ${p.page}]\n${p.text}`).join('\n\n');
 
-    let separated: SeparatedQuestionItem[] = [];
+    let generatedQuestions: SeparatedQuestionItem[] = [];
     try {
       const analyzeRes = await fetch('/api/materials/analyze', {
         method: 'POST',
@@ -85,27 +87,22 @@ export default function LibraryPage() {
         data?: { separatedQuestions?: SeparatedQuestionItem[] };
       };
       if (analyzeJson.ok && analyzeJson.data?.separatedQuestions) {
-        separated = analyzeJson.data.separatedQuestions;
+        generatedQuestions = sortQuestionsInOrder(analyzeJson.data.separatedQuestions);
+        setOrderedAiQuestions(generatedQuestions);
       }
     } catch {
-      // ignore optional separation failure
+      // ignore optional question synthesis failure
     }
 
-    const pagesToChunk = [...opts.pages];
-    if (separated.length > 0) {
-      pagesToChunk.push({
-        page: opts.pages.length + 1,
-        text: separated.map((q, i) => `Q${i + 1} [${q.topic}]: ${q.question} (Hint: ${q.hint})`).join('\n'),
-      });
-    }
-
-    const newChunks = chunkExtractedPages({
-      ownerId: GUEST_OWNER_ID,
-      materialId: matId,
-      courseId,
-      sourceCode,
-      pages: pagesToChunk,
-    });
+    const newChunks = sortChunksInOrder(
+      chunkExtractedPages({
+        ownerId: GUEST_OWNER_ID,
+        materialId: matId,
+        courseId,
+        sourceCode,
+        pages: sortedPages,
+      })
+    );
 
     await db.transaction('rw', [db.materials, db.chunks], async () => {
       await db.materials.put({
@@ -116,7 +113,7 @@ export default function LibraryPage() {
         filename: opts.file.name,
         mimeType: opts.file.type || 'application/octet-stream',
         extractionState: opts.extractionState,
-        pageCount: pagesToChunk.length,
+        pageCount: sortedPages.length,
         createdAt: new Date().toISOString(),
       });
       await db.chunks.bulkPut(newChunks);
@@ -125,9 +122,9 @@ export default function LibraryPage() {
     pushToast({
       title: `Added ${opts.file.name} (${sourceCode})`,
       description:
-        separated.length > 0
-          ? `Analyzed & separated ${separated.length} question(s) + ${newChunks.length} chunk(s) automatically!`
-          : `${newChunks.length} searchable page chunk(s) saved automatically.`,
+        generatedQuestions.length > 0
+          ? `Generated ${generatedQuestions.length} ordered AI question(s) + ${newChunks.length} sorted chunk(s)!`
+          : `${newChunks.length} sorted page chunk(s) saved automatically.`,
       variant: 'success',
     });
     await load();
@@ -193,33 +190,14 @@ export default function LibraryPage() {
       return;
     }
 
-    const courseId = courses[0]?.id ?? 'course-ap-chem-demo';
-    const matId = createId('mat');
-    const sourceCode = `OCR-${String(materials.length + 1).padStart(2, '0')}`;
-    const newChunks = chunkExtractedPages({
-      ownerId: GUEST_OWNER_ID,
-      materialId: matId,
-      courseId,
-      sourceCode,
+    await saveAnalyzedMaterial({
+      file: pendingCloudOcrFile,
       pages: json.data.pages,
-    });
-    await db.transaction('rw', [db.materials, db.chunks], async () => {
-      await db.materials.put({
-        id: matId,
-        ownerId: GUEST_OWNER_ID,
-        courseId,
-        sourceCode,
-        filename: pendingCloudOcrFile.name,
-        mimeType: pendingCloudOcrFile.type,
-        extractionState: 'cloud_ocr',
-        pageCount: json.data!.pages.length,
-        createdAt: new Date().toISOString(),
-      });
-      await db.chunks.bulkPut(newChunks);
+      extractionState: 'cloud_ocr',
+      sourcePrefix: 'OCR',
     });
     setPendingCloudOcrFile(null);
     setUploadAlert(null);
-    await load();
   };
 
   const handlePasteAdd = async (e: React.FormEvent) => {
@@ -391,7 +369,27 @@ export default function LibraryPage() {
             </form>
           </div>
 
-          <SourceViewer chunks={filteredChunks} activeSourceCode={selectedSourceCode} />
+          <div className="space-y-4 min-w-0">
+            <SourceViewer chunks={filteredChunks} activeSourceCode={selectedSourceCode} />
+            {orderedAiQuestions.length > 0 && (
+              <div className="rounded-[12px] bg-[#0D1117] border border-[#30363D] p-4 space-y-2.5">
+                <h2 className="font-heading text-sm font-semibold text-[#F0F6FC] flex items-center gap-2">
+                  <ListOrdered className="w-4 h-4 text-[#3FB950]" />
+                  AI-Generated Ordered Questions (Q1–Q{orderedAiQuestions.length})
+                </h2>
+                <div className="space-y-2">
+                  {orderedAiQuestions.map((q, idx) => (
+                    <div key={q.id} className="rounded-[8px] bg-[#161B22] border border-[#30363D] p-2.5 text-xs">
+                      <span className="font-semibold text-[#3FB950]">
+                        Q{q.order ?? idx + 1} • {q.topic}
+                      </span>
+                      <p className="text-[#F0F6FC] mt-0.5">{q.question}</p>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
+          </div>
         </div>
       </div>
     </AppShell>

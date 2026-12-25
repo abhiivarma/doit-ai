@@ -16,7 +16,7 @@ export async function callSarvamChat(params: {
   requestId: string;
 }): Promise<SarvamChatResult> {
   // sarvam-105b is a reasoning model; ensure generous token headroom so reasoning_content completes and populates message.content
-  const maxTokens = Math.max(3200, Math.min(4500, (params.maxTokens ?? 1400) + 1800));
+  const maxTokens = Math.max(3600, Math.min(5400, (params.maxTokens ?? 1400) + 2600));
   const est = budgetGuard.estimateUpperBoundInr('chat', {
     inputChars: params.systemPrompt.length + params.userPrompt.length,
     maxOutputTokens: maxTokens,
@@ -135,6 +135,25 @@ export async function callSarvamStt(params: {
   }
 }
 
+const BULBUL_V3_SPEAKERS = new Set([
+  'priya',
+  'simran',
+  'ritu',
+  'kavya',
+  'shruti',
+  'shubh',
+  'neha',
+  'amit',
+  'rohan',
+  'anushka',
+  'abhilash',
+  'manisha',
+  'vidya',
+  'arya',
+  'karun',
+  'hitesh',
+]);
+
 export async function callSarvamTts(params: {
   text: string;
   languageCode: 'en-IN' | 'te-IN';
@@ -149,11 +168,16 @@ export async function callSarvamTts(params: {
   }
 
   const apiKey = process.env.SARVAM_API_KEY!;
-  const model = process.env.SARVAM_TTS_MODEL || 'bulbul:v4-flash';
+  const configuredModel = process.env.SARVAM_TTS_MODEL || 'bulbul:v3';
   const defaultSpeaker =
     params.languageCode === 'te-IN'
-      ? process.env.SARVAM_VOICE_TE || 'sravani_te_companion'
-      : process.env.SARVAM_VOICE_EN || 'simran_en_edtech_bot';
+      ? process.env.SARVAM_VOICE_TE || 'kavya'
+      : 'priya';
+
+  const requestedSpeaker = (params.speaker || defaultSpeaker).trim();
+  const resolvedModel = BULBUL_V3_SPEAKERS.has(requestedSpeaker.toLowerCase())
+    ? 'bulbul:v3'
+    : configuredModel;
 
   const attemptTts = async (ttsModel: string, ttsSpeaker: string) => {
     return fetch(`${SARVAM_BASE}/text-to-speech`, {
@@ -163,22 +187,24 @@ export async function callSarvamTts(params: {
         'api-subscription-key': apiKey,
       },
       body: JSON.stringify({
-        text: params.text.slice(0, 2500),
+        text: params.text.slice(0, 2400),
         target_language_code: params.languageCode,
         language_code: params.languageCode,
         model: ttsModel,
         speaker: ttsSpeaker,
         pace: params.pace ?? 1.0,
+        speech_sample_rate: 24000,
+        enable_preprocessing: true,
       }),
-      signal: AbortSignal.timeout(14_000),
+      signal: AbortSignal.timeout(16_000),
     });
   };
 
   try {
-    let res = await attemptTts(model, params.speaker || defaultSpeaker);
+    let res = await attemptTts(resolvedModel, requestedSpeaker);
     if (!res.ok) {
-      // Automatic fallback to verified v3 speakers if a configured v4 speaker tag rejects
-      const fallbackSpeaker = params.languageCode === 'te-IN' ? 'kavya' : 'simran';
+      // Automatic fallback to verified flagship Bulbul v3 voices
+      const fallbackSpeaker = params.languageCode === 'te-IN' ? 'kavya' : 'priya';
       res = await attemptTts('bulbul:v3', fallbackSpeaker);
     }
 

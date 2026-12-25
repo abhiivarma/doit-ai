@@ -7,16 +7,20 @@ export interface QueuedSpeechItem {
   priority: SpeechPriority;
   text: string;
   language: 'en-IN' | 'te-IN' | 'mixed-te-en';
+  speaker?: string;
   romanizedCaption?: string;
 }
 
 class MikoSpeechCoordinator {
   private activeAudio: HTMLAudioElement | null = null;
+  private activeBufferSource: AudioBufferSourceNode | null = null;
   private audioCtx: AudioContext | null = null;
   private isRecordingUser = false;
   private muted = false;
   private volume = 0.85;
   private textOnly = false;
+  private voiceIdEn = 'priya';
+  private voiceIdTe = 'kavya';
   private onCaption?: (caption: string | null) => void;
   private onSpeakingState?: (speaking: boolean) => void;
 
@@ -24,12 +28,16 @@ class MikoSpeechCoordinator {
     muted: boolean;
     volume: number;
     textOnly: boolean;
+    voiceIdEn?: string;
+    voiceIdTe?: string;
     onCaption?: (caption: string | null) => void;
     onSpeakingState?: (speaking: boolean) => void;
   }): void {
     this.muted = opts.muted;
     this.volume = Math.max(0, Math.min(1, opts.volume));
     this.textOnly = opts.textOnly;
+    if (opts.voiceIdEn) this.voiceIdEn = opts.voiceIdEn;
+    if (opts.voiceIdTe) this.voiceIdTe = opts.voiceIdTe;
     this.onCaption = opts.onCaption;
     this.onSpeakingState = opts.onSpeakingState;
     sfx.configure({ muted: this.muted, textOnly: this.textOnly, volume: this.volume });
@@ -118,6 +126,15 @@ class MikoSpeechCoordinator {
   }
 
   public stopAll(): void {
+    if (this.activeBufferSource) {
+      try {
+        this.activeBufferSource.onended = null;
+        this.activeBufferSource.stop();
+      } catch {
+        // ignore stopped node
+      }
+      this.activeBufferSource = null;
+    }
     if (this.activeAudio) {
       this.activeAudio.pause();
       this.activeAudio.currentTime = 0;
@@ -145,13 +162,17 @@ class MikoSpeechCoordinator {
     this.stopAll();
     this.unlockAudio();
 
+    const chosenSpeaker =
+      item.speaker || (item.language === 'en-IN' ? this.voiceIdEn : this.voiceIdTe);
+
     try {
       const res = await fetch('/api/speech/tts', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          text: item.text,
+          text: item.text.slice(0, 1500),
           language: item.language,
+          speaker: chosenSpeaker,
           includeRomanizedCaption: true,
         }),
       });
@@ -167,8 +188,37 @@ class MikoSpeechCoordinator {
       }
 
       if (res.ok && res.headers.get('content-type')?.includes('audio')) {
-        const blob = await res.blob();
+        const arrBuf = await res.arrayBuffer();
         if (this.isRecordingUser) return;
+
+        // Primary path: play via already-unlocked AudioContext so async Chrome SpeechRecognition callbacks NEVER trigger autoplay NotAllowedError!
+        const ctx = this.audioCtx;
+        if (ctx) {
+          try {
+            if (ctx.state === 'suspended') {
+              await ctx.resume();
+            }
+            const decoded = await ctx.decodeAudioData(arrBuf.slice(0));
+            const src = ctx.createBufferSource();
+            const gain = ctx.createGain();
+            gain.gain.setValueAtTime(this.volume, ctx.currentTime);
+            src.buffer = decoded;
+            src.connect(gain);
+            gain.connect(ctx.destination);
+            this.activeBufferSource = src;
+            this.onSpeakingState?.(true);
+            src.onended = () => {
+              if (this.activeBufferSource === src) this.activeBufferSource = null;
+              this.onSpeakingState?.(false);
+            };
+            src.start(0);
+            return;
+          } catch {
+            // Fall through safely to HTMLAudioElement
+          }
+        }
+
+        const blob = new Blob([arrBuf], { type: 'audio/wav' });
         const url = URL.createObjectURL(blob);
         const audio = new Audio(url);
         audio.volume = this.volume;

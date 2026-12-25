@@ -1,6 +1,10 @@
 import { z } from 'zod';
 import { sanitizeUntrustedText } from '@/features/learning/rubric';
-import { separateQuestionsLocally, type SeparatedQuestionItem } from '@/features/learning/questionSplit';
+import {
+  craftOrderedAiStyleQuestionsLocally,
+  sortQuestionsInOrder,
+  type SeparatedQuestionItem,
+} from '@/features/learning/questionSplit';
 import { budgetGuard } from '@/lib/server/budget';
 import {
   apiFailure,
@@ -18,6 +22,22 @@ const AnalyzeMaterialSchema = z.object({
   text: z.string().min(5).max(15000),
   language: z.enum(['en-IN', 'te-IN', 'mixed-te-en']).default('en-IN'),
 });
+
+/**
+ * Ensures `[Page N]` blocks are sorted chronologically (Page 1 -> Page N) before analysis.
+ */
+function sortPagedTextAscending(text: string): string {
+  const matches = [...text.matchAll(/\[Page\s+(\d+)\]/gi)];
+  if (matches.length <= 1) return text;
+  const sections = matches.map((m, i) => {
+    const page = Number(m[1]) || i + 1;
+    const start = m.index ?? 0;
+    const end = i + 1 < matches.length ? (matches[i + 1].index ?? text.length) : text.length;
+    return { page, chunk: text.slice(start, end).trim() };
+  });
+  sections.sort((a, b) => a.page - b.page);
+  return sections.map((s) => s.chunk).join('\n\n');
+}
 
 export async function POST(req: Request) {
   const requestId = getRequestId();
@@ -41,7 +61,7 @@ export async function POST(req: Request) {
   }
 
   const safeTitle = sanitizeUntrustedText(parsed.data.title);
-  const safeText = sanitizeUntrustedText(parsed.data.text).slice(0, 8000);
+  const safeText = sortPagedTextAscending(sanitizeUntrustedText(parsed.data.text)).slice(0, 8000);
   const snap = budgetGuard.getSnapshot();
 
   if (snap.aiEnabled && snap.hasKey && snap.remainingInr > 0.05) {
@@ -53,7 +73,7 @@ export async function POST(req: Request) {
           language: parsed.data.language,
           materialText: safeText,
         }),
-        maxTokens: 1600,
+        maxTokens: 2400,
         requestId,
       });
 
@@ -69,9 +89,16 @@ export async function POST(req: Request) {
         }>;
       }>(res.content);
 
-      const questions: SeparatedQuestionItem[] = (structured?.separatedQuestions ?? [])
+      const rawQuestions: SeparatedQuestionItem[] = (structured?.separatedQuestions ?? [])
         .map((q, idx) => ({
           id: String(q.id || `q-${idx + 1}`),
+          order: typeof q.order === 'number' ? q.order : idx + 1,
+          page: typeof q.page === 'number' ? q.page : 1,
+          difficulty:
+            q.difficulty === 'foundation' || q.difficulty === 'understanding' || q.difficulty === 'application'
+              ? q.difficulty
+              : undefined,
+          generated: true,
           question: String(q.question || '').trim().slice(0, 320),
           topic: String(q.topic || safeTitle).trim().slice(0, 80),
           hint: String(q.hint || 'Explain clearly using one example.').trim().slice(0, 200),
@@ -79,12 +106,14 @@ export async function POST(req: Request) {
         .filter((q) => q.question.length >= 6)
         .slice(0, 12);
 
+      const questions = sortQuestionsInOrder(rawQuestions);
+
       const tasks = (structured?.tasks ?? [])
         .map((t, idx) => ({
           title: String(t.title || `${safeTitle} • Topic ${idx + 1}`).slice(0, 140),
           chapterTitle: String(t.chapterTitle || safeTitle).slice(0, 80),
           objective: String(t.objective || 'Explain core ideas from this section').slice(0, 260),
-          completionEvidence: String(t.completionEvidence || 'Answer separated questions cleanly').slice(0, 160),
+          completionEvidence: String(t.completionEvidence || 'Answer AI-generated ordered questions cleanly').slice(0, 160),
           plannedMinutes: Math.max(5, Math.min(45, Math.round(Number(t.plannedMinutes) || 15))),
         }))
         .slice(0, 12);
@@ -95,7 +124,7 @@ export async function POST(req: Request) {
             mode: 'live_sarvam' as const,
             summary: String(structured?.summary || `Analyzed ${safeTitle} with Sarvam AI.`),
             separatedQuestions:
-              questions.length > 0 ? questions : separateQuestionsLocally(safeText, safeTitle),
+              questions.length > 0 ? questions : craftOrderedAiStyleQuestionsLocally(safeText, safeTitle),
             tasks:
               tasks.length > 0
                 ? tasks
@@ -103,8 +132,8 @@ export async function POST(req: Request) {
                     {
                       title: `${safeTitle} • Guided Practice`,
                       chapterTitle: safeTitle,
-                      objective: `Master the separated concepts from ${safeTitle}`,
-                      completionEvidence: 'Complete separated practice questions',
+                      objective: `Master the ordered concepts from ${safeTitle}`,
+                      completionEvidence: 'Complete AI-crafted practice questions',
                       plannedMinutes: 20,
                     },
                   ],
@@ -113,11 +142,11 @@ export async function POST(req: Request) {
         );
       }
     } catch {
-      // Fallback cleanly to deterministic analyzer
+      // Fallback cleanly to deterministic ordered question synthesis
     }
   }
 
-  const localQuestions = separateQuestionsLocally(safeText, safeTitle);
+  const orderedQuestions = craftOrderedAiStyleQuestionsLocally(safeText, safeTitle);
   const sentences = safeText
     .split(/[.!?\n]+/)
     .map((s) => s.trim())
@@ -125,8 +154,8 @@ export async function POST(req: Request) {
     .slice(0, 6);
 
   const localTasks =
-    localQuestions.length > 0
-      ? localQuestions.slice(0, 6).map((q, idx) => ({
+    orderedQuestions.length > 0
+      ? orderedQuestions.slice(0, 6).map((q, idx) => ({
           title: `${safeTitle} • Q${idx + 1}: ${q.topic}`,
           chapterTitle: q.topic,
           objective: q.question,
@@ -144,8 +173,8 @@ export async function POST(req: Request) {
   return apiSuccess(
     {
       mode: 'practice_demo' as const,
-      summary: `Analyzed "${safeTitle}" and separated ${localQuestions.length} question(s) into structured study tasks.`,
-      separatedQuestions: localQuestions,
+      summary: `Analyzed "${safeTitle}" and generated ${orderedQuestions.length} ordered practice question(s).`,
+      separatedQuestions: orderedQuestions,
       tasks:
         localTasks.length > 0
           ? localTasks

@@ -115,7 +115,7 @@ export const GradeRequestSchema = z.object({
 });
 
 export const TtsRequestSchema = z.object({
-  text: z.string().min(1).max(600),
+  text: z.string().min(1).max(2000),
   language: z.enum(['en-IN', 'te-IN', 'mixed-te-en']).default('en-IN'),
   speaker: z.string().max(80).optional(),
   pace: z.number().min(0.6).max(1.6).default(1.0),

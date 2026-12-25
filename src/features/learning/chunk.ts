@@ -1,6 +1,27 @@
 import type { MaterialChunk } from '@/lib/contracts/entities';
 import { createId } from '@/lib/utils';
 
+/**
+ * Sorts material chunks naturally by sourceCode (e.g. SRC-01 before SRC-03),
+ * then ascending page number (p.1, p.2, ..., p.17), then part title.
+ */
+export function sortChunksInOrder<
+  T extends Pick<MaterialChunk, 'sourceCode' | 'page' | 'title'>
+>(chunks: T[]): T[] {
+  return [...chunks].sort((a, b) => {
+    const srcCmp = a.sourceCode.localeCompare(b.sourceCode, undefined, {
+      numeric: true,
+      sensitivity: 'base',
+    });
+    if (srcCmp !== 0) return srcCmp;
+    if (a.page !== b.page) return a.page - b.page;
+    return (a.title || '').localeCompare(b.title || '', undefined, {
+      numeric: true,
+      sensitivity: 'base',
+    });
+  });
+}
+
 export function chunkExtractedPages(params: {
   ownerId: string;
   materialId: string;

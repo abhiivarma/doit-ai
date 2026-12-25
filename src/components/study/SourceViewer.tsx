@@ -1,7 +1,8 @@
 'use client';
 
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
 import { BookOpen, ZoomIn, ZoomOut, FileText } from 'lucide-react';
+import { sortChunksInOrder } from '@/features/learning/chunk';
 import type { MaterialChunk } from '@/lib/contracts/entities';
 
 export function SourceViewer({
@@ -12,9 +13,14 @@ export function SourceViewer({
   activeSourceCode?: string;
 }) {
   const [zoom, setZoom] = useState(100);
-  const [selectedIdx, setSelectedIdx] = useState(0);
+  const [selection, setSelection] = useState<{
+    forActiveCode: string | undefined;
+    chunkId: string;
+  } | null>(null);
 
-  if (chunks.length === 0) {
+  const orderedChunks = useMemo(() => sortChunksInOrder(chunks), [chunks]);
+
+  if (orderedChunks.length === 0) {
     return (
       <div className="rounded-[12px] bg-[#0D1117] border border-[#30363D] p-6 text-center text-sm text-[#9198A1]">
         <FileText className="w-6 h-6 mx-auto mb-2 text-[#62666D]" />
@@ -23,21 +29,26 @@ export function SourceViewer({
     );
   }
 
+  const manualMatch =
+    selection && selection.forActiveCode === activeSourceCode
+      ? orderedChunks.find((c) => c.id === selection.chunkId)
+      : undefined;
+
   const current =
-    chunks.find((c, idx) => (activeSourceCode ? c.sourceCode === activeSourceCode : idx === selectedIdx)) ??
-    chunks[selectedIdx] ??
-    chunks[0];
+    manualMatch ??
+    (activeSourceCode ? orderedChunks.find((c) => c.sourceCode === activeSourceCode) : undefined) ??
+    orderedChunks[0];
 
   return (
     <div className="rounded-[12px] bg-[#0D1117] border border-[#30363D] overflow-hidden flex flex-col">
       <div className="flex flex-wrap items-center justify-between gap-2 px-4 py-2.5 border-b border-[#30363D] bg-[#161B22]">
         <div className="flex items-center gap-2 overflow-x-auto">
           <BookOpen className="w-4 h-4 text-[#8DD6FF] shrink-0" />
-          {chunks.map((c, idx) => (
+          {orderedChunks.map((c) => (
             <button
               key={c.id}
               type="button"
-              onClick={() => setSelectedIdx(idx)}
+              onClick={() => setSelection({ forActiveCode: activeSourceCode, chunkId: c.id })}
               className={`px-2.5 py-1 rounded-[7px] text-xs font-medium whitespace-nowrap transition ${
                 c.id === current.id
                   ? 'bg-[#21262D] text-[#F0F6FC] border border-[#30363D]'

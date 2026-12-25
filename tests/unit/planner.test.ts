@@ -1,8 +1,10 @@
 import { describe, it, expect } from 'vitest';
 import { buildDailyPlan, buildDatedExamTimetable, splitTaskAtBoundary } from '@/features/learning/planner';
-import { separateQuestionsLocally } from '@/features/learning/questionSplit';
+import { sortChunksInOrder } from '@/features/learning/chunk';
+import { retrieveGroundedChunks } from '@/features/learning/retrieve';
+import { craftOrderedAiStyleQuestionsLocally, separateQuestionsLocally } from '@/features/learning/questionSplit';
 import { CHEMISTRY_TASKS, CHEMISTRY_TOPICS } from '@/fixtures/chemistry';
-import type { ReviewScheduleItem, StudyTask, Topic } from '@/lib/contracts/entities';
+import type { MaterialChunk, ReviewScheduleItem, StudyTask, Topic } from '@/lib/contracts/entities';
 
 describe('Capacity Planner & Task Splitting', () => {
   it('flags overflow honestly when tasks exceed daily available minutes', () => {
@@ -94,13 +96,46 @@ describe('Capacity Planner & Task Splitting', () => {
     expect(schedule.remainingLabel).toContain('2026-12-29 at 09:30');
   });
 
-  it('separates multi-question extracts into clean standalone questions', () => {
+  it('separates multi-question extracts into clean standalone questions in numeric order', () => {
     const items = separateQuestionsLocally(
-      '(ii) What confusion will a newcomer face while distinguishing between a hyena and a crocodile? (iii) Mention any two characteristics of a chameleon.',
+      '(iii) Mention any two characteristics of a chameleon. (ii) What confusion will a newcomer face while distinguishing between a hyena and a crocodile?',
       'Animal Poems'
     );
     expect(items.length).toBe(2);
+    expect(items[0].order).toBe(1);
     expect(items[0].question).toContain('hyena');
+    expect(items[1].order).toBe(2);
     expect(items[1].question).toContain('chameleon');
+  });
+
+  it('sorts source chunks naturally by sourceCode and page and scopes retrieval to active course', () => {
+    const raw: MaterialChunk[] = [
+      { id: 'u1', ownerId: 'g', materialId: 'm3', courseId: 'eng', sourceCode: 'SRC-03', page: 16, title: 'P16', excerpt: 'hyena', createdAt: '' },
+      { id: 'u2', ownerId: 'g', materialId: 'm3', courseId: 'eng', sourceCode: 'SRC-03', page: 2, title: 'P2', excerpt: 'reading', createdAt: '' },
+      { id: 'u3', ownerId: 'g', materialId: 'm1', courseId: 'chem', sourceCode: 'CK-01', page: 8, title: 'Kinetics', excerpt: 'first-order half life constant', createdAt: '' },
+      { id: 'u4', ownerId: 'g', materialId: 'm3', courseId: 'eng', sourceCode: 'SRC-03', page: 13, title: 'P13', excerpt: 'poem', createdAt: '' },
+    ];
+    const sorted = sortChunksInOrder(raw);
+    expect(sorted.map((c) => `${c.sourceCode}:${c.page}`)).toEqual(['CK-01:8', 'SRC-03:2', 'SRC-03:13', 'SRC-03:16']);
+
+    const chemTask = { ...CHEMISTRY_TASKS[0], ownerId: 'g', courseId: 'chem', createdAt: '', updatedAt: '' };
+    const retrieved = retrieveGroundedChunks(raw, chemTask, 'first-order reaction');
+    expect(retrieved.every((c) => c.courseId === 'chem')).toBe(true);
+  });
+
+  it('generates original sorted questions without copying raw exam paper formatting even when notes lack questions', () => {
+    const noisyPaper = '[Page 16]\n2/2/3 16 [ ] (ii) What confusion will a newcomer face while distinguishing hyena?\n[Page 2]\nGrammar transformations and active passive rules.';
+    const crafted = craftOrderedAiStyleQuestionsLocally(noisyPaper, 'English Practice');
+    expect(crafted.length).toBe(2);
+    expect(crafted[0].page).toBe(2);
+    expect(crafted[0].order).toBe(1);
+    expect(crafted[1].page).toBe(16);
+    expect(crafted[1].order).toBe(2);
+    expect(crafted[1].question).not.toContain('2/2/3');
+
+    const notesOnly = 'First-order reactions have concentration-independent half-life.\nRate constant k determines exponential decay speed.';
+    const fromNotes = craftOrderedAiStyleQuestionsLocally(notesOnly, 'Chemical Kinetics');
+    expect(fromNotes.length).toBeGreaterThanOrEqual(1);
+    expect(fromNotes[0].generated).toBe(true);
   });
 });
