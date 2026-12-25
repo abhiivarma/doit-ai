@@ -14,6 +14,11 @@ export interface QueuedSpeechItem {
 class MikoSpeechCoordinator {
   private activeAudio: HTMLAudioElement | null = null;
   private activeBufferSource: AudioBufferSourceNode | null = null;
+  private activeTtsAbort: AbortController | null = null;
+  private speakEpoch = 0;
+  private speakingNow = false;
+  private lastSpeechEndedAt = 0;
+  private speakingListeners = new Set<(speaking: boolean) => void>();
   private audioCtx: AudioContext | null = null;
   private isRecordingUser = false;
   private muted = false;
@@ -23,6 +28,35 @@ class MikoSpeechCoordinator {
   private voiceIdTe = 'kavya';
   private onCaption?: (caption: string | null) => void;
   private onSpeakingState?: (speaking: boolean) => void;
+
+  private emitSpeaking(speaking: boolean): void {
+    const wasSpeaking = this.speakingNow;
+    this.speakingNow = speaking;
+    if (wasSpeaking && !speaking) {
+      this.lastSpeechEndedAt = Date.now();
+    }
+    this.onSpeakingState?.(speaking);
+    this.speakingListeners.forEach((cb) => {
+      try {
+        cb(speaking);
+      } catch {
+        // ignore listener failure
+      }
+    });
+  }
+
+  public subscribeSpeaking(cb: (speaking: boolean) => void): () => void {
+    this.speakingListeners.add(cb);
+    return () => {
+      this.speakingListeners.delete(cb);
+    };
+  }
+
+  /** Returns true while TTS is fetching/playing OR during post-playback echo cooldown. */
+  public isSpeakingOrCoolingDown(cooldownMs = 950): boolean {
+    if (this.speakingNow) return true;
+    return this.lastSpeechEndedAt > 0 && Date.now() - this.lastSpeechEndedAt < cooldownMs;
+  }
 
   public configure(opts: {
     muted: boolean;
@@ -38,8 +72,8 @@ class MikoSpeechCoordinator {
     this.textOnly = opts.textOnly;
     if (opts.voiceIdEn) this.voiceIdEn = opts.voiceIdEn;
     if (opts.voiceIdTe) this.voiceIdTe = opts.voiceIdTe;
-    this.onCaption = opts.onCaption;
-    this.onSpeakingState = opts.onSpeakingState;
+    if (opts.onCaption) this.onCaption = opts.onCaption;
+    if (opts.onSpeakingState) this.onSpeakingState = opts.onSpeakingState;
     sfx.configure({ muted: this.muted, textOnly: this.textOnly, volume: this.volume });
     if (this.muted || this.textOnly) {
       this.stopAll();
@@ -125,7 +159,7 @@ class MikoSpeechCoordinator {
     }
   }
 
-  public stopAll(): void {
+  private stopActiveNodesOnly(): void {
     if (this.activeBufferSource) {
       try {
         this.activeBufferSource.onended = null;
@@ -136,14 +170,35 @@ class MikoSpeechCoordinator {
       this.activeBufferSource = null;
     }
     if (this.activeAudio) {
-      this.activeAudio.pause();
-      this.activeAudio.currentTime = 0;
+      try {
+        this.activeAudio.onended = null;
+        this.activeAudio.onerror = null;
+        this.activeAudio.pause();
+        this.activeAudio.currentTime = 0;
+      } catch {
+        // ignore
+      }
       this.activeAudio = null;
     }
     if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
       window.speechSynthesis.cancel();
     }
-    this.onSpeakingState?.(false);
+  }
+
+  public stopAll(bumpEpoch = true): void {
+    if (bumpEpoch) {
+      this.speakEpoch += 1;
+    }
+    if (this.activeTtsAbort) {
+      try {
+        this.activeTtsAbort.abort();
+      } catch {
+        // ignore abort failure
+      }
+      this.activeTtsAbort = null;
+    }
+    this.stopActiveNodesOnly();
+    this.emitSpeaking(false);
   }
 
   public async speak(item: QueuedSpeechItem): Promise<void> {
@@ -155,16 +210,25 @@ class MikoSpeechCoordinator {
       return;
     }
 
+    // Invalidate any prior in-flight TTS fetch or overlapping playback immediately
+    const myEpoch = ++this.speakEpoch;
+    this.stopAll(false);
+
     if (item.priority === 3) {
       this.playTone('alert');
     }
 
-    this.stopAll();
     this.unlockAudio();
+
+    const abortController = new AbortController();
+    this.activeTtsAbort = abortController;
+    // Mark speaking immediately during fetch so mic listeners pause right away (no echo race)
+    this.emitSpeaking(true);
 
     const chosenSpeaker =
       item.speaker || (item.language === 'en-IN' ? this.voiceIdEn : this.voiceIdTe);
 
+    let wasAborted = false;
     try {
       const res = await fetch('/api/speech/tts', {
         method: 'POST',
@@ -175,7 +239,12 @@ class MikoSpeechCoordinator {
           speaker: chosenSpeaker,
           includeRomanizedCaption: true,
         }),
+        signal: abortController.signal,
       });
+
+      if (myEpoch !== this.speakEpoch || this.muted || this.textOnly || (this.isRecordingUser && item.priority > 3)) {
+        return;
+      }
 
       const romHeader = res.headers.get('X-Romanized-Caption');
       if (romHeader) {
@@ -189,9 +258,11 @@ class MikoSpeechCoordinator {
 
       if (res.ok && res.headers.get('content-type')?.includes('audio')) {
         const arrBuf = await res.arrayBuffer();
-        if (this.isRecordingUser) return;
+        if (myEpoch !== this.speakEpoch || this.muted || this.textOnly || (this.isRecordingUser && item.priority > 3)) {
+          return;
+        }
 
-        // Primary path: play via already-unlocked AudioContext so async Chrome SpeechRecognition callbacks NEVER trigger autoplay NotAllowedError!
+        // Primary path: play via already-unlocked AudioContext so async Chrome SpeechRecognition callbacks NEVER trigger autoplay NotAllowedError
         const ctx = this.audioCtx;
         if (ctx) {
           try {
@@ -199,6 +270,10 @@ class MikoSpeechCoordinator {
               await ctx.resume();
             }
             const decoded = await ctx.decodeAudioData(arrBuf.slice(0));
+            if (myEpoch !== this.speakEpoch || this.muted || this.textOnly || (this.isRecordingUser && item.priority > 3)) {
+              return;
+            }
+            this.stopActiveNodesOnly();
             const src = ctx.createBufferSource();
             const gain = ctx.createGain();
             gain.gain.setValueAtTime(this.volume, ctx.currentTime);
@@ -206,39 +281,62 @@ class MikoSpeechCoordinator {
             src.connect(gain);
             gain.connect(ctx.destination);
             this.activeBufferSource = src;
-            this.onSpeakingState?.(true);
+            this.emitSpeaking(true);
             src.onended = () => {
               if (this.activeBufferSource === src) this.activeBufferSource = null;
-              this.onSpeakingState?.(false);
+              if (myEpoch === this.speakEpoch) {
+                this.emitSpeaking(false);
+              }
             };
             src.start(0);
             return;
           } catch {
-            // Fall through safely to HTMLAudioElement
+            // Fall through safely to HTMLAudioElement if still current epoch
           }
         }
 
+        if (myEpoch !== this.speakEpoch || this.muted || this.textOnly) {
+          return;
+        }
+        this.stopActiveNodesOnly();
         const blob = new Blob([arrBuf], { type: 'audio/wav' });
         const url = URL.createObjectURL(blob);
         const audio = new Audio(url);
         audio.volume = this.volume;
         this.activeAudio = audio;
-        this.onSpeakingState?.(true);
+        this.emitSpeaking(true);
         audio.onended = () => {
           URL.revokeObjectURL(url);
           if (this.activeAudio === audio) this.activeAudio = null;
-          this.onSpeakingState?.(false);
+          if (myEpoch === this.speakEpoch) {
+            this.emitSpeaking(false);
+          }
         };
         audio.onerror = () => {
           URL.revokeObjectURL(url);
           if (this.activeAudio === audio) this.activeAudio = null;
-          this.onSpeakingState?.(false);
+          if (myEpoch === this.speakEpoch) {
+            this.emitSpeaking(false);
+          }
         };
         await audio.play();
         return;
       }
-    } catch {
-      // Fall back cleanly to browser SpeechSynthesis below
+    } catch (err) {
+      if ((err as { name?: string })?.name === 'AbortError' || abortController.signal.aborted || myEpoch !== this.speakEpoch) {
+        wasAborted = true;
+      }
+    } finally {
+      if (this.activeTtsAbort === abortController) {
+        this.activeTtsAbort = null;
+      }
+    }
+
+    if (wasAborted || myEpoch !== this.speakEpoch || this.muted || this.textOnly) {
+      if (myEpoch === this.speakEpoch) {
+        this.emitSpeaking(false);
+      }
+      return;
     }
 
     if (
@@ -248,17 +346,29 @@ class MikoSpeechCoordinator {
       item.priority <= 4
     ) {
       try {
+        this.stopActiveNodesOnly();
         const utter = new SpeechSynthesisUtterance(item.text);
         utter.volume = this.volume * 0.85;
         utter.lang = item.language === 'te-IN' ? 'te-IN' : 'en-IN';
         utter.rate = 0.96;
-        utter.onstart = () => this.onSpeakingState?.(true);
-        utter.onend = () => this.onSpeakingState?.(false);
-        utter.onerror = () => this.onSpeakingState?.(false);
+        utter.onstart = () => {
+          if (myEpoch === this.speakEpoch) this.emitSpeaking(true);
+        };
+        utter.onend = () => {
+          if (myEpoch === this.speakEpoch) this.emitSpeaking(false);
+        };
+        utter.onerror = () => {
+          if (myEpoch === this.speakEpoch) this.emitSpeaking(false);
+        };
         window.speechSynthesis.speak(utter);
+        return;
       } catch {
-        this.onSpeakingState?.(false);
+        // fall through
       }
+    }
+
+    if (myEpoch === this.speakEpoch) {
+      this.emitSpeaking(false);
     }
   }
 }

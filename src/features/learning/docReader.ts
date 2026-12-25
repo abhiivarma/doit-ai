@@ -13,9 +13,58 @@ export interface DocumentReadResult {
   note?: string;
 }
 
+const MAX_OCR_UPLOAD_BYTES = 7.5 * 1024 * 1024;
+const TARGET_IMAGE_COMPRESS_THRESHOLD = 3 * 1024 * 1024;
+
+/**
+ * Downscales oversized camera photos (>3 MB) on an offscreen canvas so mobile/DSLR syllabus
+ * images always upload smoothly within the 8 MB Sarvam Document AI limit without losing text legibility.
+ */
+async function prepareImageForOcr(file: File): Promise<File> {
+  if (typeof window === 'undefined' || !file.type.startsWith('image/')) {
+    return file;
+  }
+  if (file.size <= TARGET_IMAGE_COMPRESS_THRESHOLD) {
+    return file;
+  }
+
+  try {
+    const bitmapUrl = URL.createObjectURL(file);
+    const img = await new Promise<HTMLImageElement>((resolve, reject) => {
+      const el = new Image();
+      el.onload = () => resolve(el);
+      el.onerror = () => reject(new Error('Image decode error'));
+      el.src = bitmapUrl;
+    });
+    URL.revokeObjectURL(bitmapUrl);
+
+    const maxDim = 2200;
+    const scale = Math.min(1, maxDim / Math.max(img.width || 1, img.height || 1));
+    const w = Math.max(1, Math.round(img.width * scale));
+    const h = Math.max(1, Math.round(img.height * scale));
+    const canvas = document.createElement('canvas');
+    canvas.width = w;
+    canvas.height = h;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return file;
+    ctx.fillStyle = '#FFFFFF';
+    ctx.fillRect(0, 0, w, h);
+    ctx.drawImage(img, 0, 0, w, h);
+
+    const blob = await new Promise<Blob | null>((resolve) =>
+      canvas.toBlob((b) => resolve(b), 'image/jpeg', 0.88)
+    );
+    if (!blob || blob.size >= file.size) return file;
+    const baseName = file.name.replace(/\.[^.]+$/, '') || 'syllabus';
+    return new File([blob], `${baseName}.jpg`, { type: 'image/jpeg' });
+  } catch {
+    return file;
+  }
+}
+
 /**
  * Reads uploaded PDF, DOCX, ZIP, image, video/audio, or plain-text files using
- * Sarvam Document AI (`/doc-ai/v1/job/parse`) when enabled, or local browser extraction.
+ * Sarvam Document AI (`/doc-ai/v1/job/parse`) when server OCR is active, or local browser extraction.
  */
 export async function readDocumentWithSarvamOrLocal(
   file: File,
@@ -56,18 +105,25 @@ export async function readDocumentWithSarvamOrLocal(
     };
   }
 
-  const canCallDocAi = opts.cloudOcrEnabled && opts.liveSarvamReady && file.size > 0 && file.size <= 8 * 1024 * 1024;
+  const preparedFile = await prepareImageForOcr(file);
+  const isImageByExt = /\.(png|jpe?g|webp|tiff?|bmp)$/i.test(lower);
   const requiresDocAiOnly =
-    file.type.startsWith('image/') ||
+    preparedFile.type.startsWith('image/') ||
+    isImageByExt ||
     lower.endsWith('.docx') ||
-    lower.endsWith('.zip') ||
-    lower.endsWith('.tif') ||
-    lower.endsWith('.tiff');
+    lower.endsWith('.zip');
 
-  if ((opts.preferSarvamReader || requiresDocAiOnly) && canCallDocAi) {
+  // Always call server /api/materials/extract for images & OCR documents regardless of initial client
+  // capabilities hydration state — server reads .env.local directly and responds cleanly.
+  const canSendToServer = preparedFile.size > 0 && preparedFile.size <= MAX_OCR_UPLOAD_BYTES;
+  const shouldCallSarvamFirst =
+    canSendToServer &&
+    (requiresDocAiOnly || (opts.preferSarvamReader && opts.cloudOcrEnabled && opts.liveSarvamReady));
+
+  if (shouldCallSarvamFirst) {
     try {
       const fd = new FormData();
-      fd.append('file', file);
+      fd.append('file', preparedFile);
       fd.append('confirmCloudOcr', 'true');
       fd.append('language', opts.language === 'te-IN' ? 'te-IN' : 'en-IN');
 
@@ -95,7 +151,7 @@ export async function readDocumentWithSarvamOrLocal(
           extractionState: 'unreadable',
           usedSarvamDocAi: false,
           sourcePrefix: 'DOC',
-          note: json.error?.message ?? 'Sarvam Document Reader could not parse this file.',
+          note: json.error?.message ?? 'Sarvam Document Reader could not read text from this image.',
         };
       }
     } catch {
@@ -106,14 +162,23 @@ export async function readDocumentWithSarvamOrLocal(
           extractionState: 'unreadable',
           usedSarvamDocAi: false,
           sourcePrefix: 'DOC',
-          note: 'Sarvam Document Reader request failed.',
+          note: 'Sarvam Document Reader request failed — check your connection or paste key points.',
         };
       }
     }
+  } else if (requiresDocAiOnly && preparedFile.size > MAX_OCR_UPLOAD_BYTES) {
+    return {
+      ok: false,
+      pages: [],
+      extractionState: 'unreadable',
+      usedSarvamDocAi: false,
+      sourcePrefix: 'DOC',
+      note: 'Image is larger than 8 MB even after optimization. Please crop closer or resize below 8 MB.',
+    };
   }
 
   // Fallback / local digital PDF.js extraction
-  const localRes = await extractMaterialLocally(file);
+  const localRes = await extractMaterialLocally(preparedFile);
   if (localRes.ok && localRes.pages.length > 0) {
     return {
       ok: true,
@@ -125,6 +190,34 @@ export async function readDocumentWithSarvamOrLocal(
       sourcePrefix: 'SRC',
       note: localRes.reason ?? `Extracted ${localRes.pages.length} digital page(s) locally.`,
     };
+  }
+
+  // If local PDF had scanned image pages (unreadable text), retry Sarvam Document Reader directly!
+  if (canSendToServer && lower.endsWith('.pdf')) {
+    try {
+      const fd = new FormData();
+      fd.append('file', preparedFile);
+      fd.append('confirmCloudOcr', 'true');
+      fd.append('language', opts.language === 'te-IN' ? 'te-IN' : 'en-IN');
+      const res = await fetch('/api/materials/extract', { method: 'POST', body: fd });
+      const json = (await res.json()) as {
+        ok: boolean;
+        data?: { pages: Array<{ page: number; text: string; uncertain?: boolean }> };
+      };
+      if (json.ok && json.data?.pages && json.data.pages.length > 0) {
+        const sortedPages = [...json.data.pages].sort((a, b) => a.page - b.page);
+        return {
+          ok: true,
+          pages: sortedPages,
+          extractionState: 'cloud_ocr',
+          usedSarvamDocAi: true,
+          sourcePrefix: 'DOC',
+          note: `Scanned PDF parsed (${sortedPages.length} page(s)) via Sarvam Document Reader.`,
+        };
+      }
+    } catch {
+      // keep fallback reason below
+    }
   }
 
   return {

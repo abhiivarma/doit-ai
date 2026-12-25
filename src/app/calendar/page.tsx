@@ -6,6 +6,7 @@ import { Calendar, Clock, Play, Sparkles } from 'lucide-react';
 import { AppShell } from '@/components/ui/AppShell';
 import { Button } from '@/components/ui/Button';
 import { buildDatedExamTimetable } from '@/features/learning/planner';
+import { resolveActiveCourse } from '@/lib/local/activeCourse';
 import { db, seedChemistryDemo } from '@/lib/local/db';
 import type { Course, ReviewScheduleItem, StudyTask, WeekdayAvailability } from '@/lib/contracts/entities';
 
@@ -37,7 +38,7 @@ export default function CalendarPage() {
         db.reviews.toArray(),
       ]);
       if (!active) return;
-      const primary = c[c.length - 1] ?? c[0] ?? null;
+      const primary = resolveActiveCourse(c);
       setCourse(primary);
       if (primary?.deadline) {
         const dl = primary.deadline;

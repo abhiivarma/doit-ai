@@ -50,6 +50,15 @@ export async function POST(req: Request) {
     return apiFailure('UNAUTHORIZED', 'Sign in required for cloud multiplayer rooms.', requestId, 401);
   }
 
+  await Promise.resolve(
+    supabase
+      .from('profiles')
+      .upsert(
+        { id: user.id, display_name: parsed.data.alias },
+        { onConflict: 'id', ignoreDuplicates: true }
+      )
+  ).catch(() => undefined);
+
   const { data: room, error } = await supabase
     .from('rooms')
     .insert({

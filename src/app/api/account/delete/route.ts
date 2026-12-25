@@ -4,7 +4,11 @@ import {
   getRequestId,
   verifySameOrigin,
 } from '@/lib/server/limits';
-import { createSupabaseServerClient, isSupabaseServerConfigured } from '@/lib/supabase/server';
+import {
+  createSupabaseAdminClient,
+  createSupabaseServerClient,
+  isSupabaseServerConfigured,
+} from '@/lib/supabase/server';
 
 export async function POST(req: Request) {
   const requestId = getRequestId();
@@ -24,7 +28,13 @@ export async function POST(req: Request) {
 
   // Cascade deletes all courses, materials, chunks, topics, tasks, sessions, attempts, reviews, rewards
   const { error } = await supabase.from('profiles').delete().eq('id', user.id);
-  if (error) {
+  const admin = createSupabaseAdminClient();
+  if (admin) {
+    const authDel = await admin.auth.admin.deleteUser(user.id);
+    if (error && authDel.error) {
+      return apiFailure('UPSTREAM_ERROR', 'Cloud profile deletion failed.', requestId, 500, true);
+    }
+  } else if (error) {
     return apiFailure('UPSTREAM_ERROR', 'Cloud profile deletion failed.', requestId, 500, true);
   }
 

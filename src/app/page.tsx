@@ -2,12 +2,11 @@
 
 import dynamic from 'next/dynamic';
 import Image from 'next/image';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import Link from 'next/link';
 import {
   Play,
-  SlidersHorizontal,
   RotateCcw,
   Sparkles,
   ShieldCheck,
@@ -22,12 +21,14 @@ import {
 } from 'lucide-react';
 import { useApp } from '@/components/providers/AppProvider';
 import { useSmoothScroll } from '@/components/providers/SmoothScrollProvider';
+import { setSavedActiveCourseId } from '@/lib/local/activeCourse';
 import { db, seedChemistryDemo, seedPythonTemplate } from '@/lib/local/db';
 import { sfx } from '@/features/miko/sfx';
 import { Button } from '@/components/ui/Button';
 import { Dialog } from '@/components/ui/Dialog';
 import { ScrollReveal } from '@/components/ui/ScrollReveal';
 import { StaticMiko } from '@/components/miko/StaticMiko';
+import { GlassSetupWizard } from '@/components/setup/GlassSetupWizard';
 import { SprintDock } from '@/components/study/SprintDock';
 import {
   clearSprintState,
@@ -97,18 +98,31 @@ export default function WelcomePage() {
   const [authDialogOpen, setAuthDialogOpen] = useState(false);
   const [emailInput, setEmailInput] = useState('');
   const [authStatus, setAuthStatus] = useState<string | null>(null);
+  const [cloudUserEmail, setCloudUserEmail] = useState<string | null>(null);
   const [startingChem, setStartingChem] = useState(false);
   const [heroModeIdx, setHeroModeIdx] = useState(0);
+  const [wizardMeta, setWizardMeta] = useState<{
+    step: number;
+    mikoState: MikoAnimationState;
+    badge: string;
+    tip: string;
+  } | null>(null);
   const [navError, setNavError] = useState<string | null>(null);
 
   // Day 1 Sprint Launcher & Live Dock (SSR-safe localStorage persistence)
   const [sprint, setSprint] = useState<Day1SprintState>(getDefaultSprintState);
   const [sprintHydrated, setSprintHydrated] = useState(false);
   const [customMinutesInput, setCustomMinutesInput] = useState('25');
+  const prevPhaseRef = useRef<Day1SprintState['phase']>('focus');
+  const prevXpRef = useRef<number>(0);
+  const wasHydratedRef = useRef(false);
+  const skipBreakToastRef = useRef(false);
 
   useEffect(() => {
     const loaded = loadSprintState();
     queueMicrotask(() => {
+      prevPhaseRef.current = loaded.phase;
+      prevXpRef.current = loaded.xp;
       setSprint(loaded);
       setCustomMinutesInput(String(loaded.selectedFocusMinutes));
       setSprintHydrated(true);
@@ -121,6 +135,43 @@ export default function WelcomePage() {
   }, [sprint, sprintHydrated]);
 
   useEffect(() => {
+    if (!sprintHydrated) return;
+    if (!wasHydratedRef.current) {
+      wasHydratedRef.current = true;
+      prevPhaseRef.current = sprint.phase;
+      prevXpRef.current = sprint.xp;
+      return;
+    }
+
+    const prevPhase = prevPhaseRef.current;
+    const xpDelta = Math.max(0, sprint.xp - prevXpRef.current);
+    prevPhaseRef.current = sprint.phase;
+    prevXpRef.current = sprint.xp;
+
+    if (prevPhase === 'focus' && sprint.phase === 'break') {
+      sfx.play('break');
+      pushToast({
+        title: xpDelta > 0 ? `Focus complete! +${xpDelta} XP` : 'Focus complete!',
+        description: sprint.autoStartBreak
+          ? `Starting ${sprint.autoBreakMinutes}m break automatically.`
+          : `${sprint.autoBreakMinutes}m break is ready when you are.`,
+        variant: 'xp',
+      });
+    } else if (prevPhase === 'break' && sprint.phase === 'completed') {
+      if (skipBreakToastRef.current) {
+        skipBreakToastRef.current = false;
+      } else {
+        sfx.play('complete');
+        pushToast({
+          title: 'Break finished!',
+          description: 'Start your next focus block or run a quick recall check.',
+          variant: 'success',
+        });
+      }
+    }
+  }, [sprintHydrated, sprint.phase, sprint.xp, sprint.autoStartBreak, sprint.autoBreakMinutes, pushToast]);
+
+  useEffect(() => {
     if (!sprintHydrated || sprint.runState !== 'running') return;
 
     const timer = window.setInterval(() => {
@@ -130,18 +181,10 @@ export default function WelcomePage() {
           return { ...prev, secondsLeft: prev.secondsLeft - 1 };
         }
 
-        // Phase hit 00:00 -> automatic transition
+        // Phase hit 00:00 -> automatic pure state transition
         if (prev.phase === 'focus') {
           const earnedXp = prev.awardedCurrentBlock ? 0 : 20;
           const nextStreak = prev.awardedCurrentBlock ? prev.streak : prev.streak + 1;
-          sfx.play('break');
-          pushToast({
-            title: `Focus complete! +${earnedXp} XP`,
-            description: prev.autoStartBreak
-              ? `Starting ${prev.autoBreakMinutes}m break automatically.`
-              : `${prev.autoBreakMinutes}m break is ready when you are.`,
-            variant: 'xp',
-          });
           return {
             ...prev,
             phase: 'break',
@@ -154,12 +197,6 @@ export default function WelcomePage() {
         }
 
         if (prev.phase === 'break') {
-          sfx.play('complete');
-          pushToast({
-            title: 'Break finished!',
-            description: 'Start your next focus block or run a quick recall check.',
-            variant: 'success',
-          });
           return {
             ...prev,
             phase: 'completed',
@@ -173,7 +210,21 @@ export default function WelcomePage() {
     }, 1000);
 
     return () => window.clearInterval(timer);
-  }, [sprintHydrated, sprint.runState, pushToast]);
+  }, [sprintHydrated, sprint.runState]);
+
+  useEffect(() => {
+    if (!isSupabaseBrowserConfigured()) return;
+    const supabase = createSupabaseBrowserClient();
+    if (!supabase) return;
+    supabase.auth
+      .getUser()
+      .then(({ data }) => {
+        if (data.user?.email) {
+          setCloudUserEmail(data.user.email);
+        }
+      })
+      .catch(() => undefined);
+  }, []);
 
   useEffect(() => {
     async function checkResumable() {
@@ -267,6 +318,7 @@ export default function WelcomePage() {
   const handleDockSkipBreak = () => {
     sfx.unlock();
     sfx.play('click');
+    skipBreakToastRef.current = true;
     setSprint((prev) => {
       if (prev.phase !== 'break') return prev;
       return {
@@ -285,19 +337,11 @@ export default function WelcomePage() {
 
   const handleDockDone = () => {
     sfx.unlock();
-    sfx.play('complete');
     setSprint((prev) => {
       if (prev.phase === 'completed') return prev;
       if (prev.phase === 'focus') {
         const earnedXp = prev.awardedCurrentBlock ? 0 : 20;
         const nextStreak = prev.awardedCurrentBlock ? prev.streak : prev.streak + 1;
-        pushToast({
-          title: earnedXp > 0 ? `Focus block done! +${earnedXp} XP` : 'Focus block done!',
-          description: prev.autoStartBreak
-            ? `Starting ${prev.autoBreakMinutes}m break automatically.`
-            : `${prev.autoBreakMinutes}m break ready.`,
-          variant: 'xp',
-        });
         return {
           ...prev,
           phase: 'break',
@@ -352,6 +396,7 @@ export default function WelcomePage() {
       await seedChemistryDemo().catch((err) => {
         console.error('Demo seed warning:', err);
       });
+      setSavedActiveCourseId('course-ap-chem-demo');
       router.push('/today');
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Could not open Today workspace';
@@ -368,6 +413,7 @@ export default function WelcomePage() {
     setNavError(null);
     try {
       await seedPythonTemplate().catch(() => undefined);
+      setSavedActiveCourseId('course-python-demo');
       pushToast({
         title: 'Python Functions template added',
         description: 'Predict return values & test your explanation safely.',
@@ -402,20 +448,20 @@ export default function WelcomePage() {
   const activeHeroMode = HERO_MODES[heroModeIdx];
 
   return (
-    <div className="relative min-h-screen bg-[#010102] text-[#F7F8F8] flex flex-col overflow-x-hidden">
-      {/* Linear Precision Grid Floor */}
+    <div className="relative min-h-screen bg-[#05070C] text-[#F7F8F8] flex flex-col overflow-x-hidden">
+      {/* Liquid Glassmorphic Atmospheric Floor */}
       <div
         aria-hidden
         className="pointer-events-none fixed inset-0 z-0"
         style={{
           backgroundImage:
-            'radial-gradient(ellipse 65% 40% at 50% 0%, rgba(94,106,210,0.08), transparent 70%), linear-gradient(to right, rgba(255,255,255,0.02) 1px, transparent 1px), linear-gradient(to bottom, rgba(255,255,255,0.02) 1px, transparent 1px)',
-          backgroundSize: '100% 100%, 64px 64px, 64px 64px',
+            'radial-gradient(ellipse 60% 45% at 18% 12%, rgba(94,106,210,0.22), transparent 65%), radial-gradient(ellipse 50% 40% at 84% 18%, rgba(39,166,68,0.12), transparent 65%), radial-gradient(ellipse 55% 45% at 50% 95%, rgba(99,102,241,0.10), transparent 70%), linear-gradient(to right, rgba(255,255,255,0.025) 1px, transparent 1px), linear-gradient(to bottom, rgba(255,255,255,0.025) 1px, transparent 1px)',
+          backgroundSize: '100% 100%, 100% 100%, 100% 100%, 64px 64px, 64px 64px',
         }}
       />
 
-      {/* Top Navigation */}
-      <header className="sticky top-0 z-30 w-full backdrop-blur-md bg-[#010102]/85 border-b border-[#23252A]">
+      {/* Frosted Glass Top Navigation */}
+      <header className="sticky top-0 z-30 w-full backdrop-blur-2xl bg-[#070910]/65 border-b border-white/[0.09]">
         <div className="w-full max-w-6xl mx-auto px-4 md:px-6 h-14 flex items-center justify-between gap-4">
           <div className="flex items-center gap-3 shrink-0">
             <Image src="/icons/doit-mark.svg" alt="DOIT AI" width={26} height={26} className="w-6.5 h-6.5 rounded-[7px]" />
@@ -458,64 +504,215 @@ export default function WelcomePage() {
             </span>
             <Button variant="secondary" size="sm" onClick={() => setAuthDialogOpen(true)}>
               <UserCheck className="w-3.5 h-3.5" />
-              {profile?.isGuest === false ? profile.displayName : 'Guest / Sign in'}
+              {cloudUserEmail
+                ? cloudUserEmail.split('@')[0]
+                : profile?.isGuest === false
+                  ? profile.displayName
+                  : 'Guest / Sign in'}
             </Button>
           </div>
         </div>
       </header>
 
-      {/* Borderless Flagship Linear Hero Stage */}
-      <main className="relative z-10 flex-1 w-full max-w-6xl mx-auto px-4 md:px-6 pt-8 pb-14 sm:pt-10 sm:pb-16 flex flex-col justify-between gap-8">
-        <section className="grid lg:grid-cols-[1.18fr_0.82fr] gap-8 lg:gap-10 items-center">
-          {/* Left Hero Copy & Single Sprint Launcher */}
-          <div className="space-y-5">
-            <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-[#0F1011] border border-[#23252A] text-[11px] font-medium text-[#D0D6E0]">
-              <Sparkles className="w-3.5 h-3.5 text-[#5E6AD2]" />
-              <span>Stop planning, start doing • Auto-paired breaks</span>
+      {/* Glassmorphic Flagship Hero Stage */}
+      <main className="relative z-10 flex-1 w-full max-w-6xl mx-auto px-4 md:px-6 pt-6 pb-14 sm:pt-8 sm:pb-16 flex flex-col justify-between gap-8">
+        <section className="grid lg:grid-cols-[1.24fr_0.76fr] gap-8 lg:gap-10 items-start">
+          {/* Left Hero Copy & 5-Step Glassmorphic Guided Setup Wizard */}
+          <div className="space-y-4">
+            <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-white/[0.05] backdrop-blur-md border border-white/[0.12] text-[11px] font-medium text-[#E2E8F0]">
+              <Sparkles className="w-3.5 h-3.5 text-[#9AA5F6]" />
+              <span>Stop planning, start doing • Guided Class, Syllabus &amp; Exam Setup</span>
             </div>
 
-            <div className="space-y-3 hero-parallax-subtle">
-              <h1 className="font-heading text-4xl sm:text-5xl lg:text-[56px] font-semibold tracking-[-0.035em] text-[#F7F8F8] leading-[1.04]">
-                What will you <span className="text-[#8A8F98]">finish today?</span>
+            <div className="space-y-2 hero-parallax-subtle">
+              <h1 className="font-heading text-3xl sm:text-5xl lg:text-[48px] font-semibold tracking-[-0.035em] text-[#F7F8F8] leading-[1.06]">
+                What will you <span className="text-[#94A3B8]">finish today?</span>
               </h1>
-              <p className="text-base sm:text-[17px] text-[#8A8F98] max-w-xl leading-relaxed">
-                Pick one topic, choose your study block, and start immediately. MIKO pairs your break automatically and saves your progress locally.
+              <p className="text-sm sm:text-base text-[#94A3B8] max-w-xl leading-relaxed">
+                Answer 5 quick steps below — upload or speak your syllabus, tick your lessons in order, set your exam date, and start studying immediately.
               </p>
             </div>
 
-            {/* Linear Surface-1 Hero Sprint Launcher */}
+            <GlassSetupWizard onStepMetaChange={setWizardMeta} />
+
+            {/* Subtle Quick-Launch Bypass Links */}
+            <div className="flex flex-wrap items-center gap-x-4 gap-y-2 text-xs text-[#94A3B8] pt-1">
+              {navError && (
+                <p className="w-full text-xs text-[#FF7B72]">
+                  {navError} — <Link href="/today" className="underline text-[#D0D6E0]">Open /today directly</Link>
+                </p>
+              )}
+
+              <button
+                type="button"
+                onClick={handleTryChemistry}
+                disabled={startingChem}
+                data-testid="try-chemistry-btn"
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-[#27A644]/15 border border-[#27A644]/40 text-[#3FB950] hover:bg-[#27A644]/25 font-medium transition cursor-pointer disabled:opacity-60"
+              >
+                <Play className="w-3.5 h-3.5 fill-current" />
+                {startingChem ? 'Opening...' : 'Try Chemistry'}
+              </button>
+
+              <button
+                type="button"
+                onClick={handleTryPython}
+                className="inline-flex items-center gap-1.5 text-[#CBD5E1] hover:text-[#F7F8F8] font-medium transition cursor-pointer"
+              >
+                Try Python demo
+                <ArrowRight className="w-3.5 h-3.5" />
+              </button>
+
+              <Link
+                href="/tutor"
+                className="inline-flex items-center gap-1.5 text-[#94A3B8] hover:text-[#F7F8F8] transition"
+              >
+                Voice Call with MIKO
+              </Link>
+
+              <Link
+                href="/rooms"
+                className="inline-flex items-center gap-1.5 text-[#94A3B8] hover:text-[#F7F8F8] transition"
+              >
+                <Users className="w-3.5 h-3.5" />
+                Study Rooms
+              </Link>
+
+              {resumableTaskId && (
+                <Link
+                  href={`/study/${resumableTaskId}`}
+                  className="inline-flex items-center gap-1 text-[#3FB950] hover:text-white transition"
+                >
+                  <RotateCcw className="w-3.5 h-3.5" />
+                  Resume{resumableTitle ? `: ${resumableTitle.split('•')[1]?.trim() || 'Session'}` : ''}
+                </Link>
+              )}
+            </div>
+          </div>
+
+          {/* Right Stage: Floating 3D MIKO + Frosted Glass Telemetry Frame */}
+          <div className="relative flex flex-col items-center justify-center miko-scroll-anchor lg:pt-4 space-y-3">
+            <div
+              aria-hidden
+              className="pointer-events-none absolute top-6 w-56 h-56 rounded-full blur-3xl opacity-25"
+              style={{
+                background:
+                  (wizardMeta?.mikoState ?? activeHeroMode.state) === 'celebrating' || sprint.phase === 'completed'
+                    ? 'radial-gradient(circle, rgba(39,166,68,0.45), transparent 72%)'
+                    : 'radial-gradient(circle, rgba(94,106,210,0.5), transparent 72%)',
+              }}
+            />
+
+            <div className="relative z-10 flex flex-col items-center bg-transparent">
+              <LazyMikoCanvas
+                state={sprint.phase === 'completed' ? 'celebrating' : (wizardMeta?.mikoState ?? activeHeroMode.state)}
+                visorColor={profile?.preferences.mikoColor ?? '#5E6AD2'}
+                visorStyle={profile?.preferences.mikoVisorStyle ?? 'visor:mint-pulse'}
+                accessory={profile?.preferences.mikoAccessory ?? 'none'}
+                shellTheme={profile?.preferences.shellTheme}
+                lowPowerMode={profile?.preferences.lowPowerMode ?? false}
+                reducedMotion={profile?.preferences.reducedMotion ?? false}
+                size={236}
+              />
+            </div>
+
+            <div className="relative z-10 w-full max-w-md rounded-[16px] bg-[#101218]/65 backdrop-blur-2xl border border-white/[0.12] shadow-[0_16px_48px_rgba(0,0,0,0.45),inset_0_1px_0_rgba(255,255,255,0.1)] p-4 space-y-3">
+              <div className="flex items-center justify-between gap-2 text-[11px] border-b border-white/[0.08] pb-2.5">
+                <span className="inline-flex items-center gap-1.5 font-semibold text-[#F7F8F8]">
+                  <Cpu className="w-3.5 h-3.5 text-[#9AA5F6]" />
+                  {profile?.preferences.mikoName ?? 'MIKO'} • {wizardMeta ? 'Setup Guide' : activeHeroMode.label}
+                </span>
+                <span className="px-2 py-0.5 rounded-full bg-white/[0.06] border border-white/[0.1] text-[10px] font-medium text-[#E2E8F0]">
+                  {wizardMeta?.badge ?? activeHeroMode.badge}
+                </span>
+              </div>
+
+              <p className="text-xs sm:text-[13px] text-[#E2E8F0] leading-relaxed">
+                {wizardMeta?.tip ?? activeHeroMode.line}
+              </p>
+
+              <div className="grid grid-cols-3 gap-2 pt-1 text-[11px]">
+                <div className="rounded-[8px] bg-white/[0.04] border border-white/[0.08] px-2.5 py-1.5">
+                  <span className="block text-[#94A3B8] text-[10px]">Live Clock</span>
+                  <span className="font-timer tabular-nums font-semibold text-[#F7F8F8]">
+                    {formatClock(sprint.secondsLeft)}
+                  </span>
+                </div>
+                <div className="rounded-[8px] bg-white/[0.04] border border-white/[0.08] px-2.5 py-1.5">
+                  <span className="block text-[#94A3B8] text-[10px]">Break Pair</span>
+                  <span className="font-timer tabular-nums font-medium text-[#F7F8F8]">
+                    +{sprint.autoBreakMinutes}m
+                  </span>
+                </div>
+                <div className="rounded-[8px] bg-white/[0.04] border border-white/[0.08] px-2.5 py-1.5">
+                  <span className="block text-[#94A3B8] text-[10px]">Session XP</span>
+                  <span className="font-timer tabular-nums font-semibold text-[#F7F8F8]">
+                    {sprint.xp} XP
+                  </span>
+                </div>
+              </div>
+            </div>
+
+            {/* Interactive MIKO Mode Switcher */}
+            <div className="grid grid-cols-2 sm:inline-flex w-full sm:w-auto items-center gap-1 p-1 rounded-[10px] bg-white/[0.04] backdrop-blur-xl border border-white/[0.1]">
+              {HERO_MODES.map((m, idx) => (
+                <button
+                  key={m.id}
+                  type="button"
+                  onClick={() => {
+                    sfx.unlock();
+                    sfx.play('click');
+                    setWizardMeta(null);
+                    setHeroModeIdx(idx);
+                  }}
+                  className={`px-2.5 py-1 rounded-[7px] text-[11px] font-medium transition cursor-pointer ${
+                    !wizardMeta && heroModeIdx === idx
+                      ? 'bg-white/[0.12] text-[#F7F8F8] border border-white/[0.15]'
+                      : 'text-[#94A3B8] hover:text-[#F7F8F8] border border-transparent'
+                  }`}
+                >
+                  {m.label}
+                </button>
+              ))}
+            </div>
+          </div>
+        </section>
+
+        {/* Glassmorphic Quick Sprint Launcher & Live Dock */}
+        <ScrollReveal>
+          <div className="space-y-4">
             <div
               data-testid="sprint-launcher"
-              className="rounded-[12px] bg-[#0F1011] border border-[#23252A] p-4 sm:p-5 space-y-4"
+              className="rounded-[16px] bg-[#101218]/60 backdrop-blur-2xl border border-white/[0.11] p-4 sm:p-5 space-y-4"
             >
-              {/* Topic / note input */}
-              <div className="space-y-2">
-                <label htmlFor="sprint-topic-input" className="block text-[11px] font-medium text-[#8A8F98]">
-                  What are you studying right now?
-                </label>
-                <div className="flex flex-col sm:flex-row gap-2">
+              <div className="flex flex-col sm:flex-row sm:items-end gap-3">
+                <div className="flex-1 space-y-1.5">
+                  <label htmlFor="sprint-topic-input" className="block text-xs font-medium text-[#CBD5E1]">
+                    Quick Focus Block (No setup wait — launch a single sprint right now)
+                  </label>
                   <input
                     id="sprint-topic-input"
                     type="text"
                     value={sprint.topic}
                     onChange={(e) => setSprint((prev) => ({ ...prev, topic: e.target.value }))}
                     placeholder="e.g., Chemistry: Mole Concept or paste a quick note..."
-                    className="flex-1 rounded-[8px] bg-[#08090A] border border-[#23252A] focus:border-[#5E6AD2] focus:outline-none px-3.5 py-2.5 text-sm text-[#F7F8F8] placeholder:text-[#62666D]"
+                    className="w-full rounded-[9px] bg-black/45 border border-white/[0.12] focus:border-[#5E6AD2] focus:outline-none px-3.5 py-2 text-sm text-[#F7F8F8] placeholder:text-[#64748B]"
                   />
-                  <Button
-                    variant="mint"
-                    size="md"
-                    onClick={handleStartFromHero}
-                    data-testid="launch-sprint-btn"
-                    className="shrink-0"
-                  >
-                    <Play className="w-4 h-4 fill-current" />
-                    {sprint.runState === 'running' ? 'Focus Running' : 'Start Block'}
-                  </Button>
                 </div>
+                <Button
+                  variant="mint"
+                  size="md"
+                  onClick={handleStartFromHero}
+                  data-testid="launch-sprint-btn"
+                  className="shrink-0"
+                >
+                  <Play className="w-4 h-4 fill-current" />
+                  {sprint.runState === 'running' ? 'Focus Running' : 'Start Block'}
+                </Button>
+              </div>
 
-                {/* Preset Topic Chips */}
-                <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
+              <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+                <div className="flex flex-wrap items-center gap-1.5">
                   {SPRINT_TOPIC_PRESETS.map((preset) => {
                     const active = sprint.topic === preset;
                     return (
@@ -529,8 +726,8 @@ export default function WelcomePage() {
                         }}
                         className={`px-2.5 py-1 rounded-full text-[11px] font-medium border transition cursor-pointer ${
                           active
-                            ? 'bg-[#18191A] text-[#F7F8F8] border-[#34343A]'
-                            : 'bg-[#141516] text-[#8A8F98] border-[#23252A] hover:text-[#F7F8F8] hover:border-[#34343A]'
+                            ? 'bg-white/[0.12] text-[#F7F8F8] border-white/[0.22]'
+                            : 'bg-white/[0.04] text-[#94A3B8] border-white/[0.08] hover:text-[#F7F8F8]'
                         }`}
                       >
                         {preset}
@@ -538,24 +735,15 @@ export default function WelcomePage() {
                     );
                   })}
                 </div>
-              </div>
 
-              {/* Duration Selector + Paired Break Readout */}
-              <div className="space-y-2 border-t border-[#23252A] pt-3.5">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <span className="inline-flex items-center gap-1.5 text-[11px] font-medium text-[#8A8F98]">
-                    <Clock className="w-3.5 h-3.5 text-[#D0D6E0]" />
-                    Study block duration
-                  </span>
+                <div className="flex flex-wrap items-center gap-1.5">
                   <span
                     data-testid="paired-break-readout"
-                    className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-[#141516] border border-[#23252A] text-[11px] font-medium font-timer tabular-nums text-[#D0D6E0]"
+                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-white/[0.04] border border-white/[0.1] text-[11px] font-timer tabular-nums text-[#CBD5E1]"
                   >
-                    {sprint.selectedFocusMinutes}m focus + {sprint.autoBreakMinutes}m break
+                    <Clock className="w-3 h-3 text-[#9AA5F6]" />
+                    {sprint.selectedFocusMinutes}m + {sprint.autoBreakMinutes}m break
                   </span>
-                </div>
-
-                <div className="flex flex-wrap items-center gap-2">
                   {FOCUS_DURATION_PRESETS.map((mins) => {
                     const selected = sprint.selectedFocusMinutes === mins;
                     return (
@@ -567,248 +755,80 @@ export default function WelcomePage() {
                           sfx.play('click');
                           applyFocusDuration(mins);
                         }}
-                        className={`px-3 py-1.5 rounded-[7px] text-xs font-timer tabular-nums font-medium border transition cursor-pointer ${
+                        className={`px-2.5 py-1 rounded-[7px] text-xs font-timer tabular-nums font-medium border transition cursor-pointer ${
                           selected
-                            ? 'bg-[#18191A] text-[#F7F8F8] border-[#5E6AD2]'
-                            : 'bg-[#141516] text-[#8A8F98] border-[#23252A] hover:text-[#F7F8F8] hover:border-[#34343A]'
+                            ? 'bg-[#5E6AD2]/30 text-[#F7F8F8] border-[#5E6AD2]'
+                            : 'bg-white/[0.04] text-[#94A3B8] border-white/[0.08] hover:text-[#F7F8F8]'
                         }`}
                       >
                         {mins}m
                       </button>
                     );
                   })}
-
-                  <label className="inline-flex items-center gap-1.5 pl-1 text-xs text-[#8A8F98]">
-                    <span>Custom</span>
-                    <input
-                      type="number"
-                      aria-label="Custom focus minutes"
-                      min={MIN_FOCUS_MINUTES}
-                      max={MAX_FOCUS_MINUTES}
-                      value={customMinutesInput}
-                      onChange={(e) => {
-                        setCustomMinutesInput(e.target.value);
-                        const num = Number(e.target.value);
-                        if (Number.isFinite(num) && num >= MIN_FOCUS_MINUTES && num <= MAX_FOCUS_MINUTES) {
-                          const clamped = clampFocusMinutes(num);
-                          const autoBreak = getAutoBreakMinutes(clamped);
-                          setSprint((prev) => ({
-                            ...prev,
-                            selectedFocusMinutes: clamped,
-                            autoBreakMinutes: autoBreak,
-                            secondsLeft:
-                              prev.phase === 'focus' && prev.runState === 'idle'
-                                ? clamped * 60
-                                : prev.secondsLeft,
-                          }));
-                        }
-                      }}
-                      onBlur={() => applyFocusDuration(Number(customMinutesInput))}
-                      className="w-16 rounded-[7px] bg-[#08090A] border border-[#23252A] focus:border-[#5E6AD2] focus:outline-none px-2 py-1 text-xs font-timer tabular-nums text-[#F7F8F8] text-center"
-                    />
-                    <span className="text-[11px] text-[#62666D]">m (5–120)</span>
-                  </label>
-                </div>
-              </div>
-            </div>
-
-            {/* Subtle Secondary Links */}
-            <div className="flex flex-wrap items-center gap-x-4 gap-y-2 text-xs text-[#8A8F98]">
-              {navError && (
-                <p className="w-full text-xs text-[#FF7B72]">
-                  {navError} — <Link href="/today" className="underline text-[#D0D6E0]">Open /today directly</Link>
-                </p>
-              )}
-
-              <Link
-                href="/onboarding"
-                className="inline-flex items-center gap-1.5 text-[#D0D6E0] hover:text-[#F7F8F8] font-medium transition"
-              >
-                <SlidersHorizontal className="w-3.5 h-3.5 text-[#5E6AD2]" />
-                Create my plan
-              </Link>
-
-              <span className="text-[#23252A]">•</span>
-
-              <button
-                type="button"
-                onClick={handleTryChemistry}
-                disabled={startingChem}
-                data-testid="try-chemistry-btn"
-                className="inline-flex items-center gap-1.5 text-[#F7F8F8] hover:text-white font-medium transition cursor-pointer disabled:opacity-60"
-              >
-                {startingChem ? 'Opening...' : 'Try Chemistry'}
-              </button>
-
-              <span className="text-[#23252A]">•</span>
-
-              <button
-                type="button"
-                onClick={handleTryPython}
-                className="inline-flex items-center gap-1.5 text-[#8A8F98] hover:text-[#F7F8F8] font-medium transition cursor-pointer"
-              >
-                Try Python demo
-                <ArrowRight className="w-3.5 h-3.5" />
-              </button>
-
-              <span className="text-[#23252A]">•</span>
-
-              <Link
-                href="/tutor"
-                className="inline-flex items-center gap-1.5 text-[#8A8F98] hover:text-[#F7F8F8] transition"
-              >
-                Voice Call with MIKO
-              </Link>
-
-              <span className="text-[#23252A]">•</span>
-
-              <Link
-                href="/rooms"
-                className="inline-flex items-center gap-1.5 text-[#8A8F98] hover:text-[#F7F8F8] transition"
-              >
-                <Users className="w-3.5 h-3.5" />
-                Study Rooms
-              </Link>
-
-              {resumableTaskId && (
-                <>
-                  <span className="text-[#23252A]">•</span>
-                  <Link
-                    href={`/study/${resumableTaskId}`}
-                    className="inline-flex items-center gap-1 text-[#27A644] hover:text-[#3FB950] transition"
-                  >
-                    <RotateCcw className="w-3.5 h-3.5" />
-                    Resume{resumableTitle ? `: ${resumableTitle.split('•')[1]?.trim() || 'Session'}` : ''}
-                  </Link>
-                </>
-              )}
-            </div>
-
-            {/* Interactive MIKO Mode Switcher (Direct Preview on Landing) */}
-            <div className="pt-1">
-              <div className="grid grid-cols-2 sm:inline-flex w-full sm:w-auto items-center gap-1 p-1 rounded-[8px] bg-[#0F1011] border border-[#23252A]">
-                {HERO_MODES.map((m, idx) => (
-                  <button
-                    key={m.id}
-                    type="button"
-                    onClick={() => {
-                      sfx.unlock();
-                      sfx.play('click');
-                      setHeroModeIdx(idx);
+                  <input
+                    type="number"
+                    aria-label="Custom focus minutes"
+                    min={MIN_FOCUS_MINUTES}
+                    max={MAX_FOCUS_MINUTES}
+                    value={customMinutesInput}
+                    onChange={(e) => {
+                      setCustomMinutesInput(e.target.value);
+                      const num = Number(e.target.value);
+                      if (Number.isFinite(num) && num >= MIN_FOCUS_MINUTES && num <= MAX_FOCUS_MINUTES) {
+                        const clamped = clampFocusMinutes(num);
+                        const autoBreak = getAutoBreakMinutes(clamped);
+                        setSprint((prev) => ({
+                          ...prev,
+                          selectedFocusMinutes: clamped,
+                          autoBreakMinutes: autoBreak,
+                          secondsLeft:
+                            prev.phase === 'focus' && prev.runState === 'idle'
+                              ? clamped * 60
+                              : prev.secondsLeft,
+                        }));
+                      }
                     }}
-                    className={`px-3 py-1.5 rounded-[6px] text-xs font-medium transition cursor-pointer ${
-                      heroModeIdx === idx
-                        ? 'bg-[#18191A] text-[#F7F8F8] border border-[#34343A]'
-                        : 'text-[#8A8F98] hover:text-[#F7F8F8] border border-transparent'
-                    }`}
-                  >
-                    {m.label}
-                  </button>
-                ))}
+                    onBlur={() => applyFocusDuration(Number(customMinutesInput))}
+                    className="w-14 rounded-[7px] bg-black/45 border border-white/[0.12] focus:border-[#5E6AD2] focus:outline-none px-1.5 py-1 text-xs font-timer tabular-nums text-[#F7F8F8] text-center"
+                  />
+                </div>
               </div>
             </div>
-          </div>
 
-          {/* Right Stage: Floating 3D MIKO + Crisp Linear Telemetry Frame */}
-          <div className="relative flex flex-col items-center justify-center miko-scroll-anchor">
-            <div
-              aria-hidden
-              className="pointer-events-none absolute top-6 w-56 h-56 rounded-full blur-3xl opacity-20"
-              style={{
-                background:
-                  activeHeroMode.state === 'celebrating' || sprint.phase === 'completed'
-                    ? 'radial-gradient(circle, rgba(227,179,65,0.35), transparent 72%)'
-                    : 'radial-gradient(circle, rgba(94,106,210,0.45), transparent 72%)',
-              }}
+            <SprintDock
+              sprint={sprint}
+              onStart={handleDockStart}
+              onPause={handleDockPause}
+              onAddFive={handleDockAddFive}
+              onSkipBreak={handleDockSkipBreak}
+              onDone={handleDockDone}
+              onToggleAutoBreak={() =>
+                setSprint((prev) => ({ ...prev, autoStartBreak: !prev.autoStartBreak }))
+              }
+              onMicroGoalChange={(value) => setSprint((prev) => ({ ...prev, microGoal: value }))}
+              onStartNextBlock={handleStartNextBlock}
+              onResetDemo={handleResetDemo}
             />
-
-            <div className="relative z-10 flex flex-col items-center bg-transparent">
-              <LazyMikoCanvas
-                state={sprint.phase === 'completed' ? 'celebrating' : activeHeroMode.state}
-                visorColor={profile?.preferences.mikoColor ?? '#5E6AD2'}
-                visorStyle={profile?.preferences.mikoVisorStyle ?? 'visor:mint-pulse'}
-                accessory={profile?.preferences.mikoAccessory ?? 'none'}
-                shellTheme={profile?.preferences.shellTheme}
-                lowPowerMode={profile?.preferences.lowPowerMode ?? false}
-                reducedMotion={profile?.preferences.reducedMotion ?? false}
-                size={236}
-              />
-            </div>
-
-            <div className="relative z-10 w-full max-w-md rounded-[12px] bg-[#0F1011] border border-[#23252A] p-4 space-y-3">
-              <div className="flex items-center justify-between gap-2 text-[11px] border-b border-[#23252A] pb-2.5">
-                <span className="inline-flex items-center gap-1.5 font-semibold text-[#F7F8F8]">
-                  <Cpu className="w-3.5 h-3.5 text-[#5E6AD2]" />
-                  {profile?.preferences.mikoName ?? 'MIKO'} • {activeHeroMode.label}
-                </span>
-                <span className="px-2 py-0.5 rounded-full bg-[#141516] border border-[#23252A] text-[10px] font-medium text-[#D0D6E0]">
-                  {activeHeroMode.badge}
-                </span>
-              </div>
-
-              <p className="text-xs sm:text-[13px] text-[#D0D6E0] leading-relaxed">
-                {activeHeroMode.line}
-              </p>
-
-              <div className="grid grid-cols-3 gap-2 pt-1 text-[11px]">
-                <div className="rounded-[6px] bg-[#141516] border border-[#23252A] px-2.5 py-1.5">
-                  <span className="block text-[#62666D] text-[10px]">Live Clock</span>
-                  <span className="font-timer tabular-nums font-semibold text-[#F7F8F8]">
-                    {formatClock(sprint.secondsLeft)}
-                  </span>
-                </div>
-                <div className="rounded-[6px] bg-[#141516] border border-[#23252A] px-2.5 py-1.5">
-                  <span className="block text-[#62666D] text-[10px]">Break Pair</span>
-                  <span className="font-timer tabular-nums font-medium text-[#F7F8F8]">
-                    +{sprint.autoBreakMinutes}m
-                  </span>
-                </div>
-                <div className="rounded-[6px] bg-[#141516] border border-[#23252A] px-2.5 py-1.5">
-                  <span className="block text-[#62666D] text-[10px]">Session XP</span>
-                  <span className="font-timer tabular-nums font-semibold text-[#F7F8F8]">
-                    {sprint.xp} XP
-                  </span>
-                </div>
-              </div>
-            </div>
           </div>
-        </section>
-
-        {/* Live Study Block Dock */}
-        <ScrollReveal>
-          <SprintDock
-            sprint={sprint}
-            onStart={handleDockStart}
-            onPause={handleDockPause}
-            onAddFive={handleDockAddFive}
-            onSkipBreak={handleDockSkipBreak}
-            onDone={handleDockDone}
-            onToggleAutoBreak={() =>
-              setSprint((prev) => ({ ...prev, autoStartBreak: !prev.autoStartBreak }))
-            }
-            onMicroGoalChange={(value) => setSprint((prev) => ({ ...prev, microGoal: value }))}
-            onStartNextBlock={handleStartNextBlock}
-            onResetDemo={handleResetDemo}
-          />
         </ScrollReveal>
 
-        {/* Bottom 4-Module Interactive Bento Strip — Strict Linear Surface-1 Cards */}
+        {/* Bottom 4-Module Interactive Bento Strip — Frosted Glass Surfaces */}
         <section className="grid sm:grid-cols-2 lg:grid-cols-4 gap-3">
           <ScrollReveal delay={0} className="h-full">
             <Link
               href="/plan"
-              className="group block h-full rounded-[12px] bg-[#0F1011] border border-[#23252A] hover:bg-[#141516] hover:border-[#34343A] p-4 space-y-2.5 transition"
+              className="group block h-full rounded-[14px] bg-[#101218]/60 backdrop-blur-xl border border-white/[0.11] hover:bg-white/[0.06] hover:border-white/[0.2] p-4 space-y-2.5 transition"
             >
               <div className="flex items-center justify-between">
-                <div className="w-8 h-8 rounded-[6px] bg-[#141516] border border-[#23252A] flex items-center justify-center text-[#8A8F98] group-hover:text-[#F7F8F8] group-hover:border-[#34343A] transition">
+                <div className="w-8 h-8 rounded-[8px] bg-white/[0.05] border border-white/[0.1] flex items-center justify-center text-[#94A3B8] group-hover:text-[#F7F8F8] transition">
                   <CalendarClock className="w-4 h-4" />
                 </div>
-                <ArrowRight className="w-3.5 h-3.5 text-[#62666D] group-hover:text-[#F7F8F8] transition" />
+                <ArrowRight className="w-3.5 h-3.5 text-[#64748B] group-hover:text-[#F7F8F8] transition" />
               </div>
               <h2 className="font-heading text-sm font-medium text-[#F7F8F8]">
                 1. Video &amp; Syllabus → Timetable
               </h2>
-              <p className="text-xs text-[#8A8F98] leading-relaxed">
+              <p className="text-xs text-[#94A3B8] leading-relaxed">
                 Upload lectures, images, or PDFs via Sarvam Document Reader for ordered AI questions &amp; exam timetables.
               </p>
             </Link>
@@ -817,18 +837,18 @@ export default function WelcomePage() {
           <ScrollReveal delay={60} className="h-full">
             <Link
               href="/tutor"
-              className="group block h-full rounded-[12px] bg-[#0F1011] border border-[#23252A] hover:bg-[#141516] hover:border-[#34343A] p-4 space-y-2.5 transition"
+              className="group block h-full rounded-[14px] bg-[#101218]/60 backdrop-blur-xl border border-white/[0.11] hover:bg-white/[0.06] hover:border-white/[0.2] p-4 space-y-2.5 transition"
             >
               <div className="flex items-center justify-between">
-                <div className="w-8 h-8 rounded-[6px] bg-[#141516] border border-[#23252A] flex items-center justify-center text-[#8A8F98] group-hover:text-[#F7F8F8] group-hover:border-[#34343A] transition">
+                <div className="w-8 h-8 rounded-[8px] bg-white/[0.05] border border-white/[0.1] flex items-center justify-center text-[#94A3B8] group-hover:text-[#F7F8F8] transition">
                   <ShieldCheck className="w-4 h-4" />
                 </div>
-                <ArrowRight className="w-3.5 h-3.5 text-[#62666D] group-hover:text-[#F7F8F8] transition" />
+                <ArrowRight className="w-3.5 h-3.5 text-[#64748B] group-hover:text-[#F7F8F8] transition" />
               </div>
               <h2 className="font-heading text-sm font-medium text-[#F7F8F8]">
                 2. Direct Voice Call &amp; Whiteboard
               </h2>
-              <p className="text-xs text-[#8A8F98] leading-relaxed">
+              <p className="text-xs text-[#94A3B8] leading-relaxed">
                 Talk live on a continuous voice call with MIKO, get spoken class explanations, and sketch on white KaTeX paper.
               </p>
             </Link>
@@ -837,18 +857,18 @@ export default function WelcomePage() {
           <ScrollReveal delay={120} className="h-full">
             <Link
               href="/rooms"
-              className="group block h-full rounded-[12px] bg-[#0F1011] border border-[#23252A] hover:bg-[#141516] hover:border-[#34343A] p-4 space-y-2.5 transition"
+              className="group block h-full rounded-[14px] bg-[#101218]/60 backdrop-blur-xl border border-white/[0.11] hover:bg-white/[0.06] hover:border-white/[0.2] p-4 space-y-2.5 transition"
             >
               <div className="flex items-center justify-between">
-                <div className="w-8 h-8 rounded-[6px] bg-[#141516] border border-[#23252A] flex items-center justify-center text-[#8A8F98] group-hover:text-[#F7F8F8] group-hover:border-[#34343A] transition">
+                <div className="w-8 h-8 rounded-[8px] bg-white/[0.05] border border-white/[0.1] flex items-center justify-center text-[#94A3B8] group-hover:text-[#F7F8F8] transition">
                   <Video className="w-4 h-4" />
                 </div>
-                <ArrowRight className="w-3.5 h-3.5 text-[#62666D] group-hover:text-[#F7F8F8] transition" />
+                <ArrowRight className="w-3.5 h-3.5 text-[#64748B] group-hover:text-[#F7F8F8] transition" />
               </div>
               <h2 className="font-heading text-sm font-medium text-[#F7F8F8]">
                 3. Discord Cams &amp; AI Co-Host
               </h2>
-              <p className="text-xs text-[#8A8F98] leading-relaxed">
+              <p className="text-xs text-[#94A3B8] leading-relaxed">
                 Live peer video/audio stage, synced sprints, shared exam schedule, and MIKO talking naturally in Sarvam voices.
               </p>
             </Link>
@@ -857,18 +877,18 @@ export default function WelcomePage() {
           <ScrollReveal delay={180} className="h-full">
             <Link
               href="/rewards"
-              className="group block h-full rounded-[12px] bg-[#0F1011] border border-[#23252A] hover:bg-[#141516] hover:border-[#34343A] p-4 space-y-2.5 transition"
+              className="group block h-full rounded-[14px] bg-[#101218]/60 backdrop-blur-xl border border-white/[0.11] hover:bg-white/[0.06] hover:border-white/[0.2] p-4 space-y-2.5 transition"
             >
               <div className="flex items-center justify-between">
-                <div className="w-8 h-8 rounded-[6px] bg-[#141516] border border-[#23252A] flex items-center justify-center text-[#8A8F98] group-hover:text-[#F7F8F8] group-hover:border-[#34343A] transition">
+                <div className="w-8 h-8 rounded-[8px] bg-white/[0.05] border border-white/[0.1] flex items-center justify-center text-[#94A3B8] group-hover:text-[#F7F8F8] transition">
                   <Trophy className="w-4 h-4" />
                 </div>
-                <ArrowRight className="w-3.5 h-3.5 text-[#62666D] group-hover:text-[#F7F8F8] transition" />
+                <ArrowRight className="w-3.5 h-3.5 text-[#64748B] group-hover:text-[#F7F8F8] transition" />
               </div>
               <h2 className="font-heading text-sm font-medium text-[#F7F8F8]">
                 4. Verified Recall &amp; Armory
               </h2>
-              <p className="text-xs text-[#8A8F98] leading-relaxed">
+              <p className="text-xs text-[#94A3B8] leading-relaxed">
                 Oral &amp; typed checks graded against exact page citations, +1d/+3d/+7d reviews, coins, and custom MIKO skins.
               </p>
             </Link>
@@ -884,7 +904,28 @@ export default function WelcomePage() {
       >
         <div className="space-y-4">
           <div className="rounded-[10px] bg-[#141516] border border-[#23252A] p-3.5 text-xs text-[#8A8F98] leading-relaxed">
-            Your guest workspace stores courses, timers, notes, XP, and rewards privately in browser IndexedDB. No account is required for the full demonstration.
+            {cloudUserEmail ? (
+              <div className="flex items-center justify-between gap-2">
+                <span>
+                  Connected via Supabase Auth as <strong className="text-[#F7F8F8]">{cloudUserEmail}</strong>.
+                </span>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="secondary"
+                  onClick={async () => {
+                    const supabase = createSupabaseBrowserClient();
+                    await supabase?.auth.signOut();
+                    setCloudUserEmail(null);
+                    setAuthStatus('Signed out cleanly. Guest IndexedDB data remains intact.');
+                  }}
+                >
+                  Sign Out
+                </Button>
+              </div>
+            ) : (
+              'Your guest workspace stores courses, timers, notes, XP, and rewards privately in browser IndexedDB. Sign in below to connect Supabase Auth.'
+            )}
           </div>
 
           <form onSubmit={handleMagicLink} className="space-y-3">

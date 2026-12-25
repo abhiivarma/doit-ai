@@ -259,7 +259,7 @@ export function RoomVideoStage({
       try {
         const stream = await navigator.mediaDevices.getUserMedia({
           video: camOn ? { width: { ideal: 640 }, height: { ideal: 480 }, facingMode: 'user' } : false,
-          audio: micOn,
+          audio: micOn ? { echoCancellation: true, noiseSuppression: true, autoGainControl: true } : false,
         });
         if (cancelled) {
           stream.getTracks().forEach((t) => t.stop());
@@ -451,7 +451,7 @@ export function RoomVideoStage({
 
         rec.onresult = (ev) => {
           if (cancelled) return;
-          if (Date.now() < echoCooldownUntilRef.current) return;
+          if (speechQueue.isSpeakingOrCoolingDown() || Date.now() < echoCooldownUntilRef.current) return;
           for (let i = ev.resultIndex; i < ev.results.length; i += 1) {
             const res = ev.results[i];
             const text = res[0]?.transcript?.trim() ?? '';

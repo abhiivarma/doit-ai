@@ -12,6 +12,18 @@ export async function GET(request: Request) {
     if (supabase) {
       const { error } = await supabase.auth.exchangeCodeForSession(code);
       if (!error) {
+        const user = (await supabase.auth.getUser()).data.user;
+        if (user) {
+          const fallbackName = user.email?.split('@')[0]?.trim() || 'Learner';
+          await Promise.resolve(
+            supabase
+              .from('profiles')
+              .upsert(
+                { id: user.id, display_name: fallbackName },
+                { onConflict: 'id', ignoreDuplicates: true }
+              )
+          ).catch(() => undefined);
+        }
         return NextResponse.redirect(`${origin}${safeNext}`);
       }
     }

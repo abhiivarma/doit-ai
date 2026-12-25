@@ -17,7 +17,7 @@ export async function POST(req: Request) {
   if (!verifySameOrigin(req)) {
     return apiFailure('UNAUTHORIZED', 'Origin mismatch', requestId, 403);
   }
-  if (!checkRateLimit(getActorKey(req), 12)) {
+  if (!checkRateLimit(getActorKey(req), 40)) {
     return apiFailure('RATE_LIMITED', 'OCR rate limit reached', requestId, 429, true);
   }
 
@@ -114,7 +114,7 @@ export async function POST(req: Request) {
       return apiFailure('UPSTREAM_ERROR', 'Missing Document AI job handle.', requestId, 502, true);
     }
 
-    for (let attempt = 0; attempt < 20; attempt += 1) {
+    for (let attempt = 0; attempt < 35; attempt += 1) {
       await new Promise((r) => setTimeout(r, 1000));
       const statusRes = await fetch(`https://api.sarvam.ai/doc-ai/v1/job/${encodeURIComponent(jobId)}/status`, {
         headers: { 'api-subscription-key': process.env.SARVAM_API_KEY! },

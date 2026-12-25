@@ -13,6 +13,7 @@ import { StaticMiko } from '@/components/miko/StaticMiko';
 import { speechQueue } from '@/features/miko/speechQueue';
 import { detectConversationalCheck } from '@/features/miko/wakeWord';
 import { useApp } from '@/components/providers/AppProvider';
+import { resolveActiveCourse } from '@/lib/local/activeCourse';
 import { db, GUEST_OWNER_ID, seedChemistryDemo } from '@/lib/local/db';
 import { chunkExtractedPages, sortChunksInOrder } from '@/features/learning/chunk';
 import { readDocumentWithSarvamOrLocal } from '@/features/learning/docReader';
@@ -64,9 +65,20 @@ export default function TutorPage() {
     });
     async function load() {
       await seedChemistryDemo();
-      const [t, c] = await Promise.all([db.tasks.orderBy('orderIndex').toArray(), db.chunks.toArray()]);
+      const [allCourses, t, c] = await Promise.all([
+        db.courses.toArray(),
+        db.tasks.orderBy('orderIndex').toArray(),
+        db.chunks.toArray(),
+      ]);
       setTasks(t);
       setChunks(sortChunksInOrder(c));
+      const active = resolveActiveCourse(allCourses);
+      if (active) {
+        const firstForActive = t.find((task) => task.courseId === active.id);
+        if (firstForActive) {
+          setSelectedTaskId(firstForActive.id);
+        }
+      }
     }
     load();
     return () => speechQueue.stopAll();
@@ -302,7 +314,9 @@ export default function TutorPage() {
 
   const handleTutorDocUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
-    if (!file) return;
+    e.target.value = '';
+    if (!file || readingDocument) return;
+    speechQueue.stopAll();
     speechQueue.unlockAudio();
     setReadingDocument(true);
     try {
@@ -378,7 +392,35 @@ export default function TutorPage() {
       });
 
       if (docClassMode === 'explain_class') {
-        await askTutor(undefined, `Explain the core topic from "${docTitle}" clearly for class with a worked example.`, docChunks);
+        const cleanLecture = analyzeJson.data?.classExplanation?.trim();
+        if (cleanLecture) {
+          setResponse({
+            mode: 'live_sarvam_doc_class',
+            explanation: cleanLecture,
+            workedExample: qs[0]?.question ? `Example Focus: ${qs[0].question}` : '',
+            checkQuestion: qs[0]?.question ?? 'Try summarizing this lesson in your own words.',
+            citations: docChunks.slice(0, 3).map((c) => ({
+              sourceId: c.sourceCode,
+              page: c.page,
+              excerpt: c.excerpt,
+            })),
+            whiteboardOps: [
+              { id: 'wb-doc-1', type: 'text', x: 36, y: 36, content: docTitle, stepIndex: 0 },
+              { id: 'wb-doc-2', type: 'highlight', x: 36, y: 92, content: cleanLecture.slice(0, 220), stepIndex: 1 },
+              ...(qs[0]?.question
+                ? [{ id: 'wb-doc-3', type: 'shape' as const, x: 36, y: 158, content: qs[0].question.slice(0, 200), stepIndex: 2 }]
+                : []),
+            ],
+          });
+          speechQueue.speak({
+            id: `tutor-doc-class-${Date.now()}`,
+            priority: 2,
+            text: cleanLecture,
+            language: profile?.language ?? 'en-IN',
+          });
+        } else {
+          await askTutor(undefined, `Explain the core topic from "${docTitle}" clearly for class with a worked example.`, docChunks);
+        }
       } else if (qs.length > 0) {
         speechQueue.speak({
           id: `tutor-doc-q1-${Date.now()}`,

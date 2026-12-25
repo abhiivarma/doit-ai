@@ -210,7 +210,7 @@ export function MikoVoiceCallPanel({
         rec.interimResults = true;
 
         rec.onresult = (ev) => {
-          if (cancelled || Date.now() < echoCooldownUntilRef.current) return;
+          if (cancelled || speechQueue.isSpeakingOrCoolingDown() || Date.now() < echoCooldownUntilRef.current) return;
           for (let i = ev.resultIndex; i < ev.results.length; i += 1) {
             const res = ev.results[i];
             const text = res[0]?.transcript?.trim() ?? '';

@@ -7,6 +7,7 @@ import { BookOpen, Plus, ArrowRight, CheckCircle2, ImagePlus, Loader2, Sparkles 
 import { AppShell } from '@/components/ui/AppShell';
 import { Button } from '@/components/ui/Button';
 import { useApp } from '@/components/providers/AppProvider';
+import { setSavedActiveCourseId } from '@/lib/local/activeCourse';
 import { db, GUEST_OWNER_ID, seedChemistryDemo, seedPythonTemplate } from '@/lib/local/db';
 import { readDocumentWithSarvamOrLocal } from '@/features/learning/docReader';
 import { chunkExtractedPages } from '@/features/learning/chunk';
@@ -38,7 +39,7 @@ export default function CoursesIndexPage() {
   const load = async () => {
     await seedChemistryDemo();
     const [c, t] = await Promise.all([db.courses.toArray(), db.tasks.toArray()]);
-    setCourses(c);
+    setCourses([...c].sort((a, b) => Number(a.isDemoFixture) - Number(b.isDemoFixture) || b.createdAt.localeCompare(a.createdAt)));
     setTasks(t);
   };
 
@@ -48,7 +49,7 @@ export default function CoursesIndexPage() {
       await seedChemistryDemo();
       const [c, t] = await Promise.all([db.courses.toArray(), db.tasks.toArray()]);
       if (!active) return;
-      setCourses(c);
+      setCourses([...c].sort((a, b) => Number(a.isDemoFixture) - Number(b.isDemoFixture) || b.createdAt.localeCompare(a.createdAt)));
       setTasks(t);
     }
     init();
@@ -65,14 +66,18 @@ export default function CoursesIndexPage() {
   const submitStructuredCourse = async (opts: {
     cleanTitle: string;
     rawContent: string;
+    pages?: Array<{ page: number; text: string }>;
     fileName?: string | null;
     mimeType?: string;
     isImageUpload?: boolean;
   }) => {
+    const rawContent = opts.rawContent.trim();
+    if (!rawContent) {
+      setExtractNote('No syllabus text extracted yet — upload a clear syllabus image/PDF or paste headings below.');
+      pushToast({ title: 'Syllabus text required', description: 'Paste or upload readable syllabus topics first.', variant: 'warning' });
+      return;
+    }
     const cleanTitle = opts.cleanTitle.trim() || 'Uploaded Course Plan';
-    const rawContent =
-      opts.rawContent.trim() ||
-      `${cleanTitle}: Chapter 1 Core Foundations. Chapter 2 Key Formulas & Applications. Chapter 3 Problem Practice & Mastery.`;
 
     setBuilding(true);
     try {
@@ -81,12 +86,16 @@ export default function CoursesIndexPage() {
       const sourceCode = `CRS-${String(courses.length + 1).padStart(2, '0')}`;
       const now = new Date().toISOString();
 
+      const pagesToSave =
+        opts.pages && opts.pages.length > 0
+          ? opts.pages
+          : [{ page: 1, text: rawContent }];
       const chunks = chunkExtractedPages({
         ownerId: GUEST_OWNER_ID,
         materialId: matId,
         courseId,
         sourceCode,
-        pages: [{ page: 1, text: rawContent }],
+        pages: pagesToSave,
       });
 
       let separatedQuestions: SeparatedQuestionItem[] = [];
@@ -250,6 +259,7 @@ export default function CoursesIndexPage() {
 
       await db.topics.bulkPut(topicsToPut);
       await db.tasks.bulkPut(tasksToPut);
+      setSavedActiveCourseId(courseId);
 
       sfx.play('timetable');
       pushToast({
@@ -265,6 +275,7 @@ export default function CoursesIndexPage() {
 
   const handleSyllabusUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
+    e.target.value = '';
     if (!file) return;
     setUploadedFileName(file.name);
     const derivedTitle = courseTitle.trim() || file.name.replace(/\.[^.]+$/, '').replace(/[_-]+/g, ' ');
@@ -281,7 +292,7 @@ export default function CoursesIndexPage() {
     }
 
     setExtracting(true);
-    setExtractNote('Reading uploaded material with Sarvam Document Reader...');
+    setExtractNote(`Reading "${file.name}" with Sarvam Document Reader...`);
     try {
       const readRes = await readDocumentWithSarvamOrLocal(file, {
         preferSarvamReader: true,
@@ -293,18 +304,20 @@ export default function CoursesIndexPage() {
         const joined = readRes.pages.map((p) => `[Page ${p.page}]\n${p.text}`).join('\n\n');
         setSyllabusText(joined);
         setExtractNote(
-          `${readRes.usedSarvamDocAi ? 'Sarvam Document Reader parsed' : 'Extracted'} ${readRes.pages.length} page(s). Analyzing & submitting...`
+          `${readRes.usedSarvamDocAi ? 'Sarvam Document Reader parsed' : 'Extracted'} ${readRes.pages.length} page(s) from "${file.name}". Analyzing & creating your course...`
         );
         await submitStructuredCourse({
           cleanTitle: derivedTitle,
           rawContent: joined,
+          pages: readRes.pages.map((p) => ({ page: p.page, text: p.text })),
           fileName: file.name,
           mimeType: file.type || 'application/pdf',
           isImageUpload: file.type.startsWith('image/') || readRes.usedSarvamDocAi,
         });
         return;
       }
-      setExtractNote(readRes.note ?? 'Could not parse file automatically — paste headings below.');
+      setSyllabusText('');
+      setExtractNote(readRes.note ?? 'Could not read image text — upload a clearer crop or paste topics below.');
     } finally {
       setExtracting(false);
     }

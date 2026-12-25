@@ -23,6 +23,7 @@ import { Button } from '@/components/ui/Button';
 import { ProgressRing } from '@/components/ui/ProgressRing';
 import { StaticMiko } from '@/components/miko/StaticMiko';
 import { useApp } from '@/components/providers/AppProvider';
+import { resolveActiveCourse, setSavedActiveCourseId } from '@/lib/local/activeCourse';
 import { db, seedChemistryDemo } from '@/lib/local/db';
 import { buildDailyPlan, splitTaskAtBoundary } from '@/features/learning/planner';
 import { getDailyChallengeProgress } from '@/features/game/streaks';
@@ -43,6 +44,7 @@ const LazyMikoCanvas = dynamic(() => import('@/components/miko/MikoCanvas').then
 export default function TodayPage() {
   const { profile, pushToast } = useApp();
   const [courses, setCourses] = useState<Course[]>([]);
+  const [selectedCourseId, setSelectedCourseId] = useState<string | null>(null);
   const [topics, setTopics] = useState<Topic[]>([]);
   const [tasks, setTasks] = useState<StudyTask[]>([]);
   const [reviews, setReviews] = useState<ReviewScheduleItem[]>([]);
@@ -62,6 +64,8 @@ export default function TodayPage() {
       db.sessions.toArray(),
     ]);
     setCourses(c);
+    const preferred = resolveActiveCourse(c);
+    setSelectedCourseId(preferred?.id ?? null);
     setTopics(top);
     setTasks(t);
     setReviews(rev);
@@ -83,6 +87,8 @@ export default function TodayPage() {
       ]);
       if (!active) return;
       setCourses(c);
+      const preferred = resolveActiveCourse(c);
+      setSelectedCourseId(preferred?.id ?? null);
       setTopics(top);
       setTasks(t);
       setReviews(rev);
@@ -95,21 +101,33 @@ export default function TodayPage() {
     };
   }, []);
 
-  const activeCourse = courses[0] ?? null;
+  const activeCourse =
+    courses.find((c) => c.id === selectedCourseId) ??
+    resolveActiveCourse(courses);
+  const scopedTopics = useMemo(
+    () => (activeCourse ? topics.filter((t) => t.courseId === activeCourse.id) : topics),
+    [activeCourse, topics]
+  );
+  const scopedTasks = useMemo(() => {
+    if (!activeCourse) return tasks;
+    const byCourse = tasks.filter((t) => t.courseId === activeCourse.id);
+    return byCourse.length > 0 ? byCourse : tasks;
+  }, [activeCourse, tasks]);
+
   const weekdayKeys = ['sun', 'mon', 'tue', 'wed', 'thu', 'fri', 'sat'] as const;
   const dayKey = weekdayKeys[new Date().getDay()];
   const todayBudget = activeCourse?.availability?.[dayKey] ?? 60;
 
   const packed = useMemo(() => {
     const candidateTasks = emergencyMode
-      ? [...tasks].sort((a, b) => a.plannedMinutes - b.plannedMinutes)
-      : tasks;
-    return buildDailyPlan(candidateTasks, topics, reviews, todayBudget);
-  }, [emergencyMode, reviews, tasks, todayBudget, topics]);
+      ? [...scopedTasks].sort((a, b) => a.plannedMinutes - b.plannedMinutes)
+      : scopedTasks;
+    return buildDailyPlan(candidateTasks, scopedTopics, reviews, todayBudget);
+  }, [emergencyMode, reviews, scopedTasks, todayBudget, scopedTopics]);
 
   const nextTask = packed.todayTasks[0] ?? packed.backlogTasks[0] ?? null;
-  const completedCount = tasks.filter((t) => t.status === 'completed').length;
-  const completionPct = tasks.length > 0 ? Math.round((completedCount / tasks.length) * 100) : 0;
+  const completedCount = scopedTasks.filter((t) => t.status === 'completed').length;
+  const completionPct = scopedTasks.length > 0 ? Math.round((completedCount / scopedTasks.length) * 100) : 0;
   const dueReviews = reviews.filter((r) => r.status === 'open');
   const challenges = getDailyChallengeProgress({ profile, rewards, sessions });
 
@@ -160,7 +178,7 @@ export default function TodayPage() {
     await loadWorkspace();
   };
 
-  const skippedTasks = tasks.filter((t) => t.status === 'skipped');
+  const skippedTasks = scopedTasks.filter((t) => t.status === 'skipped');
 
   return (
     <AppShell>
@@ -178,6 +196,24 @@ export default function TodayPage() {
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
+            {courses.length > 1 && (
+              <select
+                aria-label="Active study course"
+                value={activeCourse?.id ?? ''}
+                onChange={(e) => {
+                  const nextId = e.target.value;
+                  setSelectedCourseId(nextId);
+                  setSavedActiveCourseId(nextId);
+                }}
+                className="rounded-[8px] bg-[#0F1011] border border-[#23252A] px-2.5 py-2 text-xs text-[#F7F8F8] max-w-[220px]"
+              >
+                {courses.map((c) => (
+                  <option key={c.id} value={c.id}>
+                    {c.title}
+                  </option>
+                ))}
+              </select>
+            )}
             <button
               type="button"
               onClick={() => setEmergencyMode((m) => !m)}
@@ -437,7 +473,7 @@ export default function TodayPage() {
                   Course Completion
                 </p>
                 <p className="font-heading text-lg font-semibold text-[#F7F8F8] mt-1">
-                  {completedCount} of {tasks.length} tasks
+                  {completedCount} of {scopedTasks.length} tasks
                 </p>
                 <p className="text-xs text-[#8A8F98] mt-0.5">
                   Time spent and verified recall tracked separately

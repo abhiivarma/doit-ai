@@ -1,6 +1,7 @@
 'use client';
 
 import { useEffect, useRef, useState } from 'react';
+import { speechQueue } from '@/features/miko/speechQueue';
 import { detectConversationalCheck, detectWakePhrase } from '@/features/miko/wakeWord';
 
 interface SpeechRecEvent {
@@ -92,7 +93,7 @@ export function useWakeWordListener({
         rec.interimResults = true;
 
         rec.onresult = (ev) => {
-          if (cancelled) return;
+          if (cancelled || speechQueue.isSpeakingOrCoolingDown()) return;
           const now = Date.now();
           for (let i = ev.resultIndex; i < ev.results.length; i += 1) {
             const res = ev.results[i];

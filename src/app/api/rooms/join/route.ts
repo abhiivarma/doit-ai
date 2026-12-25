@@ -41,6 +41,15 @@ export async function POST(req: Request) {
     return apiFailure('UNAUTHORIZED', 'Sign in required to join cloud rooms.', requestId, 401);
   }
 
+  await Promise.resolve(
+    supabase
+      .from('profiles')
+      .upsert(
+        { id: user.id, display_name: parsed.data.alias },
+        { onConflict: 'id', ignoreDuplicates: true }
+      )
+  ).catch(() => undefined);
+
   const digest = crypto
     .createHash('sha256')
     .update(parsed.data.inviteCode.trim().toUpperCase())

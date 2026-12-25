@@ -8,6 +8,7 @@ import { AppShell } from '@/components/ui/AppShell';
 import { Button } from '@/components/ui/Button';
 import { useApp } from '@/components/providers/AppProvider';
 import { db, type LocalRoomRecord } from '@/lib/local/db';
+import { createSupabaseBrowserClient } from '@/lib/supabase/browser';
 import { createId } from '@/lib/utils';
 
 export default function RoomsLobbyPage() {
@@ -34,20 +35,24 @@ export default function RoomsLobbyPage() {
     const userAlias = alias.trim() || 'Scholar';
 
     if (cloudRoomsReady) {
-      const res = await fetch('/api/rooms', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ title: roomTitle, alias: userAlias, durationMinutes }),
-      });
-      const json = (await res.json()) as {
-        ok: boolean;
-        data?: { room: { id: string }; inviteCode: string };
-        error?: { message: string };
-      };
-      if (json.ok && json.data) {
-        pushToast({ title: `Cloud room created! Code: ${json.data.inviteCode}`, variant: 'success' });
-        router.push(`/rooms/${json.data.room.id}`);
-        return;
+      const supa = createSupabaseBrowserClient();
+      const cloudUser = supa ? (await supa.auth.getUser().catch(() => null))?.data.user : null;
+      if (cloudUser) {
+        const res = await fetch('/api/rooms', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ title: roomTitle, alias: userAlias, durationMinutes }),
+        });
+        const json = (await res.json()) as {
+          ok: boolean;
+          data?: { room: { id: string }; inviteCode: string };
+          error?: { message: string };
+        };
+        if (json.ok && json.data) {
+          pushToast({ title: `Cloud room created! Code: ${json.data.inviteCode}`, variant: 'success' });
+          router.push(`/rooms/${json.data.room.id}`);
+          return;
+        }
       }
     }
 
@@ -108,19 +113,23 @@ export default function RoomsLobbyPage() {
     }
 
     if (cloudRoomsReady) {
-      const res = await fetch('/api/rooms/join', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ inviteCode: code, alias: alias.trim() || 'Scholar' }),
-      });
-      const json = (await res.json()) as {
-        ok: boolean;
-        data?: { room: { id: string } };
-        error?: { message: string };
-      };
-      if (json.ok && json.data) {
-        router.push(`/rooms/${json.data.room.id}`);
-        return;
+      const supa = createSupabaseBrowserClient();
+      const cloudUser = supa ? (await supa.auth.getUser().catch(() => null))?.data.user : null;
+      if (cloudUser) {
+        const res = await fetch('/api/rooms/join', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ inviteCode: code, alias: alias.trim() || 'Scholar' }),
+        });
+        const json = (await res.json()) as {
+          ok: boolean;
+          data?: { room: { id: string } };
+          error?: { message: string };
+        };
+        if (json.ok && json.data) {
+          router.push(`/rooms/${json.data.room.id}`);
+          return;
+        }
       }
     }
 

@@ -6,6 +6,7 @@ import { Map, Swords } from 'lucide-react';
 import { AppShell } from '@/components/ui/AppShell';
 import { Button } from '@/components/ui/Button';
 import { ChapterRoadmap } from '@/components/game/ChapterRoadmap';
+import { resolveActiveCourse, setSavedActiveCourseId } from '@/lib/local/activeCourse';
 import { db, seedChemistryDemo } from '@/lib/local/db';
 import type { Course, StudyTask } from '@/lib/contracts/entities';
 
@@ -20,7 +21,8 @@ export default function RoadmapPage() {
       const [c, t] = await Promise.all([db.courses.toArray(), db.tasks.orderBy('orderIndex').toArray()]);
       setCourses(c);
       setTasks(t);
-      if (c[0]) setSelectedCourseId(c[0].id);
+      const preferred = resolveActiveCourse(c);
+      if (preferred) setSelectedCourseId(preferred.id);
     }
     load();
   }, []);
@@ -45,7 +47,10 @@ export default function RoadmapPage() {
           {courses.length > 1 && (
             <select
               value={selectedCourseId}
-              onChange={(e) => setSelectedCourseId(e.target.value)}
+              onChange={(e) => {
+                setSelectedCourseId(e.target.value);
+                setSavedActiveCourseId(e.target.value);
+              }}
               className="rounded-[8px] bg-[#0F1011] border border-[#23252A] px-3 py-2 text-xs text-[#F7F8F8]"
             >
               {courses.map((c) => (

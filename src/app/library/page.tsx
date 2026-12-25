@@ -7,6 +7,7 @@ import { AppShell } from '@/components/ui/AppShell';
 import { Button } from '@/components/ui/Button';
 import { SourceViewer } from '@/components/study/SourceViewer';
 import { useApp } from '@/components/providers/AppProvider';
+import { resolveActiveCourse } from '@/lib/local/activeCourse';
 import { db, GUEST_OWNER_ID, seedChemistryDemo } from '@/lib/local/db';
 import { readDocumentWithSarvamOrLocal } from '@/features/learning/docReader';
 import { sortQuestionsInOrder, type SeparatedQuestionItem } from '@/features/learning/questionSplit';
@@ -89,7 +90,7 @@ export default function LibraryPage() {
     sourcePrefix: string;
     usedSarvamDocAi?: boolean;
   }) => {
-    const courseId = courses[0]?.id ?? 'course-ap-chem-demo';
+    const courseId = resolveActiveCourse(courses)?.id ?? courses[0]?.id ?? 'course-ap-chem-demo';
     const matId = createId('mat');
     const sourceCode = `${opts.sourcePrefix}-${String(materials.length + 1).padStart(2, '0')}`;
     const docTitle = opts.file.name.replace(/\.[^.]+$/, '');
@@ -183,7 +184,9 @@ export default function LibraryPage() {
 
   const handleUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
-    if (!file) return;
+    e.target.value = '';
+    if (!file || processingUpload) return;
+    speechQueue.stopAll();
     speechQueue.unlockAudio();
     sfx.play('click');
     setUploadAlert(null);
@@ -247,7 +250,7 @@ export default function LibraryPage() {
   const handlePasteAdd = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!manualText.trim()) return;
-    const courseId = courses[0]?.id ?? 'course-ap-chem-demo';
+    const courseId = resolveActiveCourse(courses)?.id ?? courses[0]?.id ?? 'course-ap-chem-demo';
     const matId = createId('mat');
     const sourceCode = `NOTE-${String(materials.length + 1).padStart(2, '0')}`;
     const newChunks = chunkExtractedPages({

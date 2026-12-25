@@ -10,17 +10,17 @@
 | :--- | :--- | :--- | :--- |
 | TypeScript | `npm.cmd run typecheck` (`tsc --noEmit`) | Entire `src/` & `tests/` strict check | **Passed** (0 errors) |
 | ESLint | `npm.cmd run lint` (`eslint`) | React 19 / Next 16 compiler rules | **Passed** (0 errors, 0 warnings) |
-| Unit & Integration | `npm.cmd run test` (`vitest run`) | 11 test files / 43 tests (`clock`, `day1Sprint`, `rubric`, `xp`, `privacy`, `planner` + chunk sorting & AI ordered question synthesis, `wakeWord` + hearing check, `vision`, `completion`, `sarvam` + `docAiZip`, `callMode` voice call, `rooms`) | **Passed** (11/11 files, 43/43 tests) |
+| Unit & Integration | `npm.cmd run test` (`vitest run`) | 13 test files / 48 tests (`clock`, `day1Sprint`, `rubric`, `xp`, `privacy`, `planner`, `syllabusChapters` + OCR markdown tables, `speechQueue` abort-safety, `wakeWord`, `vision`, `completion`, `sarvam` + `docAiZip`, `rooms`) | **Passed** (13/13 files, 48/48 tests) |
 | Production Build | `npm.cmd run build` (`next build`) | 30 routes compiled cleanly with `.env.local` (including `/api/materials/analyze` & `/api/materials/extract`) | **Passed** (30 routes) |
-| Browser E2E | `npm.cmd run test:e2e` (`playwright test` on port `3100`) | 12 specs (`focus`, `gates` route sweep + Discord cams/audio/hearing check/MIKO Q&A/AI ordered questions/timetable, `guest` landing hero, `offline`, `recall`) on Desktop Chromium & Mobile `390×844` | **Passed** (12/12 passed in 2.2m, 0 failed) |
+| Browser E2E | `npm.cmd run test:e2e` (`playwright test` on port `3100`) | 16 specs (`focus`, `gates`, `guest`, `offline`, `recall`, `setup-wizard` including real PNG syllabus image OCR upload end-to-end) on Desktop Chromium & Mobile `390×844` | **Passed** (16/16 passed in 2.4m, 0 failed) |
 | Live Sarvam Voice Call & Doc AI | Playwright `/tutor` Live Voice Call & `/library` PDF Doc AI checks (`http://localhost:3000`) | Verified **Start Voice Call** -> `POST /api/speech/tts` (`HTTP 200 audio/wav`), conversational `POST /api/teach` (`callMode: true`, `mode: "live_sarvam"`), `POST /api/materials/extract` (`mode: "live_sarvam"`), and `CALL_ERRORS: []` | **Passed** |
-| Secret Hygiene | PowerShell scan across `src/`, `docs/`, `tests/` | Zero raw API keys in source/docs; `SARVAM_API_KEY` stored only in gitignored `.env.local` | **Passed** (0 leaks) |
+| Secret Hygiene | PowerShell scan across `src/`, `docs/`, `tests/`, `supabase/` | Zero raw API/Supabase keys in source/docs/migrations; keys stored only in gitignored `.env.local` | **Passed** (0 leaks) |
 
 ## Milestones & Implemented Systems
 
 | System | Status | Details |
 | :--- | :--- | :--- |
-| Design System & Aesthetic | **Verified (UI + E2E + Visual Inspection)** | Pure Linear Design System (`#010102` / `#08090A` near-black canvas, 4-step `#0F1011` -> `#141516` -> `#18191A` -> `#191A1B` surface ladder, `#23252A` / `#34343A` hairlines, `#F7F8F8` inverse CTAs, signature `#5E6AD2` primary brand accent, `#27A644` semantic status dot) unified across all 29 routes + Lenis smooth scroll (`SmoothScrollProvider`, `ScrollProgressBar`, `ScrollReveal`) + Day 1 Sprint Launcher & `SprintDock` + `StudyHeatmap` emerald contribution graph + pure white `#FFFFFF` whiteboard canvas. |
+| Design System & Aesthetic | **Verified (UI + E2E + Visual Inspection)** | Linear Glassmorphism (`#05070C` atmospheric base, frosted `bg-[#101218]/65 backdrop-blur-2xl border-white/[0.12]` cards, `#F7F8F8` crisp foreground, `#5E6AD2` primary brand accent, `#27A644` status/tick fill) across landing 5-step `GlassSetupWizard` (`/` & `/onboarding`), Lenis smooth scroll, Day 1 `SprintDock`, and pure white `#FFFFFF` whiteboard canvas. |
 | 3D MIKO Companion | **Verified (UI + E2E + Visual Inspection)** | Sculpted pearl-ceramic Three.js/R3F bot (`Robot.tsx`, `Face.tsx`, `Hands.tsx`, `Props.tsx`) with transparent canvas (`gl={{ alpha: true }}`) and zero container background box in `MikoDock.tsx`, plus upgraded SVG fallback `StaticMiko.tsx`. |
 | White Excalidraw Whiteboard | **Verified (UI + E2E)** | Pure white (`#FFFFFF`) dot-grid canvas (`Whiteboard.tsx`) with Pen, Highlighter Marker, Eraser, 5 ink colors, width picker, Undo, Clear, PNG Export, and KaTeX step-by-step replay (`Step 1/N`). |
 | Study Room, SFX, Camera & Wake-Word | **Verified (Planner/Vision/Wake-Word Unit + E2E; Physical Camera/Mic unverified headless)** | Monotonic clock (`clock.ts`), cross-tab lock, fullscreen/visibility `STRICT_INTERRUPTION`, WebAudio SFX synthesizer (`sfx.ts`: start, pause, break, click, tab, chat, timetable, reward/complete fanfare, and 3-burst `shout` siren), auto-start local camera on **Start Studying** (unless turned off) with 3s away trigger & continuous 8s repeating spoken shout + siren loop, continuous `"Hey MIKO"` wake-word listener (`WakeWordListener.tsx`), and clickable top-HUD `Unmute MIKO`. Hardware webcam/mic streams were not attached in headless Chromium. |
@@ -38,10 +38,10 @@
 | Quiz & Grading (`/api/quiz`, `/api/grade`) | Authored Chemistry/Python rubrics | `sarvam-105b` for custom courses & paraphrases; fast deterministic fixture check | **Active & E2E Tested (`recall.spec.ts`)** |
 | Speech Recognition & Voice TTS (`/api/speech/*`) | Browser `SpeechRecognition` + `speechSynthesis` fallback | `saaras:v4` STT + `bulbul:v3` / `bulbul:v4-flash` (`priya` / `simran_en_edtech_bot` / `kavya` / `ritu` / `shubh`) @ `24 kHz` | **Active (`live_sarvam`, 6/6 voices HTTP 200)** |
 | Syllabus Image / Scan OCR (`/api/materials/extract`) | Image preview + manual editable notes | Sarvam Document AI (`/doc-ai/v1/job/parse`) | **Configured (`ENABLE_CLOUD_OCR=true`)** |
-| Cloud Cross-Device Sync & Rooms | Local IndexedDB + Multi-Tab `BroadcastChannel` | Supabase Auth, Postgres RLS & Realtime | **Local Multi-Tab Active** (Supabase URL/keys unset) |
+| Cloud Cross-Device Sync & Rooms | Local IndexedDB + Multi-Tab `BroadcastChannel` | Supabase Auth, Postgres RLS & Realtime | **Supabase Auth Ready** (`.env.local` configured; run `supabase/migrations/005_grants_and_room_insert.sql` in SQL Editor for Postgres grants) |
 
 ## Live Local Server Status
 
-- Production server (`npm.cmd run start -- -p 3000`, `task-2087`) is running on `http://localhost:3000` with `.env.local` loaded from the latest merged production build.
+- Production server (`npm.cmd run start -- -p 3000`, `task-2424`) is running on `http://localhost:3000` with `.env.local` loaded from the latest merged production build.
 - Direct Playwright verification against `http://localhost:3000/` -> **Try Chemistry** -> `http://localhost:3000/today` -> **Start Studying** -> `http://localhost:3000/study/task-cc-04` and `/rooms` -> `/rooms/[id]` (`Select Sarvam voice` + `Quiz Us`) succeeded with `CONSOLE_ERRORS: []`.
 - If a pre-existing browser tab still holds an older cached Service Worker (`doit-ai-shell-v1` / `v2`), perform one hard refresh (`Ctrl+Shift+R`) so `doit-ai-shell-v3` activates cleanly.
