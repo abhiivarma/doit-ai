@@ -54,3 +54,45 @@ export function toSarvamTtsLanguage(lang?: string): SarvamTtsLanguageCode {
 export function toSpeechRecognitionLang(lang?: string): string {
   return getStudyLanguageMeta(lang).speechRecLang;
 }
+
+const LANGUAGE_NAME_TO_CODE: Record<string, StudyLanguage> = {
+  english: 'en-IN',
+  hindi: 'hi-IN',
+  telugu: 'te-IN',
+  tenglish: 'mixed-te-en',
+  tamil: 'ta-IN',
+  kannada: 'kn-IN',
+  malayalam: 'ml-IN',
+  bengali: 'bn-IN',
+  bangla: 'bn-IN',
+  gujarati: 'gu-IN',
+  marathi: 'mr-IN',
+  punjabi: 'pa-IN',
+  odia: 'od-IN',
+  oriya: 'od-IN',
+};
+
+/**
+ * Detects explicit requests like "Can you talk in Telugu?" or "Speak in Hindi"
+ * so MIKO switches speaking + Sarvam TTS language seamlessly.
+ */
+export function detectRequestedLanguageSwitch(query: string): StudyLanguage | null {
+  const clean = query.trim().toLowerCase();
+  if (!clean) return null;
+
+  const directMatch = clean.match(
+    /\b(?:talk|speak|explain|reply|teach|chat|answer|switch|respond)\b[^.?!]{0,24}\b(english|hindi|telugu|tenglish|tamil|kannada|malayalam|bengali|bangla|gujarati|marathi|punjabi|odia|oriya)\b/i
+  );
+  if (directMatch?.[1]) {
+    return LANGUAGE_NAME_TO_CODE[directMatch[1].toLowerCase()] ?? null;
+  }
+
+  const prefixMatch = clean.match(
+    /\b(telugu|hindi|tamil|kannada|malayalam|bengali|bangla|gujarati|marathi|punjabi|odia|oriya)\s+(?:lo|mein|il|me|la)\b/i
+  );
+  if (prefixMatch?.[1]) {
+    return LANGUAGE_NAME_TO_CODE[prefixMatch[1].toLowerCase()] ?? null;
+  }
+
+  return null;
+}

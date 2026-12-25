@@ -9,6 +9,20 @@ test.describe('Study Room Controls, Whiteboard & Pause/Resume', () => {
     await page.getByRole('button', { name: /Start Studying/i }).click();
     await expect(page.getByText('Focusing', { exact: true })).toBeVisible();
 
+    // Exit fullscreen after Start Studying triggers red alert + shout; restoring fullscreen cuts off shout with formal welcome
+    const inFullscreen = await page.evaluate(() => Boolean(document.fullscreenElement));
+    if (inFullscreen) {
+      await page.evaluate(() => document.exitFullscreen());
+      await expect(page.getByText(/FULLSCREEN EXITED/i)).toBeVisible({ timeout: 5_000 });
+      await expect(page.getByText(/Come on, come on!/i).first()).toBeVisible();
+      await page.getByRole('button', { name: /Return to Fullscreen Now/i }).click();
+      await expect(page.getByText(/FULLSCREEN EXITED/i)).toHaveCount(0);
+      await expect(page.getByText(/Thank you for your return to fullscreen focus/i).first()).toBeVisible({
+        timeout: 5_000,
+      });
+      await expect(page.getByText('Focusing', { exact: true })).toBeVisible();
+    }
+
     // Pause manually
     await page.getByRole('button', { name: /^Pause$/i }).click();
     await expect(page.getByText('Paused', { exact: true })).toBeVisible();

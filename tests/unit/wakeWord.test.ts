@@ -1,4 +1,9 @@
 import { describe, it, expect } from 'vitest';
+import {
+  getMikoFullscreenReturnPrompt,
+  getMikoStrictExitPrompt,
+} from '@/features/miko/phrases';
+import { detectRequestedLanguageSwitch } from '@/lib/i18n/languages';
 import { detectConversationalCheck, detectWakePhrase } from '@/features/miko/wakeWord';
 
 describe('Wake-word & agreement detection', () => {
@@ -33,5 +38,30 @@ describe('Wake-word & agreement detection', () => {
     const check = detectConversationalCheck('can you hear me', 'MIKO');
     expect(check.matched).toBe(true);
     expect(check.replyText.toLowerCase()).toContain('hearing you');
+  });
+
+  it('produces urgent fullscreen-exit shout, formal thank-you return dialogue, and detects language switches', () => {
+    const shout = getMikoStrictExitPrompt({
+      displayName: 'Abhi',
+      language: 'en-IN',
+      coachingTone: 'energetic',
+    });
+    expect(shout.text).toContain('Come on, come on!');
+
+    const retEn = getMikoFullscreenReturnPrompt({
+      displayName: 'Abhi',
+      language: 'en-IN',
+      coachingTone: 'gentle',
+    });
+    expect(retEn.text).toMatch(/Thank you for your return to fullscreen focus, Abhi/i);
+
+    const retTe = getMikoFullscreenReturnPrompt({
+      displayName: 'Abhi',
+      language: 'te-IN',
+      coachingTone: 'gentle',
+    });
+    expect(retTe.text).toContain('ధన్యవాదాలు');
+    expect(detectRequestedLanguageSwitch('can you talk in Telugu')).toBe('te-IN');
+    expect(detectRequestedLanguageSwitch('Please explain in Hindi')).toBe('hi-IN');
   });
 });

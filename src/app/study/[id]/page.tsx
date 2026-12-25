@@ -43,10 +43,12 @@ import {
 import { deriveMikoStateFromContext } from '@/features/miko/animationState';
 import {
   getMikoAwayPrompt,
+  getMikoFullscreenReturnPrompt,
   getMikoGreeting,
   getMikoStrictExitPrompt,
   getMikoWakeAckPrompt,
 } from '@/features/miko/phrases';
+import { detectRequestedLanguageSwitch } from '@/lib/i18n/languages';
 import { detectConversationalCheck } from '@/features/miko/wakeWord';
 import { speechQueue } from '@/features/miko/speechQueue';
 import { sfx } from '@/features/miko/sfx';
@@ -68,7 +70,7 @@ export default function StudyRoomPage() {
   const params = useParams<{ id: string }>();
   const taskIdParam = decodeURIComponent(params.id || 'task-ck-02');
   const router = useRouter();
-  const { profile, online, capabilities, pushToast, setStudyEnvironment, updatePreferences } = useApp();
+  const { profile, online, capabilities, pushToast, setStudyEnvironment, updatePreferences, updateProfile } = useApp();
 
   const [task, setTask] = useState<StudyTask | null>(null);
   const [chunks, setChunks] = useState<MaterialChunk[]>([]);
@@ -102,6 +104,8 @@ export default function StudyRoomPage() {
   const lastAwayAlertAtRef = useRef<number>(0);
   const cameraUserOffRef = useRef<boolean>(false);
   const enteredFullscreenRef = useRef<boolean>(false);
+  const fullscreenExitAlertRef = useRef<boolean>(false);
+  const lastWelcomeBackAtRef = useRef<number>(0);
 
   const demoThresholds = profile?.preferences.demoPresenceThresholds ?? false;
   const thresholdCueSec = demoThresholds ? 2 : 3;
@@ -297,9 +301,40 @@ export default function StudyRoomPage() {
     pushToast,
   ]);
 
+  const handleFullscreenRestored = useCallback(() => {
+    enteredFullscreenRef.current = true;
+    const wasAlerting = fullscreenExitAlertRef.current;
+    fullscreenExitAlertRef.current = false;
+    setFullscreenExitAlert(false);
+
+    if (wasAlerting) {
+      const now = Date.now();
+      // Immediately halt any ongoing exit warning audio or pending TTS request
+      speechQueue.interrupt();
+      dispatch({ type: 'RESUME_FOCUS', payload: { nowMs: now } });
+
+      if (now - lastWelcomeBackAtRef.current > 1500) {
+        lastWelcomeBackAtRef.current = now;
+        const returnLine = getMikoFullscreenReturnPrompt({
+          displayName: profile?.displayName,
+          language: profile?.language ?? 'en-IN',
+          coachingTone: profile?.preferences.coachingTone ?? 'gentle',
+        });
+        speechQueue.speak({
+          id: `fs-return-${now}`,
+          priority: 1,
+          text: returnLine.text,
+          romanizedCaption: returnLine.romanizedCaption,
+          language: profile?.language ?? 'en-IN',
+        });
+      }
+    }
+  }, [profile?.displayName, profile?.language, profile?.preferences]);
+
   // Strict mode fullscreen + visibilitychange deduplication + repeating red shout loop
   useEffect(() => {
     const triggerStrictVoiceShout = () => {
+      fullscreenExitAlertRef.current = true;
       setFullscreenExitAlert(true);
       speechQueue.playTone('alert');
       const alertLine = getMikoStrictExitPrompt({
@@ -325,8 +360,7 @@ export default function StudyRoomPage() {
       const fs = Boolean(document.fullscreenElement);
       setIsFullscreen(fs);
       if (fs) {
-        enteredFullscreenRef.current = true;
-        setFullscreenExitAlert(false);
+        handleFullscreenRestored();
         return;
       }
       if (
@@ -363,6 +397,7 @@ export default function StudyRoomPage() {
       document.removeEventListener('visibilitychange', onVisibilityChange);
     };
   }, [
+    handleFullscreenRestored,
     profile?.displayName,
     profile?.language,
     profile?.preferences.coachingTone,
@@ -492,8 +527,7 @@ export default function StudyRoomPage() {
       if (!document.fullscreenElement) {
         await document.documentElement.requestFullscreen();
         if (document.fullscreenElement) {
-          enteredFullscreenRef.current = true;
-          setFullscreenExitAlert(false);
+          handleFullscreenRestored();
         }
       } else {
         await document.exitFullscreen();
@@ -577,9 +611,13 @@ export default function StudyRoomPage() {
       speechQueue.unlockAudio();
       const queryText = (spokenQuestion ?? doubtQuery).trim() || `Explain ${task.title} clearly with a worked example`;
       if (spokenQuestion) setDoubtQuery(spokenQuestion);
+      const requestedLang = detectRequestedLanguageSwitch(queryText);
+      const targetLang = langOverride ?? requestedLang ?? profile?.language ?? 'en-IN';
+      if (requestedLang && requestedLang !== profile?.language) {
+        void updateProfile({ language: requestedLang });
+      }
       setAskingTutor(true);
       try {
-        const targetLang = langOverride ?? profile?.language ?? 'en-IN';
         const res = await fetch('/api/teach', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
@@ -623,7 +661,7 @@ export default function StudyRoomPage() {
         setAskingTutor(false);
       }
     },
-    [chunks, doubtQuery, profile?.language, profile?.preferences.romanizedTeluguCaptions, task]
+    [chunks, doubtQuery, profile?.language, profile?.preferences.romanizedTeluguCaptions, task, updateProfile]
   );
 
   const { status: wakeStatus, lastHeard } = useWakeWordListener({
@@ -804,7 +842,9 @@ export default function StudyRoomPage() {
                   size="sm"
                   variant="secondary"
                   onClick={() => {
+                    fullscreenExitAlertRef.current = false;
                     setFullscreenExitAlert(false);
+                    speechQueue.interrupt();
                     dispatch({ type: 'MANUAL_PAUSE', payload: { nowMs: Date.now() } });
                   }}
                 >

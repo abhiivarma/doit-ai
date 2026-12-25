@@ -14,11 +14,12 @@ export async function callSarvamChat(params: {
   userPrompt: string;
   maxTokens?: number;
   temperature?: number;
+  reasoningEffort?: 'none' | 'low' | 'medium' | 'high';
   timeoutMs?: number;
   requestId: string;
 }): Promise<SarvamChatResult> {
-  // sarvam-105b is a reasoning model; ensure generous token headroom so reasoning_content completes and populates message.content
-  const maxTokens = Math.max(3600, Math.min(5400, (params.maxTokens ?? 1400) + 2600));
+  // sarvam-105b is a flagship 105B reasoning model; keep generous token headroom for deep reasoning + formal academic output
+  const maxTokens = Math.max(4096, Math.min(6400, (params.maxTokens ?? 1600) + 3000));
   const est = budgetGuard.estimateUpperBoundInr('chat', {
     inputChars: params.systemPrompt.length + params.userPrompt.length,
     maxOutputTokens: maxTokens,
@@ -41,13 +42,13 @@ export async function callSarvamChat(params: {
       },
       body: JSON.stringify({
         model,
-        reasoning_effort: 'low',
+        reasoning_effort: params.reasoningEffort ?? 'medium',
         messages: [
           { role: 'system', content: params.systemPrompt },
           { role: 'user', content: params.userPrompt },
         ],
         max_tokens: maxTokens,
-        temperature: params.temperature ?? 0.25,
+        temperature: params.temperature ?? 0.3,
       }),
       signal: AbortSignal.timeout(params.timeoutMs ?? 28_000),
     });
@@ -195,7 +196,8 @@ export async function callSarvamTts(params: {
         language_code: params.languageCode,
         model: ttsModel,
         speaker: ttsSpeaker,
-        pace: params.pace ?? 1.0,
+        pace: params.pace ?? 0.95,
+        temperature: 0.55,
         speech_sample_rate: 24000,
         enable_preprocessing: true,
       }),

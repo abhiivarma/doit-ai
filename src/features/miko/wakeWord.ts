@@ -59,21 +59,21 @@ export function detectConversationalCheck(
   if (/\b(can you hear me|do you hear me|are you hearing me|can u hear me|you hear me|mic check|testing mic|are you listening)\b/i.test(clean)) {
     return {
       matched: true,
-      replyText: `Yes, I am hearing you loud and clear! Go ahead and tell me your doubt or what we're studying.`,
+      replyText: `Yes, I am hearing you loud and clear. Kindly proceed with your question or share the topic you are studying.`,
     };
   }
 
   if (/\b(can you see me|do you see me|are you seeing me)\b/i.test(clean)) {
     return {
       matched: true,
-      replyText: `Yes, I can see you right here! Stay focused on your study block.`,
+      replyText: `Yes, I can observe your presence clearly. Kindly maintain your focus on your study session.`,
     };
   }
 
   if (new RegExp(`^(?:hey|hi|hello)\\s+${agentName.replace(/[.*+?^${}()|[\\]\\\\]/g, '\\$&')}[!.,?\\s]*$`, 'i').test(clean)) {
     return {
       matched: true,
-      replyText: `Yes, I am listening! Ask your question or let's review together.`,
+      replyText: `Good day. I am listening attentively. Kindly state your question or request.`,
     };
   }
 

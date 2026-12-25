@@ -62,8 +62,9 @@ export async function POST(req: Request) {
           ...(safeHistory.length > 0 ? { conversationHistory: safeHistory } : {}),
           chunks: safeChunks,
         }),
-        maxTokens: callMode ? 650 : 750,
-        timeoutMs: 18_000,
+        maxTokens: callMode ? 800 : 950,
+        reasoningEffort: callMode ? 'low' : 'medium',
+        timeoutMs: 25_000,
         requestId,
       });
 

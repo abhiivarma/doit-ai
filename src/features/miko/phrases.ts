@@ -12,24 +12,24 @@ export function getMikoGreeting(ctx: MikoPhraseContext): {
   romanizedCaption?: string;
 } {
   const name = ctx.displayName?.trim();
-  const hi = name ? `Hey ${name}! ` : '';
+  const formalPrefix = name ? `Good day, ${name}. ` : 'Good day. ';
   if (ctx.language === 'te-IN') {
     return {
-      text: `${hi}ఈ ఒక్క ప్రశ్నను పూర్తి చేద్దాం.`,
-      romanizedCaption: `${hi}Ee okka prashnanu poorthi cheddam.`,
+      text: `${formalPrefix}దయచేసి ఈ ప్రశ్నతో మన అధ్యయనాన్ని ప్రశాంతంగా ప్రారంభిద్దాం.`,
+      romanizedCaption: `${formalPrefix}Dayachesi ee prashnatho mana adhyayananni prashantanga prarambhiddam.`,
     };
   }
   if (ctx.language === 'mixed-te-en') {
     return {
-      text: `${hi}Let's finish just this question — ఒక చిన్న step చాలు!`,
-      romanizedCaption: `${hi}Let's finish just this question — oka chinna step chalu!`,
+      text: `${formalPrefix}Please focus calmly — ఈ ఒక్క concept పూర్తి చేద్దాం.`,
+      romanizedCaption: `${formalPrefix}Please focus calmly — ee okka concept poorthi cheddam.`,
     };
   }
   return {
     text:
       ctx.coachingTone === 'energetic'
-        ? `${hi}Let's crush just this one block together!`
-        : `${hi}Let's finish just this question.`,
+        ? `${formalPrefix}Let us focus diligently and complete this study block cleanly.`
+        : `${formalPrefix}Let us proceed calmly with this study objective.`,
   };
 }
 
@@ -38,16 +38,16 @@ export function getMikoAwayPrompt(ctx: MikoPhraseContext): {
   romanizedCaption?: string;
 } {
   const name = ctx.displayName?.trim();
-  const prefix = name ? `${name}, ` : 'Hey! ';
+  const prefix = name ? `${name}, ` : '';
   if (ctx.language === 'te-IN') {
     return {
-      text: `${prefix}కెమెరా ముందు నుండి ఎక్కడికి వెళ్ళావ్? వెంటనే డెస్క్ దగ్గరికి రా!`,
-      romanizedCaption: `${prefix}Camera mundu nundi ekkadiki vellav? Ventane desk daggariki raa!`,
+      text: `${prefix}మీరు కెమెరా ముందు నుండి వెళ్ళినట్లు కనిపిస్తోంది. దయచేసి వెంటనే మీ అధ్యయన స్థలానికి తిరిగి రండి.`,
+      romanizedCaption: `${prefix}Meeru camera mundu nundi vellinatlu kanipistondi. Dayachesi ventane mee study desk ki tirigi randi.`,
     };
   }
   return {
-    text: `${prefix}Where did you go? You stepped away from the camera — get back to your desk!`,
-    romanizedCaption: `${prefix}ekkadiki vellav? Come right back to your study desk!`,
+    text: `${prefix}Come on, come on! It appears you have stepped away from your workstation. Kindly return to your desk immediately.`,
+    romanizedCaption: `${prefix}Dayachesi ventane mee study desk ki tirigi randi!`,
   };
 }
 
@@ -59,12 +59,35 @@ export function getMikoStrictExitPrompt(ctx: MikoPhraseContext): {
   const prefix = name ? `${name}, ` : '';
   if (ctx.language === 'te-IN') {
     return {
-      text: `${prefix}కమ్ ఆన్, కమ్ ఆన్! ఫుల్ స్క్రీన్ నుండి ఎందుకు బయటకు వచ్చావ్? వెంటనే ఫోకస్ మోడ్‌కి తిరిగి రా!`,
-      romanizedCaption: `${prefix}Come on, come on! Full screen nundi enduku bayataku vachav? Focus mode ki tirigi raa!`,
+      text: `${prefix}కమ్ ఆన్, కమ్ ఆన్! మీరు ఫుల్ స్క్రీన్ మోడ్ నుండి బయటకు వచ్చారు. దయచేసి వెంటనే ఫుల్ స్క్రీన్ ఫోకస్ మోడ్‌కు తిరిగి రండి.`,
+      romanizedCaption: `${prefix}Come on, come on! Meeru fullscreen mode nundi bayataku vacharu. Dayachesi ventane focus mode ki tirigi randi.`,
     };
   }
   return {
-    text: `${prefix}Come on, come on! You exited fullscreen! Return to fullscreen focus right now and finish your block!`,
+    text: `${prefix}Come on, come on! You have exited fullscreen mode. Kindly return to fullscreen focus immediately and resume your study block.`,
+  };
+}
+
+export function getMikoFullscreenReturnPrompt(ctx: MikoPhraseContext): {
+  text: string;
+  romanizedCaption?: string;
+} {
+  const name = ctx.displayName?.trim();
+  const formalAddr = name ? `, ${name}` : '';
+  if (ctx.language === 'te-IN') {
+    return {
+      text: `ఫుల్ స్క్రీన్ ఫోకస్ మోడ్‌కు తిరిగి వచ్చినందుకు ధన్యవాదాలు${formalAddr}. దయచేసి మీ అధ్యయనాన్ని శ్రద్ధగా కొనసాగించండి.`,
+      romanizedCaption: `Fullscreen focus mode ki tirigi vachinanduku dhanyavadalu${formalAddr}. Dayachesi mee adhyayananni shraddhaga konasaginchandi.`,
+    };
+  }
+  if (ctx.language === 'mixed-te-en') {
+    return {
+      text: `Thank you for returning to fullscreen focus${formalAddr}. మీ ఏకాగ్రత అభినందనీయం — please proceed with your studies.`,
+      romanizedCaption: `Thank you for returning to fullscreen focus${formalAddr}. Mee ekagrata abhinandaneeyam — please proceed with your studies.`,
+    };
+  }
+  return {
+    text: `Thank you for your return to fullscreen focus${formalAddr}. Your commitment is sincerely appreciated; please resume your studies calmly.`,
   };
 }
 
@@ -72,14 +95,14 @@ export function getMikoWakeAckPrompt(ctx: MikoPhraseContext & { agreed?: boolean
   text: string;
 } {
   const name = ctx.displayName?.trim();
-  const hi = name ? `${name}, ` : '';
+  const hi = name ? `, ${name}` : '';
   if (ctx.agreed) {
     return {
-      text: `Yes ${hi}I completely agree with you! Go ahead, what's next?`,
+      text: `Certainly${hi}. I concur completely. Kindly proceed with your next point.`,
     };
   }
   return {
-    text: `Hey ${hi}I'm listening! Ask me anything or tell me what we're studying.`,
+    text: `Yes${hi}, I am listening attentively. Kindly state your question or topic.`,
   };
 }
 
@@ -87,15 +110,15 @@ export function getMikoMasteredLine(ctx: MikoPhraseContext): {
   text: string;
   romanizedCaption?: string;
 } {
-  const next = ctx.nextTaskTitle ? ` Next up: ${ctx.nextTaskTitle}.` : '';
+  const next = ctx.nextTaskTitle ? ` Our next objective is ${ctx.nextTaskTitle}.` : '';
   if (ctx.language === 'te-IN') {
     return {
-      text: `బాగా చేశారు!${next}`,
-      romanizedCaption: `Baga chesaru!${next}`,
+      text: `అద్భుతంగా పూర్తి చేశారు.${next}`,
+      romanizedCaption: `Adbhutanga poorthi chesaru.${next}`,
     };
   }
   return {
-    text: `Nice work!${next}`,
+    text: `Well done. You have demonstrated strong mastery.${next}`,
   };
 }
 

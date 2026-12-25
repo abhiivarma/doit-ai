@@ -186,6 +186,11 @@ class MikoSpeechCoordinator {
     }
   }
 
+  /** Immediately halts active TTS fetches, WebAudio nodes, HTMLAudio, and browser speech synthesis. */
+  public interrupt(): void {
+    this.stopAll(true);
+  }
+
   public stopAll(bumpEpoch = true): void {
     if (bumpEpoch) {
       this.speakEpoch += 1;
