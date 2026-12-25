@@ -21,10 +21,12 @@ import {
   Clock,
 } from 'lucide-react';
 import { useApp } from '@/components/providers/AppProvider';
+import { useSmoothScroll } from '@/components/providers/SmoothScrollProvider';
 import { db, seedChemistryDemo, seedPythonTemplate } from '@/lib/local/db';
 import { sfx } from '@/features/miko/sfx';
 import { Button } from '@/components/ui/Button';
 import { Dialog } from '@/components/ui/Dialog';
+import { ScrollReveal } from '@/components/ui/ScrollReveal';
 import { StaticMiko } from '@/components/miko/StaticMiko';
 import { SprintDock } from '@/components/study/SprintDock';
 import {
@@ -89,6 +91,7 @@ const HERO_MODES: Array<{
 export default function WelcomePage() {
   const router = useRouter();
   const { profile, capabilities, pushToast } = useApp();
+  const { scrollTo } = useSmoothScroll();
   const [resumableTaskId, setResumableTaskId] = useState<string | null>(null);
   const [resumableTitle, setResumableTitle] = useState<string | null>(null);
   const [authDialogOpen, setAuthDialogOpen] = useState(false);
@@ -226,8 +229,7 @@ export default function WelcomePage() {
       }
       return { ...prev, runState: 'running' };
     });
-    const dockEl = document.getElementById('study-dock');
-    dockEl?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+    scrollTo('#study-dock', { offset: -76 });
   };
 
   const handleDockStart = () => {
@@ -478,7 +480,7 @@ export default function WelcomePage() {
               <span>Stop planning, start doing • Auto-paired breaks</span>
             </div>
 
-            <div className="space-y-3">
+            <div className="space-y-3 hero-parallax-subtle">
               <h1 className="font-heading text-4xl sm:text-5xl lg:text-[54px] font-semibold tracking-[-0.035em] text-[#F7F8F8] leading-[1.04]">
                 What will you <span className="text-[#3FB950]">finish today?</span>
               </h1>
@@ -705,7 +707,7 @@ export default function WelcomePage() {
           </div>
 
           {/* Right Stage: Floating 3D MIKO + Crisp Live Workspace Telemetry */}
-          <div className="relative flex flex-col items-center justify-center">
+          <div className="relative flex flex-col items-center justify-center miko-scroll-anchor">
             <div
               aria-hidden
               className="pointer-events-none absolute top-4 w-64 h-64 rounded-full blur-3xl opacity-30"
@@ -770,94 +772,104 @@ export default function WelcomePage() {
         </section>
 
         {/* Live Study Block Dock */}
-        <SprintDock
-          sprint={sprint}
-          onStart={handleDockStart}
-          onPause={handleDockPause}
-          onAddFive={handleDockAddFive}
-          onSkipBreak={handleDockSkipBreak}
-          onDone={handleDockDone}
-          onToggleAutoBreak={() =>
-            setSprint((prev) => ({ ...prev, autoStartBreak: !prev.autoStartBreak }))
-          }
-          onMicroGoalChange={(value) => setSprint((prev) => ({ ...prev, microGoal: value }))}
-          onStartNextBlock={handleStartNextBlock}
-          onResetDemo={handleResetDemo}
-        />
+        <ScrollReveal>
+          <SprintDock
+            sprint={sprint}
+            onStart={handleDockStart}
+            onPause={handleDockPause}
+            onAddFive={handleDockAddFive}
+            onSkipBreak={handleDockSkipBreak}
+            onDone={handleDockDone}
+            onToggleAutoBreak={() =>
+              setSprint((prev) => ({ ...prev, autoStartBreak: !prev.autoStartBreak }))
+            }
+            onMicroGoalChange={(value) => setSprint((prev) => ({ ...prev, microGoal: value }))}
+            onStartNextBlock={handleStartNextBlock}
+            onResetDemo={handleResetDemo}
+          />
+        </ScrollReveal>
 
         {/* Bottom 4-Module Interactive Bento Strip */}
         <section className="grid sm:grid-cols-2 lg:grid-cols-4 gap-3.5">
-          <Link
-            href="/plan"
-            className="group rounded-[12px] bg-[#0D1117] border border-[#30363D] hover:border-[#3FB950]/55 p-4 space-y-2.5 transition"
-          >
-            <div className="flex items-center justify-between">
-              <div className="w-8 h-8 rounded-[8px] bg-[#238636]/15 border border-[#3FB950]/30 flex items-center justify-center text-[#3FB950]">
-                <CalendarClock className="w-4 h-4" />
+          <ScrollReveal delay={0} className="h-full">
+            <Link
+              href="/plan"
+              className="group block h-full rounded-[12px] bg-[#0D1117] border border-[#30363D] hover:border-[#3FB950]/55 p-4 space-y-2.5 transition"
+            >
+              <div className="flex items-center justify-between">
+                <div className="w-8 h-8 rounded-[8px] bg-[#238636]/15 border border-[#3FB950]/30 flex items-center justify-center text-[#3FB950]">
+                  <CalendarClock className="w-4 h-4" />
+                </div>
+                <ArrowRight className="w-3.5 h-3.5 text-[#62666D] group-hover:text-[#3FB950] transition" />
               </div>
-              <ArrowRight className="w-3.5 h-3.5 text-[#62666D] group-hover:text-[#3FB950] transition" />
-            </div>
-            <h2 className="font-heading text-sm font-semibold text-[#F0F6FC]">
-              1. Video &amp; Syllabus → Timetable
-            </h2>
-            <p className="text-xs text-[#9198A1] leading-relaxed">
-              Upload lectures, images, or PDFs to separate questions automatically and generate a dated exam countdown plan.
-            </p>
-          </Link>
+              <h2 className="font-heading text-sm font-semibold text-[#F0F6FC]">
+                1. Video &amp; Syllabus → Timetable
+              </h2>
+              <p className="text-xs text-[#9198A1] leading-relaxed">
+                Upload lectures, images, or PDFs to separate questions automatically and generate a dated exam countdown plan.
+              </p>
+            </Link>
+          </ScrollReveal>
 
-          <Link
-            href="/study/task-ck-02"
-            className="group rounded-[12px] bg-[#0D1117] border border-[#30363D] hover:border-[#8DD6FF]/55 p-4 space-y-2.5 transition"
-          >
-            <div className="flex items-center justify-between">
-              <div className="w-8 h-8 rounded-[8px] bg-[#58A6FF]/15 border border-[#58A6FF]/30 flex items-center justify-center text-[#8DD6FF]">
-                <ShieldCheck className="w-4 h-4" />
+          <ScrollReveal delay={60} className="h-full">
+            <Link
+              href="/study/task-ck-02"
+              className="group block h-full rounded-[12px] bg-[#0D1117] border border-[#30363D] hover:border-[#8DD6FF]/55 p-4 space-y-2.5 transition"
+            >
+              <div className="flex items-center justify-between">
+                <div className="w-8 h-8 rounded-[8px] bg-[#58A6FF]/15 border border-[#58A6FF]/30 flex items-center justify-center text-[#8DD6FF]">
+                  <ShieldCheck className="w-4 h-4" />
+                </div>
+                <ArrowRight className="w-3.5 h-3.5 text-[#62666D] group-hover:text-[#8DD6FF] transition" />
               </div>
-              <ArrowRight className="w-3.5 h-3.5 text-[#62666D] group-hover:text-[#8DD6FF] transition" />
-            </div>
-            <h2 className="font-heading text-sm font-semibold text-[#F0F6FC]">
-              2. Presence &amp; Voice Focus
-            </h2>
-            <p className="text-xs text-[#9198A1] leading-relaxed">
-              On-device MediaPipe book vs. away detection, 3s/8s away shout alerts, SFX chimes, and white KaTeX whiteboard.
-            </p>
-          </Link>
+              <h2 className="font-heading text-sm font-semibold text-[#F0F6FC]">
+                2. Presence &amp; Voice Focus
+              </h2>
+              <p className="text-xs text-[#9198A1] leading-relaxed">
+                On-device MediaPipe book vs. away detection, 3s/8s away shout alerts, SFX chimes, and white KaTeX whiteboard.
+              </p>
+            </Link>
+          </ScrollReveal>
 
-          <Link
-            href="/rooms"
-            className="group rounded-[12px] bg-[#0D1117] border border-[#30363D] hover:border-[#5E6AD2]/65 p-4 space-y-2.5 transition"
-          >
-            <div className="flex items-center justify-between">
-              <div className="w-8 h-8 rounded-[8px] bg-[#5E6AD2]/20 border border-[#5E6AD2]/40 flex items-center justify-center text-[#9AA5FF]">
-                <Video className="w-4 h-4" />
+          <ScrollReveal delay={120} className="h-full">
+            <Link
+              href="/rooms"
+              className="group block h-full rounded-[12px] bg-[#0D1117] border border-[#30363D] hover:border-[#5E6AD2]/65 p-4 space-y-2.5 transition"
+            >
+              <div className="flex items-center justify-between">
+                <div className="w-8 h-8 rounded-[8px] bg-[#5E6AD2]/20 border border-[#5E6AD2]/40 flex items-center justify-center text-[#9AA5FF]">
+                  <Video className="w-4 h-4" />
+                </div>
+                <ArrowRight className="w-3.5 h-3.5 text-[#62666D] group-hover:text-[#9AA5FF] transition" />
               </div>
-              <ArrowRight className="w-3.5 h-3.5 text-[#62666D] group-hover:text-[#9AA5FF] transition" />
-            </div>
-            <h2 className="font-heading text-sm font-semibold text-[#F0F6FC]">
-              3. Discord Cams &amp; AI Co-Host
-            </h2>
-            <p className="text-xs text-[#9198A1] leading-relaxed">
-              Live peer video/audio stage, synced sprints, shared exam schedule, and MIKO listening &amp; quizzing live.
-            </p>
-          </Link>
+              <h2 className="font-heading text-sm font-semibold text-[#F0F6FC]">
+                3. Discord Cams &amp; AI Co-Host
+              </h2>
+              <p className="text-xs text-[#9198A1] leading-relaxed">
+                Live peer video/audio stage, synced sprints, shared exam schedule, and MIKO listening &amp; quizzing live.
+              </p>
+            </Link>
+          </ScrollReveal>
 
-          <Link
-            href="/rewards"
-            className="group rounded-[12px] bg-[#0D1117] border border-[#30363D] hover:border-[#E3B341]/55 p-4 space-y-2.5 transition"
-          >
-            <div className="flex items-center justify-between">
-              <div className="w-8 h-8 rounded-[8px] bg-[#E3B341]/15 border border-[#E3B341]/30 flex items-center justify-center text-[#E3B341]">
-                <Trophy className="w-4 h-4" />
+          <ScrollReveal delay={180} className="h-full">
+            <Link
+              href="/rewards"
+              className="group block h-full rounded-[12px] bg-[#0D1117] border border-[#30363D] hover:border-[#E3B341]/55 p-4 space-y-2.5 transition"
+            >
+              <div className="flex items-center justify-between">
+                <div className="w-8 h-8 rounded-[8px] bg-[#E3B341]/15 border border-[#E3B341]/30 flex items-center justify-center text-[#E3B341]">
+                  <Trophy className="w-4 h-4" />
+                </div>
+                <ArrowRight className="w-3.5 h-3.5 text-[#62666D] group-hover:text-[#E3B341] transition" />
               </div>
-              <ArrowRight className="w-3.5 h-3.5 text-[#62666D] group-hover:text-[#E3B341] transition" />
-            </div>
-            <h2 className="font-heading text-sm font-semibold text-[#F0F6FC]">
-              4. Verified Recall &amp; Armory
-            </h2>
-            <p className="text-xs text-[#9198A1] leading-relaxed">
-              Oral &amp; typed checks graded against exact page citations, +1d/+3d/+7d reviews, coins, and custom MIKO skins.
-            </p>
-          </Link>
+              <h2 className="font-heading text-sm font-semibold text-[#F0F6FC]">
+                4. Verified Recall &amp; Armory
+              </h2>
+              <p className="text-xs text-[#9198A1] leading-relaxed">
+                Oral &amp; typed checks graded against exact page citations, +1d/+3d/+7d reviews, coins, and custom MIKO skins.
+              </p>
+            </Link>
+          </ScrollReveal>
         </section>
       </main>
 
