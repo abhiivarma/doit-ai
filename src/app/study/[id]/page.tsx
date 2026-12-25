@@ -102,6 +102,7 @@ export default function StudyRoomPage() {
   const tabIdRef = useRef<string>(createTabId());
   const sessionIdRef = useRef<string>(createId('sess'));
   const lastAwayAlertAtRef = useRef<number>(0);
+  const awayShoutActiveRef = useRef<boolean>(false);
   const cameraUserOffRef = useRef<boolean>(false);
   const enteredFullscreenRef = useRef<boolean>(false);
   const fullscreenExitAlertRef = useRef<boolean>(false);
@@ -485,6 +486,7 @@ export default function StudyRoomPage() {
         // Shout at 3s absence and continuously repeat every 8s while nobody is in front of camera
         if (now - lastAwayAlertAtRef.current >= 8_000) {
           lastAwayAlertAtRef.current = now;
+          awayShoutActiveRef.current = true;
           sfx.play('shout');
           const prompt = getMikoAwayPrompt({
             displayName: profile?.displayName,
@@ -504,10 +506,36 @@ export default function StudyRoomPage() {
               description: 'Click Unmute MIKO in the top bar so you can hear away alerts.',
               variant: 'warning',
             });
+          } else {
+            pushToast({
+              title: 'Come on! Nobody detected at desk',
+              description: prompt.text,
+              variant: 'warning',
+            });
           }
         }
       } else if (sig.observation !== 'away') {
         lastAwayAlertAtRef.current = 0;
+        if (awayShoutActiveRef.current && sig.observation !== 'camera_off') {
+          awayShoutActiveRef.current = false;
+          speechQueue.interrupt();
+          const returnLine = getMikoFullscreenReturnPrompt({
+            displayName: profile?.displayName,
+            language: profile?.language ?? 'en-IN',
+            coachingTone: profile?.preferences.coachingTone ?? 'gentle',
+            context: 'desk',
+          });
+          speechQueue.speak({
+            id: `desk-return-${Date.now()}`,
+            priority: 2,
+            text: returnLine.text,
+            romanizedCaption: returnLine.romanizedCaption,
+            language: profile?.language ?? 'en-IN',
+          });
+        } else if (sig.observation === 'camera_off' && awayShoutActiveRef.current) {
+          awayShoutActiveRef.current = false;
+          speechQueue.interrupt();
+        }
       }
     },
     [

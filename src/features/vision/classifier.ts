@@ -32,7 +32,8 @@ export class TemporalVisionClassifier {
     const cutoff = signal.timestampMs - this.maxWindowMs;
     this.window = this.window.filter((s) => s.timestampMs >= cutoff);
 
-    if (this.lastPresentAtMs === null) {
+    if (this.lastPresentAtMs === null || this.lastPresentAtMs > signal.timestampMs + 5000) {
+      // Self-heal clock origin mismatch (e.g. if reset used Epoch ms while frames use performance.now)
       this.lastPresentAtMs = signal.timestampMs;
     }
 

@@ -104,7 +104,7 @@ export function PresenceCameraPanel({
       setCurrentObs('screen_likely');
       setStatusNote('Live local camera active. Loading on-device MediaPipe face/book check...');
 
-      classifierRef.current.reset(Date.now());
+      classifierRef.current.reset(performance.now());
       const runtime = await createLocalVisionRuntime();
       if (cancelled) {
         runtime.dispose();

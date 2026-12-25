@@ -68,26 +68,36 @@ export function getMikoStrictExitPrompt(ctx: MikoPhraseContext): {
   };
 }
 
-export function getMikoFullscreenReturnPrompt(ctx: MikoPhraseContext): {
+export function getMikoFullscreenReturnPrompt(
+  ctx: MikoPhraseContext & { context?: 'fullscreen' | 'desk' }
+): {
   text: string;
   romanizedCaption?: string;
 } {
   const name = ctx.displayName?.trim();
   const formalAddr = name ? `, ${name}` : '';
+  const isDesk = ctx.context === 'desk';
   if (ctx.language === 'te-IN') {
-    return {
-      text: `ఫుల్ స్క్రీన్ ఫోకస్ మోడ్‌కు తిరిగి వచ్చినందుకు ధన్యవాదాలు${formalAddr}. దయచేసి మీ అధ్యయనాన్ని శ్రద్ధగా కొనసాగించండి.`,
-      romanizedCaption: `Fullscreen focus mode ki tirigi vachinanduku dhanyavadalu${formalAddr}. Dayachesi mee adhyayananni shraddhaga konasaginchandi.`,
-    };
+    return isDesk
+      ? {
+          text: `మీ అధ్యయన స్థలానికి తిరిగి వచ్చినందుకు ధన్యవాదాలు${formalAddr}. దయచేసి మీ అధ్యయనాన్ని శ్రద్ధగా కొనసాగించండి.`,
+          romanizedCaption: `Mee study desk ki tirigi vachinanduku dhanyavadalu${formalAddr}. Dayachesi mee adhyayananni shraddhaga konasaginchandi.`,
+        }
+      : {
+          text: `ఫుల్ స్క్రీన్ ఫోకస్ మోడ్‌కు తిరిగి వచ్చినందుకు ధన్యవాదాలు${formalAddr}. దయచేసి మీ అధ్యయనాన్ని శ్రద్ధగా కొనసాగించండి.`,
+          romanizedCaption: `Fullscreen focus mode ki tirigi vachinanduku dhanyavadalu${formalAddr}. Dayachesi mee adhyayananni shraddhaga konasaginchandi.`,
+        };
   }
   if (ctx.language === 'mixed-te-en') {
     return {
-      text: `Thank you for returning to fullscreen focus${formalAddr}. మీ ఏకాగ్రత అభినందనీయం — please proceed with your studies.`,
-      romanizedCaption: `Thank you for returning to fullscreen focus${formalAddr}. Mee ekagrata abhinandaneeyam — please proceed with your studies.`,
+      text: `Thank you for returning to ${isDesk ? 'your study desk' : 'fullscreen focus'}${formalAddr}. మీ ఏకాగ్రత అభినందనీయం — please proceed with your studies.`,
+      romanizedCaption: `Thank you for returning to ${isDesk ? 'your study desk' : 'fullscreen focus'}${formalAddr}. Mee ekagrata abhinandaneeyam — please proceed with your studies.`,
     };
   }
   return {
-    text: `Thank you for your return to fullscreen focus${formalAddr}. Your commitment is sincerely appreciated; please resume your studies calmly.`,
+    text: isDesk
+      ? `Thank you for your return to your study desk${formalAddr}. Your diligence is sincerely appreciated; please resume your studies calmly.`
+      : `Thank you for your return to fullscreen focus${formalAddr}. Your commitment is sincerely appreciated; please resume your studies calmly.`,
   };
 }
 

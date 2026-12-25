@@ -104,4 +104,30 @@ describe('Local Vision Classifier & Presence State Transitions', () => {
   it('safely estimates bounded pose from sparse landmarks', () => {
     expect(estimatePoseFromLandmarks([])).toEqual({ pitchDeg: 0, yawDeg: 0 });
   });
+
+  it('computes absenceDurationSec accurately even if reset used epoch ms while frames use performance.now', () => {
+    const classifier = new TemporalVisionClassifier();
+    classifier.reset(Date.now()); // Epoch ms mismatch simulation
+
+    let decision = classifier.push({
+      timestampMs: 1000,
+      faceDetected: false,
+      headPitchDeg: 0,
+      headYawDeg: 0,
+      detectedObjects: [],
+      detectorHealthy: true,
+    });
+    for (let t = 1500; t <= 4500; t += 500) {
+      decision = classifier.push({
+        timestampMs: t,
+        faceDetected: false,
+        headPitchDeg: 0,
+        headYawDeg: 0,
+        detectedObjects: [],
+        detectorHealthy: true,
+      });
+    }
+    expect(decision.observation).toBe('away');
+    expect(decision.absenceDurationSec).toBeGreaterThanOrEqual(3);
+  });
 });
