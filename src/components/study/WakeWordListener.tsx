@@ -1,7 +1,7 @@
 'use client';
 
 import { useEffect, useRef, useState } from 'react';
-import { detectWakePhrase } from '@/features/miko/wakeWord';
+import { detectConversationalCheck, detectWakePhrase } from '@/features/miko/wakeWord';
 
 interface SpeechRecEvent {
   resultIndex: number;
@@ -118,6 +118,19 @@ export function useWakeWordListener({
             }
 
             if (now < cooldownUntilRef.current) continue;
+
+            const hearingCheck = detectConversationalCheck(transcript, mikoNameRef.current);
+            if (hearingCheck.matched && res.isFinal) {
+              cooldownUntilRef.current = now + 2600;
+              awaitingQuestionUntilRef.current = now + 9000;
+              setStatus('awaiting_question');
+              onWakeRef.current({
+                trailingQuery: transcript,
+                isAgreementCheck: false,
+                rawHeard: transcript,
+              });
+              return;
+            }
 
             const wake = detectWakePhrase(transcript, mikoNameRef.current);
             if (wake.matched) {

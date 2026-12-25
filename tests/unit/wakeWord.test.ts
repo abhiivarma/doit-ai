@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { detectWakePhrase } from '@/features/miko/wakeWord';
+import { detectConversationalCheck, detectWakePhrase } from '@/features/miko/wakeWord';
 
 describe('Wake-word & agreement detection', () => {
   it('matches "hey miko" and double call "hey hey miko"', () => {
@@ -27,5 +27,11 @@ describe('Wake-word & agreement detection', () => {
   it('ignores ordinary unrelated speech', () => {
     const res = detectWakePhrase('first order kinetics depends on concentration', 'MIKO');
     expect(res.matched).toBe(false);
+  });
+
+  it('responds naturally to conversational hearing checks like "Can you hear me?"', () => {
+    const check = detectConversationalCheck('can you hear me', 'MIKO');
+    expect(check.matched).toBe(true);
+    expect(check.replyText.toLowerCase()).toContain('hearing you');
   });
 });

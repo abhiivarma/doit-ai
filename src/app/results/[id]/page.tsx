@@ -11,6 +11,7 @@ import { SourceViewer } from '@/components/study/SourceViewer';
 import { useApp } from '@/components/providers/AppProvider';
 import { completeStudyTaskAtomically, db } from '@/lib/local/db';
 import { retrieveGroundedChunks } from '@/features/learning/retrieve';
+import { sfx } from '@/features/miko/sfx';
 import type { AttemptRecord, MaterialChunk, StudyTask } from '@/lib/contracts/entities';
 
 export default function ResultsPage() {
@@ -88,6 +89,7 @@ export default function ResultsPage() {
       await db.attempts.put(updated);
       setAttempt(updated);
       setFollowUpAnswer('');
+      sfx.play(updated.feedback.accuracyPercent >= 90 ? 'reward' : 'chat');
       pushToast({
         title: `Updated score: ${updated.points}/${updated.maxPoints}`,
         variant: updated.feedback.accuracyPercent >= 90 ? 'success' : 'info',
@@ -137,6 +139,7 @@ export default function ResultsPage() {
       });
 
       if (res.xpAwarded > 0) {
+        sfx.play('reward');
         pushToast({
           title: `+${res.xpAwarded} XP Earned!`,
           description: res.unlockedLibrary ? 'Unlocked Level 3 Environment: Modern Library!' : 'Progress saved cleanly.',

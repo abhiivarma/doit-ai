@@ -9,7 +9,11 @@ import { Button } from '@/components/ui/Button';
 import { useApp } from '@/components/providers/AppProvider';
 import { db, GUEST_OWNER_ID, seedChemistryDemo, seedPythonTemplate } from '@/lib/local/db';
 import { extractMaterialLocally } from '@/features/learning/extract';
+import { extractTranscriptFromMediaFile } from '@/features/learning/videoExtract';
 import { chunkExtractedPages } from '@/features/learning/chunk';
+import { buildDatedExamTimetable } from '@/features/learning/planner';
+import type { SeparatedQuestionItem } from '@/features/learning/questionSplit';
+import { sfx } from '@/features/miko/sfx';
 import { createId } from '@/lib/utils';
 import type { Course, StudyTask, Topic } from '@/lib/contracts/entities';
 
@@ -22,6 +26,9 @@ export default function CoursesIndexPage() {
   // Direct Image/Syllabus -> Course Plan Creator
   const [courseTitle, setCourseTitle] = useState('');
   const [dailyMinutes, setDailyMinutes] = useState(60);
+  const [examDate, setExamDate] = useState(() => new Date(Date.now() + 6 * 86_400_000).toISOString().slice(0, 10));
+  const [examTime, setExamTime] = useState('09:00');
+  const [preferredStartTime, setPreferredStartTime] = useState('18:00');
   const [imagePreviewUrl, setImagePreviewUrl] = useState<string | null>(null);
   const [uploadedFileName, setUploadedFileName] = useState<string | null>(null);
   const [syllabusText, setSyllabusText] = useState('');
@@ -56,68 +63,16 @@ export default function CoursesIndexPage() {
     await load();
   };
 
-  const handleSyllabusUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
-    setUploadedFileName(file.name);
-    if (!courseTitle.trim()) {
-      setCourseTitle(file.name.replace(/\.[^.]+$/, '').replace(/[_-]+/g, ' '));
-    }
-
-    if (file.type.startsWith('image/')) {
-      const reader = new FileReader();
-      reader.onload = () => setImagePreviewUrl(typeof reader.result === 'string' ? reader.result : null);
-      reader.readAsDataURL(file);
-    } else {
-      setImagePreviewUrl(null);
-    }
-
-    setExtracting(true);
-    setExtractNote('Reading file locally...');
-    try {
-      const localRes = await extractMaterialLocally(file);
-      if (localRes.ok && localRes.pages.length > 0) {
-        const joined = localRes.pages.map((p) => `[Page ${p.page}]\n${p.text}`).join('\n\n');
-        setSyllabusText(joined);
-        setExtractNote(`Extracted ${localRes.pages.length} page(s) locally. Review & click Create Course Plan.`);
-        return;
-      }
-
-      if (localRes.isImage || file.type === 'application/pdf') {
-        if (capabilities.cloudOcrEnabled && capabilities.liveSarvamReady) {
-          setExtractNote('Scanning image with Sarvam Document AI...');
-          const fd = new FormData();
-          fd.append('file', file);
-          fd.append('confirmCloudOcr', 'true');
-          const ocrRes = await fetch('/api/materials/extract', { method: 'POST', body: fd });
-          const ocrJson = (await ocrRes.json()) as {
-            ok: boolean;
-            data?: { pages: Array<{ page: number; text: string }> };
-            error?: { message: string };
-          };
-          if (ocrJson.ok && ocrJson.data?.pages?.length) {
-            const joined = ocrJson.data.pages.map((p) => p.text).join('\n\n');
-            setSyllabusText(joined);
-            setExtractNote(`Extracted ${ocrJson.data.pages.length} page(s) via Sarvam Vision OCR!`);
-            return;
-          }
-          setExtractNote(ocrJson.error?.message ?? 'Type or paste key chapter headings from your image below.');
-        } else {
-          setExtractNote('Image preview attached! Paste key chapter headings from the image below to build your plan.');
-        }
-      } else {
-        setExtractNote(localRes.reason ?? 'Could not parse file automatically — paste headings below.');
-      }
-    } finally {
-      setExtracting(false);
-    }
-  };
-
-  const handleCreateCourseFromUpload = async (e: React.FormEvent) => {
-    e.preventDefault();
-    const cleanTitle = courseTitle.trim() || 'Uploaded Course Plan';
+  const submitStructuredCourse = async (opts: {
+    cleanTitle: string;
+    rawContent: string;
+    fileName?: string | null;
+    mimeType?: string;
+    isImageUpload?: boolean;
+  }) => {
+    const cleanTitle = opts.cleanTitle.trim() || 'Uploaded Course Plan';
     const rawContent =
-      syllabusText.trim() ||
+      opts.rawContent.trim() ||
       `${cleanTitle}: Chapter 1 Core Foundations. Chapter 2 Key Formulas & Applications. Chapter 3 Problem Practice & Mastery.`;
 
     setBuilding(true);
@@ -135,44 +90,92 @@ export default function CoursesIndexPage() {
         pages: [{ page: 1, text: rawContent }],
       });
 
-      const planRes = await fetch('/api/plan', {
+      let separatedQuestions: SeparatedQuestionItem[] = [];
+      let plannedTasks: Array<{
+        title: string;
+        chapterTitle: string;
+        objective: string;
+        completionEvidence: string;
+        plannedMinutes: number;
+      }> = [];
+
+      const analyzeRes = await fetch('/api/materials/analyze', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          goal: cleanTitle,
-          examDate: null,
+          title: cleanTitle,
+          text: rawContent,
           language: profile?.language ?? 'en-IN',
-          dailyMinutes,
-          chunks: chunks.slice(0, 6).map((c) => ({
-            sourceId: c.sourceCode,
-            page: c.page,
-            title: c.title,
-            excerpt: c.excerpt,
-          })),
         }),
       });
-      const planJson = (await planRes.json()) as {
+      const analyzeJson = (await analyzeRes.json()) as {
         ok: boolean;
         data?: {
-          tasks: Array<{
-            title: string;
-            chapterTitle: string;
-            objective: string;
-            completionEvidence: string;
-            plannedMinutes: number;
-          }>;
+          separatedQuestions?: SeparatedQuestionItem[];
+          tasks?: typeof plannedTasks;
         };
       };
+      if (analyzeJson.ok && analyzeJson.data) {
+        separatedQuestions = analyzeJson.data.separatedQuestions ?? [];
+        plannedTasks = analyzeJson.data.tasks ?? [];
+      }
 
-      const plannedTasks = planJson.data?.tasks ?? [
-        {
-          title: `${cleanTitle} • Overview & Core Concepts`,
-          chapterTitle: cleanTitle,
-          objective: 'Understand core concepts from uploaded material.',
-          completionEvidence: 'Explain concepts accurately in recall check',
-          plannedMinutes: 20,
-        },
-      ];
+      if (plannedTasks.length === 0) {
+        const planRes = await fetch('/api/plan', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            goal: cleanTitle,
+            examDate: examDate ? `${examDate}T${examTime || '09:00'}:00` : null,
+            language: profile?.language ?? 'en-IN',
+            dailyMinutes,
+            chunks: chunks.slice(0, 6).map((c) => ({
+              sourceId: c.sourceCode,
+              page: c.page,
+              title: c.title,
+              excerpt: c.excerpt,
+            })),
+          }),
+        });
+        const planJson = (await planRes.json()) as {
+          ok: boolean;
+          data?: { tasks: typeof plannedTasks };
+        };
+        plannedTasks = planJson.data?.tasks ?? [];
+      }
+
+      if (plannedTasks.length === 0) {
+        plannedTasks = [
+          {
+            title: `${cleanTitle} • Overview & Core Concepts`,
+            chapterTitle: cleanTitle,
+            objective: 'Understand core concepts from uploaded material.',
+            completionEvidence: 'Explain concepts accurately in recall check',
+            plannedMinutes: 20,
+          },
+        ];
+      }
+
+      const examSchedule = buildDatedExamTimetable({
+        courseTitle: cleanTitle,
+        examDate,
+        examTime,
+        dailyStudyMinutes: dailyMinutes,
+        preferredStartTime,
+        tasks: plannedTasks,
+      });
+
+      const slotDueByIndex = new Map<number, string>();
+      let flatIdx = 0;
+      examSchedule.days.forEach((day) => {
+        if (day.isRevisionDay) return;
+        day.slots.forEach((slot) => {
+          if (slot.kind === 'study') {
+            slotDueByIndex.set(flatIdx, `${day.dateIso}T${slot.startTime}:00`);
+            flatIdx += 1;
+          }
+        });
+      });
 
       await db.courses.put({
         id: courseId,
@@ -180,7 +183,7 @@ export default function CoursesIndexPage() {
         title: cleanTitle,
         goal: cleanTitle,
         category: 'custom',
-        deadline: null,
+        deadline: examDate ? `${examDate}T${examTime || '09:00'}:00` : null,
         availability: {
           mon: dailyMinutes,
           tue: dailyMinutes,
@@ -200,9 +203,9 @@ export default function CoursesIndexPage() {
         ownerId: GUEST_OWNER_ID,
         courseId,
         sourceCode,
-        filename: uploadedFileName ?? `${cleanTitle}_syllabus.txt`,
-        mimeType: imagePreviewUrl ? 'image/png' : 'text/plain',
-        extractionState: imagePreviewUrl ? 'cloud_ocr' : 'manual',
+        filename: opts.fileName ?? `${cleanTitle}_syllabus.txt`,
+        mimeType: opts.mimeType || (opts.isImageUpload ? 'image/png' : 'text/plain'),
+        extractionState: opts.isImageUpload ? 'cloud_ocr' : 'manual',
         pageCount: 1,
         createdAt: now,
       });
@@ -237,7 +240,7 @@ export default function CoursesIndexPage() {
           marks: null,
           plannedMinutes: pt.plannedMinutes,
           orderIndex: idx + 1,
-          dueAt: null,
+          dueAt: slotDueByIndex.get(idx) ?? null,
           status: 'pending',
           lockedByUser: false,
           sourceRefs: chunks.slice(0, 2).map((c) => c.id),
@@ -249,15 +252,119 @@ export default function CoursesIndexPage() {
       await db.topics.bulkPut(topicsToPut);
       await db.tasks.bulkPut(tasksToPut);
 
+      sfx.play('timetable');
       pushToast({
         title: `Course "${cleanTitle}" created!`,
-        description: `${tasksToPut.length} study blocks structured and saved.`,
+        description: `${tasksToPut.length} study block(s) & ${separatedQuestions.length} separated question(s) submitted automatically.`,
         variant: 'success',
       });
       router.push(`/plan/${courseId}`);
     } finally {
       setBuilding(false);
     }
+  };
+
+  const handleSyllabusUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    setUploadedFileName(file.name);
+    const derivedTitle = courseTitle.trim() || file.name.replace(/\.[^.]+$/, '').replace(/[_-]+/g, ' ');
+    if (!courseTitle.trim()) {
+      setCourseTitle(derivedTitle);
+    }
+
+    if (file.type.startsWith('image/')) {
+      const reader = new FileReader();
+      reader.onload = () => setImagePreviewUrl(typeof reader.result === 'string' ? reader.result : null);
+      reader.readAsDataURL(file);
+    } else {
+      setImagePreviewUrl(null);
+    }
+
+    setExtracting(true);
+    setExtractNote('Analyzing uploaded media & extracting content...');
+    try {
+      if (file.type.startsWith('video/') || file.type.startsWith('audio/')) {
+        setExtractNote('Decoding video/audio via Sarvam AI, separating questions & auto-submitting...');
+        const mediaRes = await extractTranscriptFromMediaFile(file, {
+          language: profile?.language ?? 'en-IN',
+          cloudOcrEnabled: capabilities.cloudOcrEnabled,
+          liveSarvamReady: capabilities.liveSarvamReady,
+        });
+        if (mediaRes.ok && mediaRes.text.trim()) {
+          setSyllabusText(mediaRes.text);
+          setExtractNote(mediaRes.note);
+          await submitStructuredCourse({
+            cleanTitle: derivedTitle,
+            rawContent: mediaRes.text,
+            fileName: file.name,
+            mimeType: file.type,
+          });
+          return;
+        }
+        setExtractNote(mediaRes.note);
+        return;
+      }
+
+      const localRes = await extractMaterialLocally(file);
+      if (localRes.ok && localRes.pages.length > 0) {
+        const joined = localRes.pages.map((p) => `[Page ${p.page}]\n${p.text}`).join('\n\n');
+        setSyllabusText(joined);
+        setExtractNote(`Extracted ${localRes.pages.length} page(s). Auto-separating questions & submitting...`);
+        await submitStructuredCourse({
+          cleanTitle: derivedTitle,
+          rawContent: joined,
+          fileName: file.name,
+          mimeType: file.type || 'application/pdf',
+        });
+        return;
+      }
+
+      if (localRes.isImage || file.type === 'application/pdf') {
+        if (capabilities.cloudOcrEnabled && capabilities.liveSarvamReady) {
+          setExtractNote('Scanning image with Sarvam Document AI...');
+          const fd = new FormData();
+          fd.append('file', file);
+          fd.append('confirmCloudOcr', 'true');
+          const ocrRes = await fetch('/api/materials/extract', { method: 'POST', body: fd });
+          const ocrJson = (await ocrRes.json()) as {
+            ok: boolean;
+            data?: { pages: Array<{ page: number; text: string }> };
+            error?: { message: string };
+          };
+          if (ocrJson.ok && ocrJson.data?.pages?.length) {
+            const joined = ocrJson.data.pages.map((p) => p.text).join('\n\n');
+            setSyllabusText(joined);
+            setExtractNote(`Scanned ${ocrJson.data.pages.length} page(s) via Sarvam Vision OCR! Auto-submitting...`);
+            await submitStructuredCourse({
+              cleanTitle: derivedTitle,
+              rawContent: joined,
+              fileName: file.name,
+              mimeType: file.type,
+              isImageUpload: true,
+            });
+            return;
+          }
+          setExtractNote(ocrJson.error?.message ?? 'Type or paste key chapter headings from your image below.');
+        } else {
+          setExtractNote('Image preview attached! Paste key chapter headings from the image below to build your plan.');
+        }
+      } else {
+        setExtractNote(localRes.reason ?? 'Could not parse file automatically — paste headings below.');
+      }
+    } finally {
+      setExtracting(false);
+    }
+  };
+
+  const handleCreateCourseFromUpload = async (e: React.FormEvent) => {
+    e.preventDefault();
+    await submitStructuredCourse({
+      cleanTitle: courseTitle.trim() || 'Uploaded Course Plan',
+      rawContent: syllabusText,
+      fileName: uploadedFileName,
+      isImageUpload: Boolean(imagePreviewUrl),
+    });
   };
 
   return (
@@ -301,17 +408,17 @@ export default function CoursesIndexPage() {
 
             <label className="inline-flex items-center gap-2 px-3.5 py-2 rounded-[8px] bg-[#161B22] border border-[#30363D] hover:border-[#8DD6FF] text-xs font-medium text-[#8DD6FF] cursor-pointer transition">
               {extracting ? <Loader2 className="w-4 h-4 animate-spin" /> : <ImagePlus className="w-4 h-4" />}
-              Upload Image / PDF / TXT
+              Upload Video / Image / PDF / TXT (Auto-Analyze)
               <input
                 type="file"
-                accept="image/*,.pdf,.txt,.md"
+                accept="video/*,audio/*,image/*,.pdf,.txt,.md"
                 className="hidden"
                 onChange={handleSyllabusUpload}
               />
             </label>
           </div>
 
-          <div className="grid md:grid-cols-2 gap-4">
+          <div className="grid sm:grid-cols-2 lg:grid-cols-4 gap-4">
             <label className="block text-xs font-medium text-[#F0F6FC]">
               Course Title
               <input
@@ -320,6 +427,34 @@ export default function CoursesIndexPage() {
                 placeholder="e.g., Physics Optics / Organic Chemistry / React Hooks"
                 className="mt-1.5 w-full rounded-[8px] bg-[#08090A] border border-[#30363D] px-3 py-2 text-sm text-[#F0F6FC] placeholder:text-[#62666D]"
               />
+            </label>
+            <label className="block text-xs font-medium text-[#F0F6FC]">
+              Exam Target Date
+              <input
+                type="date"
+                value={examDate}
+                onChange={(e) => setExamDate(e.target.value)}
+                className="mt-1.5 w-full rounded-[8px] bg-[#08090A] border border-[#30363D] px-3 py-2 text-sm text-[#F0F6FC] font-timer"
+              />
+            </label>
+            <label className="block text-xs font-medium text-[#F0F6FC]">
+              Exam Time &amp; Daily Slot
+              <div className="mt-1.5 grid grid-cols-2 gap-2">
+                <input
+                  type="time"
+                  value={examTime}
+                  onChange={(e) => setExamTime(e.target.value)}
+                  title="Exam Start Time"
+                  className="w-full rounded-[8px] bg-[#08090A] border border-[#30363D] px-2.5 py-2 text-sm text-[#F0F6FC] font-timer"
+                />
+                <input
+                  type="time"
+                  value={preferredStartTime}
+                  onChange={(e) => setPreferredStartTime(e.target.value)}
+                  title="Daily Study Start Time"
+                  className="w-full rounded-[8px] bg-[#08090A] border border-[#30363D] px-2.5 py-2 text-sm text-[#F0F6FC] font-timer"
+                />
+              </div>
             </label>
             <label className="block text-xs font-medium text-[#F0F6FC]">
               Daily Study Budget (minutes)

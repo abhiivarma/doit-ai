@@ -1,13 +1,16 @@
 'use client';
 
 import { useCallback, useEffect, useState } from 'react';
-import { Sparkles, Send, BookOpen, Languages, Volume2 } from 'lucide-react';
+import { Sparkles, Send, BookOpen, Languages, Volume2, Mic } from 'lucide-react';
 import { AppShell } from '@/components/ui/AppShell';
 import { Button } from '@/components/ui/Button';
 import { Whiteboard } from '@/components/study/Whiteboard';
 import { SourceViewer } from '@/components/study/SourceViewer';
 import { VoiceRecorder } from '@/components/recall/Recorder';
+import { useWakeWordListener } from '@/components/study/WakeWordListener';
+import { StaticMiko } from '@/components/miko/StaticMiko';
 import { speechQueue } from '@/features/miko/speechQueue';
+import { detectConversationalCheck } from '@/features/miko/wakeWord';
 import { useApp } from '@/components/providers/AppProvider';
 import { db, seedChemistryDemo } from '@/lib/local/db';
 import { retrieveGroundedChunks } from '@/features/learning/retrieve';
@@ -21,6 +24,7 @@ export default function TutorPage() {
   const [question, setQuestion] = useState('Why does doubling initial concentration leave first-order half-life unchanged?');
   const [loading, setLoading] = useState(false);
   const [speaking, setSpeaking] = useState(false);
+  const [handsFreeDiscuss, setHandsFreeDiscuss] = useState(false);
   const [response, setResponse] = useState<{
     mode: string;
     explanation: string;
@@ -56,6 +60,25 @@ export default function TutorPage() {
       if (!q) return;
       if (customQuestion) setQuestion(customQuestion);
 
+      const hearing = detectConversationalCheck(q, profile?.preferences.mikoName ?? 'MIKO');
+      if (hearing.matched) {
+        setResponse({
+          mode: 'live_voice_check',
+          explanation: hearing.replyText,
+          workedExample: '',
+          checkQuestion: 'Ask any topic doubt aloud or type a question below!',
+          citations: [],
+          whiteboardOps: [],
+        });
+        speechQueue.speak({
+          id: `tutor-hear-${Date.now()}`,
+          priority: 2,
+          text: hearing.replyText,
+          language: lang ?? profile?.language ?? 'en-IN',
+        });
+        return;
+      }
+
       setLoading(true);
       try {
         const task = tasks.find((t) => t.id === selectedTaskId);
@@ -83,11 +106,14 @@ export default function TutorPage() {
         };
         if (json.ok && json.data) {
           setResponse(json.data);
-          // MIKO talks aloud automatically with Sarvam Bulbul voice!
+          // MIKO talks aloud automatically with Sarvam Bulbul voice and asks the follow-up check question!
+          const spokenReply = json.data.checkQuestion
+            ? `${json.data.explanation} Quick question for you: ${json.data.checkQuestion}`
+            : json.data.explanation;
           speechQueue.speak({
             id: `tutor-${Date.now()}`,
             priority: 2,
-            text: json.data.explanation,
+            text: spokenReply,
             romanizedCaption: json.data.romanizedCaption,
             language: chosenLang,
           });
@@ -96,24 +122,72 @@ export default function TutorPage() {
         setLoading(false);
       }
     },
-    [chunks, profile?.language, profile?.preferences.romanizedTeluguCaptions, question, selectedTaskId, tasks]
+    [chunks, profile?.language, profile?.preferences.mikoName, profile?.preferences.romanizedTeluguCaptions, question, selectedTaskId, tasks]
   );
+
+  const { status: wakeStatus, lastHeard } = useWakeWordListener({
+    enabled: handsFreeDiscuss,
+    suspended: speaking || loading,
+    mikoName: profile?.preferences.mikoName ?? 'MIKO',
+    language: profile?.language ?? 'en-IN',
+    onWake: ({ trailingQuery, rawHeard }) => {
+      speechQueue.unlockAudio();
+      const q = trailingQuery || rawHeard;
+      if (q && q.split(/\s+/).filter(Boolean).length >= 2) {
+        void askTutor(undefined, q);
+      } else {
+        speechQueue.speak({
+          id: `tutor-ack-${Date.now()}`,
+          priority: 2,
+          text: `Yes ${profile?.displayName || ''}, I'm listening! Ask your question and we will talk through it together.`,
+          language: profile?.language ?? 'en-IN',
+        });
+      }
+    },
+    onUnsupported: () => setHandsFreeDiscuss(false),
+  });
 
   return (
     <AppShell>
       <div className="space-y-6">
         <header className="flex flex-wrap items-center justify-between gap-3">
-          <div>
-            <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#8DD6FF]">
-              <Sparkles className="w-3.5 h-3.5" />
-              Grounded Voice Explanations + White Excalidraw Whiteboard
-            </span>
-            <h1 className="font-heading text-2xl font-bold text-[#F7F8F8] mt-1">
-              MIKO AI Tutor &amp; Teaching Whiteboard
-            </h1>
+          <div className="flex items-center gap-3">
+            <StaticMiko
+              state={speaking ? 'speaking' : loading ? 'thinking' : handsFreeDiscuss || wakeStatus === 'awaiting_question' ? 'listening' : 'idle'}
+              size={64}
+            />
+            <div>
+              <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#8DD6FF]">
+                <Sparkles className="w-3.5 h-3.5" />
+                Grounded Voice Explanations + Interactive Discussion + White Whiteboard
+              </span>
+              <h1 className="font-heading text-2xl font-bold text-[#F7F8F8] mt-1">
+                MIKO AI Tutor &amp; Teaching Whiteboard
+              </h1>
+            </div>
           </div>
 
           <div className="flex flex-wrap items-center gap-2 w-full sm:w-auto">
+            <button
+              type="button"
+              onClick={() => {
+                speechQueue.unlockAudio();
+                setHandsFreeDiscuss((v) => !v);
+              }}
+              className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-[8px] border text-xs font-medium transition ${
+                handsFreeDiscuss
+                  ? 'bg-[#238636]/20 border-[#3FB950]/45 text-[#3FB950]'
+                  : 'bg-[#0F1011] border-[#23252A] text-[#8A8F98] hover:text-[#F7F8F8]'
+              }`}
+            >
+              <Mic className="w-3.5 h-3.5" />
+              {handsFreeDiscuss ? 'AI Discussion Voice: On' : 'Always-On Talk With MIKO'}
+            </button>
+            {handsFreeDiscuss && lastHeard && (
+              <span className="text-[11px] text-[#8DD6FF] truncate max-w-[180px]">
+                &ldquo;{lastHeard}&rdquo;
+              </span>
+            )}
             {speaking && (
               <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-[#238636]/20 border border-[#3FB950]/40 text-xs text-[#3FB950]">
                 <Volume2 className="w-3.5 h-3.5 animate-pulse" />

@@ -5,6 +5,8 @@ export interface RoomMemberView {
   verifiedXp: number;
   rank: number;
   isSelf: boolean;
+  status?: 'studying' | 'ready' | 'idle' | 'away';
+  activeTopic?: string;
 }
 
 /**
@@ -12,7 +14,15 @@ export interface RoomMemberView {
  * Never ranks unverified offline submissions or shares private answers/media.
  */
 export function rankRoomMembers(
-  members: Array<{ id: string; alias: string; ready: boolean; verifiedXp: number; isSelf: boolean }>
+  members: Array<{
+    id: string;
+    alias: string;
+    ready: boolean;
+    verifiedXp: number;
+    isSelf: boolean;
+    status?: 'studying' | 'ready' | 'idle' | 'away';
+    activeTopic?: string;
+  }>
 ): RoomMemberView[] {
   const sorted = [...members].sort((a, b) => b.verifiedXp - a.verifiedXp);
   let lastXp = -1;

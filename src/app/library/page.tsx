@@ -8,6 +8,8 @@ import { SourceViewer } from '@/components/study/SourceViewer';
 import { useApp } from '@/components/providers/AppProvider';
 import { db, GUEST_OWNER_ID, seedChemistryDemo } from '@/lib/local/db';
 import { extractMaterialLocally } from '@/features/learning/extract';
+import { extractTranscriptFromMediaFile } from '@/features/learning/videoExtract';
+import type { SeparatedQuestionItem } from '@/features/learning/questionSplit';
 import { chunkExtractedPages } from '@/features/learning/chunk';
 import { createId } from '@/lib/utils';
 import type { Course, MaterialChunk, StudyMaterial } from '@/lib/contracts/entities';
@@ -56,11 +58,107 @@ export default function LibraryPage() {
     };
   }, []);
 
+  const saveAnalyzedMaterial = async (opts: {
+    file: File;
+    pages: Array<{ page: number; text: string }>;
+    extractionState: StudyMaterial['extractionState'];
+    sourcePrefix: string;
+  }) => {
+    const courseId = courses[0]?.id ?? 'course-ap-chem-demo';
+    const matId = createId('mat');
+    const sourceCode = `${opts.sourcePrefix}-${String(materials.length + 1).padStart(2, '0')}`;
+    const rawText = opts.pages.map((p) => p.text).join('\n\n');
+
+    let separated: SeparatedQuestionItem[] = [];
+    try {
+      const analyzeRes = await fetch('/api/materials/analyze', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          title: opts.file.name.replace(/\.[^.]+$/, ''),
+          text: rawText.slice(0, 8000) || opts.file.name,
+          language: 'en-IN',
+        }),
+      });
+      const analyzeJson = (await analyzeRes.json()) as {
+        ok: boolean;
+        data?: { separatedQuestions?: SeparatedQuestionItem[] };
+      };
+      if (analyzeJson.ok && analyzeJson.data?.separatedQuestions) {
+        separated = analyzeJson.data.separatedQuestions;
+      }
+    } catch {
+      // ignore optional separation failure
+    }
+
+    const pagesToChunk = [...opts.pages];
+    if (separated.length > 0) {
+      pagesToChunk.push({
+        page: opts.pages.length + 1,
+        text: separated.map((q, i) => `Q${i + 1} [${q.topic}]: ${q.question} (Hint: ${q.hint})`).join('\n'),
+      });
+    }
+
+    const newChunks = chunkExtractedPages({
+      ownerId: GUEST_OWNER_ID,
+      materialId: matId,
+      courseId,
+      sourceCode,
+      pages: pagesToChunk,
+    });
+
+    await db.transaction('rw', [db.materials, db.chunks], async () => {
+      await db.materials.put({
+        id: matId,
+        ownerId: GUEST_OWNER_ID,
+        courseId,
+        sourceCode,
+        filename: opts.file.name,
+        mimeType: opts.file.type || 'application/octet-stream',
+        extractionState: opts.extractionState,
+        pageCount: pagesToChunk.length,
+        createdAt: new Date().toISOString(),
+      });
+      await db.chunks.bulkPut(newChunks);
+    });
+
+    pushToast({
+      title: `Added ${opts.file.name} (${sourceCode})`,
+      description:
+        separated.length > 0
+          ? `Analyzed & separated ${separated.length} question(s) + ${newChunks.length} chunk(s) automatically!`
+          : `${newChunks.length} searchable page chunk(s) saved automatically.`,
+      variant: 'success',
+    });
+    await load();
+  };
+
   const handleUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
     setUploadAlert(null);
     setPendingCloudOcrFile(null);
+
+    if (file.type.startsWith('video/') || file.type.startsWith('audio/')) {
+      setUploadAlert('Decoding video/audio & analyzing questions with Sarvam AI...');
+      const mediaRes = await extractTranscriptFromMediaFile(file, {
+        language: 'en-IN',
+        cloudOcrEnabled: capabilities.cloudOcrEnabled,
+        liveSarvamReady: capabilities.liveSarvamReady,
+      });
+      if (mediaRes.ok && mediaRes.text.trim()) {
+        setUploadAlert(null);
+        await saveAnalyzedMaterial({
+          file,
+          pages: [{ page: 1, text: mediaRes.text }],
+          extractionState: 'cloud_ocr',
+          sourcePrefix: 'VID',
+        });
+        return;
+      }
+      setUploadAlert(mediaRes.note);
+      return;
+    }
 
     const res = await extractMaterialLocally(file);
     if (!res.ok) {
@@ -71,38 +169,12 @@ export default function LibraryPage() {
       return;
     }
 
-    const courseId = courses[0]?.id ?? 'course-ap-chem-demo';
-    const matId = createId('mat');
-    const sourceCode = `SRC-${String(materials.length + 1).padStart(2, '0')}`;
-    const newChunks = chunkExtractedPages({
-      ownerId: GUEST_OWNER_ID,
-      materialId: matId,
-      courseId,
-      sourceCode,
+    await saveAnalyzedMaterial({
+      file,
       pages: res.pages.map((p) => ({ page: p.page, text: p.text })),
+      extractionState: res.extractionState,
+      sourcePrefix: 'SRC',
     });
-
-    await db.transaction('rw', [db.materials, db.chunks], async () => {
-      await db.materials.put({
-        id: matId,
-        ownerId: GUEST_OWNER_ID,
-        courseId,
-        sourceCode,
-        filename: file.name,
-        mimeType: file.type || 'application/pdf',
-        extractionState: res.extractionState,
-        pageCount: res.pages.length,
-        createdAt: new Date().toISOString(),
-      });
-      await db.chunks.bulkPut(newChunks);
-    });
-
-    pushToast({
-      title: `Added ${file.name} (${sourceCode})`,
-      description: `${newChunks.length} searchable page chunk(s) extracted locally.`,
-      variant: 'success',
-    });
-    await load();
   };
 
   const handleConfirmedCloudOcr = async () => {
@@ -216,10 +288,10 @@ export default function LibraryPage() {
           </div>
           <label className="inline-flex items-center gap-2 px-4 py-2 rounded-[8px] bg-[#238636] text-white border border-[#3FB950]/45 text-sm font-medium cursor-pointer hover:bg-[#2EA043]">
             <Upload className="w-4 h-4" />
-            Upload Image / PDF / TXT
+            Upload Video / Image / PDF / TXT
             <input
               type="file"
-              accept="image/*,.pdf,.txt,.md"
+              accept="video/*,audio/*,image/*,.pdf,.txt,.md"
               className="hidden"
               onChange={handleUpload}
             />

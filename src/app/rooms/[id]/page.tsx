@@ -1,22 +1,80 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useParams } from 'next/navigation';
 import Link from 'next/link';
-import { ArrowLeft, Timer, Play, Pause, Copy, Check, CheckCircle2 } from 'lucide-react';
+import {
+  ArrowLeft,
+  Timer,
+  Play,
+  Pause,
+  Copy,
+  Check,
+  CheckCircle2,
+  Hash,
+  MessageSquare,
+  CalendarClock,
+  Upload,
+  Send,
+  Sparkles,
+  Loader2,
+  Headphones,
+  Calendar,
+  Bot,
+  Volume2,
+  VolumeX,
+} from 'lucide-react';
 import { AppShell } from '@/components/ui/AppShell';
 import { Button } from '@/components/ui/Button';
 import { RoomBoard } from '@/components/game/RoomBoard';
+import { RoomVideoStage } from '@/components/game/RoomVideoStage';
+import { useApp } from '@/components/providers/AppProvider';
 import { formatDurationClock } from '@/features/session/clock';
-import { db, type LocalRoomRecord } from '@/lib/local/db';
+import { extractMaterialLocally } from '@/features/learning/extract';
+import { extractTranscriptFromMediaFile } from '@/features/learning/videoExtract';
+import { chunkExtractedPages } from '@/features/learning/chunk';
+import { buildDatedExamTimetable } from '@/features/learning/planner';
+import type { SeparatedQuestionItem } from '@/features/learning/questionSplit';
+import { detectConversationalCheck } from '@/features/miko/wakeWord';
+import { sfx } from '@/features/miko/sfx';
+import { speechQueue } from '@/features/miko/speechQueue';
+import { db, GUEST_OWNER_ID, type LocalRoomRecord, type RoomChatMessage } from '@/lib/local/db';
+import { createId } from '@/lib/utils';
+import type { Topic, StudyTask } from '@/lib/contracts/entities';
+
+type RoomChannel = 'lounge' | 'syllabus-timetable' | 'exam-schedule';
 
 export default function RoomDetailPage() {
   const params = useParams<{ id: string }>();
   const roomId = decodeURIComponent(params.id || '');
+  const { capabilities, profile, pushToast } = useApp();
+
   const [room, setRoom] = useState<LocalRoomRecord | null>(null);
+  const [channel, setChannel] = useState<RoomChannel>('lounge');
   const [running, setRunning] = useState(false);
   const [secondsLeft, setSecondsLeft] = useState(25 * 60);
   const [copied, setCopied] = useState(false);
+
+  // Discord Lounge Chat & Live In-Room AI Co-Study Companion
+  const [chatInput, setChatInput] = useState('');
+  const [askingMiko, setAskingMiko] = useState(false);
+  const [mikoRoomVoice, setMikoRoomVoice] = useState(true);
+  const [mikoSpeaking, setMikoSpeaking] = useState(false);
+  const [mikoLastLine, setMikoLastLine] = useState<string | null>(null);
+  const milestonesSentRef = useRef<Set<string>>(new Set());
+  const discussionBufferRef = useRef<string[]>([]);
+  const roomRef = useRef<LocalRoomRecord | null>(null);
+
+  // In-Room Syllabus Upload & Exam Date/Time Timetable Generator
+  const [syllabusTitle, setSyllabusTitle] = useState('');
+  const [syllabusRaw, setSyllabusRaw] = useState('');
+  const [examDate, setExamDate] = useState(() => new Date(Date.now() + 5 * 86_400_000).toISOString().slice(0, 10));
+  const [examTime, setExamTime] = useState('09:00');
+  const [dailyStartTime, setDailyStartTime] = useState('18:00');
+  const [dailyMinutes, setDailyMinutes] = useState(60);
+  const [extracting, setExtracting] = useState(false);
+  const [extractNote, setExtractNote] = useState<string | null>(null);
+  const [buildingTimetable, setBuildingTimetable] = useState(false);
 
   useEffect(() => {
     db.rooms
@@ -25,6 +83,12 @@ export default function RoomDetailPage() {
         if (r) {
           setRoom(r);
           setSecondsLeft(r.durationMinutes * 60);
+          if (r.syllabusTitle) setSyllabusTitle(r.syllabusTitle);
+          if (r.syllabusRaw) setSyllabusRaw(r.syllabusRaw);
+          if (r.examDate) setExamDate(r.examDate);
+          if (r.examTime) setExamTime(r.examTime);
+          if (r.preferredStartTime) setDailyStartTime(r.preferredStartTime);
+          if (r.dailyStudyMinutes) setDailyMinutes(r.dailyStudyMinutes);
         }
       })
       .catch(() => undefined);
@@ -33,9 +97,18 @@ export default function RoomDetailPage() {
     try {
       bc = new BroadcastChannel('doit-ai-rooms');
       bc.onmessage = (ev) => {
-        const msg = ev.data as { type?: string; roomId?: string; running?: boolean; secondsLeft?: number; room?: LocalRoomRecord };
+        const msg = ev.data as {
+          type?: string;
+          roomId?: string;
+          running?: boolean;
+          secondsLeft?: number;
+          room?: LocalRoomRecord;
+        };
         if (msg.room && msg.room.id === roomId) {
           setRoom(msg.room);
+          if (msg.type === 'ROOM_CHAT') {
+            sfx.play('chat');
+          }
         }
         if (msg.type === 'TIMER_SYNC' && msg.roomId === roomId) {
           if (typeof msg.running === 'boolean') setRunning(msg.running);
@@ -52,12 +125,93 @@ export default function RoomDetailPage() {
   }, [roomId]);
 
   useEffect(() => {
+    roomRef.current = room;
+  }, [room]);
+
+  useEffect(() => {
+    speechQueue.configure({
+      muted: !mikoRoomVoice || (profile?.preferences.muted ?? false),
+      volume: profile?.preferences.volume ?? 0.85,
+      textOnly: profile?.preferences.textOnlyMode ?? false,
+      onSpeakingState: setMikoSpeaking,
+      onCaption: (cap) => setMikoLastLine(cap),
+    });
+  }, [mikoRoomVoice, profile?.preferences.muted, profile?.preferences.textOnlyMode, profile?.preferences.volume]);
+
+  useEffect(() => {
     if (!running) return;
     const id = setInterval(() => {
-      setSecondsLeft((s) => Math.max(0, s - 1));
+      setSecondsLeft((s) => {
+        if (s === 1) {
+          sfx.play('complete');
+        }
+        return Math.max(0, s - 1);
+      });
     }, 1000);
     return () => clearInterval(id);
   }, [running]);
+
+  const broadcastRoom = (updated: LocalRoomRecord, eventType: 'ROOM_UPDATED' | 'ROOM_CHAT' = 'ROOM_UPDATED') => {
+    try {
+      const bc = new BroadcastChannel('doit-ai-rooms');
+      bc.postMessage({ type: eventType, room: updated });
+      bc.close();
+    } catch {
+      // ignore if BroadcastChannel unavailable
+    }
+  };
+
+  // MIKO talks in between sprint milestones (halfway check-in & completion prompt)
+  useEffect(() => {
+    const activeRoom = roomRef.current;
+    if (!running || !activeRoom) return;
+    const totalSecs = activeRoom.durationMinutes * 60;
+    const halfSecs = Math.floor(totalSecs / 2);
+
+    const postCheckIn = async (key: string, text: string) => {
+      if (milestonesSentRef.current.has(key)) return;
+      milestonesSentRef.current.add(key);
+      const latest = roomRef.current;
+      if (!latest) return;
+      const msg: RoomChatMessage = {
+        id: createId('msg'),
+        senderAlias: `${profile?.preferences.mikoName ?? 'MIKO'} Bot`,
+        content: text,
+        channel: 'lounge',
+        kind: 'miko',
+        createdAt: new Date().toISOString(),
+      };
+      const updated: LocalRoomRecord = {
+        ...latest,
+        messages: [...(latest.messages ?? []), msg].slice(-60),
+      };
+      await db.rooms.put(updated);
+      setRoom(updated);
+      sfx.play('chat');
+      broadcastRoom(updated, 'ROOM_CHAT');
+      if (mikoRoomVoice) {
+        speechQueue.speak({
+          id: `room-checkin-${Date.now()}`,
+          priority: 4,
+          text,
+          language: profile?.language ?? 'en-IN',
+        });
+      }
+    };
+
+    if (halfSecs > 0 && secondsLeft === halfSecs) {
+      void postCheckIn(
+        `half-${activeRoom.id}-${totalSecs}`,
+        `Halfway through this ${activeRoom.durationMinutes}m sprint! Stay locked in — ask me any question right here in #study-lounge if you get stuck.`
+      );
+    } else if (secondsLeft === 0) {
+      void postCheckIn(
+        `done-${activeRoom.id}-${Date.now().toString().slice(0, -4)}`,
+        `Time! Amazing sprint team — drop a question for a quick recap, take a 5-minute breather, or verify a topic from #exam-schedule!`
+      );
+      queueMicrotask(() => setRunning(false));
+    }
+  }, [mikoRoomVoice, profile?.language, profile?.preferences.mikoName, running, secondsLeft]);
 
   const broadcastTimer = (nextRunning: boolean, nextSeconds: number) => {
     try {
@@ -69,35 +223,594 @@ export default function RoomDetailPage() {
     }
   };
 
+  const selfAlias =
+    room?.members.find((m) => m.isSelf)?.alias || profile?.displayName || room?.hostAlias || 'Scholar';
+
+  const shouldAutoAnswerInChat = (text: string) => {
+    const clean = text.trim();
+    if (!clean) return false;
+    if (detectConversationalCheck(clean, profile?.preferences.mikoName ?? 'MIKO').matched) {
+      return true;
+    }
+    const agent = (profile?.preferences.mikoName ?? 'MIKO').toLowerCase();
+    const lower = clean.toLowerCase();
+    if (clean.includes('?') || lower.includes(agent) || lower.includes('@miko') || lower.includes('miko')) {
+      return true;
+    }
+    return /^(what|why|how|when|where|which|who|can you|could you|would you|will you|are you|did you|do you|tell me|teach me|give me|explain|define|solve|derive|analyze|quiz|compare|summarize|help me)\b/i.test(
+      clean
+    );
+  };
+
+  const askMikoInRoom = async (questionText: string, baseRoom?: LocalRoomRecord) => {
+    const currentRoom = baseRoom ?? roomRef.current ?? room;
+    if (!currentRoom || !questionText.trim()) return;
+    setAskingMiko(true);
+    speechQueue.unlockAudio();
+
+    try {
+      const mikoName = profile?.preferences.mikoName ?? 'MIKO';
+      const targetLang = profile?.language ?? 'en-IN';
+      const latest = roomRef.current ?? currentRoom;
+
+      // 1. Immediate natural reply for voice/presence checks like "Can you hear me?"
+      const hearing = detectConversationalCheck(questionText, mikoName);
+      if (hearing.matched) {
+        const replyMsg: RoomChatMessage = {
+          id: createId('msg'),
+          senderAlias: `${mikoName} Co-Host`,
+          content: hearing.replyText,
+          channel: 'lounge',
+          kind: 'miko',
+          createdAt: new Date().toISOString(),
+        };
+        const updated: LocalRoomRecord = {
+          ...latest,
+          messages: [...(latest.messages ?? []), replyMsg].slice(-60),
+        };
+        await db.rooms.put(updated);
+        setRoom(updated);
+        sfx.play('chat');
+        broadcastRoom(updated, 'ROOM_CHAT');
+        if (mikoRoomVoice) {
+          speechQueue.speak({
+            id: `room-hear-${Date.now()}`,
+            priority: 2,
+            text: hearing.replyText,
+            language: targetLang,
+          });
+        }
+        return;
+      }
+
+      const topicTitle = currentRoom.syllabusTitle || currentRoom.title || 'Study Discussion';
+      const roomChunks: Array<{ sourceId: string; page: number; excerpt: string }> = [];
+      if (currentRoom.syllabusRaw && currentRoom.syllabusRaw.trim().length >= 10) {
+        roomChunks.push({
+          sourceId: `RM-${currentRoom.inviteCode}`,
+          page: 1,
+          excerpt: currentRoom.syllabusRaw.slice(0, 2200),
+        });
+      }
+
+      // Only pull course chunks explicitly created inside THIS room (never unrelated PDFs from other subjects)
+      if (currentRoom.courseId) {
+        const stored = await db.chunks.where('courseId').equals(currentRoom.courseId).toArray();
+        stored.slice(0, 3).forEach((c) => {
+          roomChunks.push({ sourceId: c.sourceCode, page: c.page, excerpt: c.excerpt });
+        });
+      }
+
+      if (roomChunks.length === 0) {
+        roomChunks.push({
+          sourceId: `RM-${currentRoom.inviteCode}`,
+          page: 1,
+          excerpt: `${topicTitle}: Group study sprint focused on core concepts, step-by-step derivations, and checking understanding with one analyzed question at a time.`,
+        });
+      }
+
+      const res = await fetch('/api/teach', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          question: questionText.slice(0, 580),
+          topicTitle: topicTitle.slice(0, 180),
+          language: targetLang,
+          romanizedCaptions: profile?.preferences.romanizedTeluguCaptions ?? true,
+          chunks: roomChunks.slice(0, 4),
+        }),
+      });
+
+      const json = (await res.json()) as {
+        ok: boolean;
+        data?: {
+          mode?: string;
+          explanation: string;
+          workedExample?: string;
+          checkQuestion?: string;
+          citations?: Array<{ sourceId: string; page: number }>;
+          romanizedCaption?: string;
+        };
+      };
+
+      const postReplyRoom = roomRef.current ?? currentRoom;
+      if (json.ok && json.data) {
+        const replyMsg: RoomChatMessage = {
+          id: createId('msg'),
+          senderAlias: `${mikoName} (${json.data.mode === 'live_sarvam' ? 'Sarvam AI' : 'Tutor'})`,
+          content: json.data.explanation,
+          workedExample: json.data.workedExample,
+          checkQuestion: json.data.checkQuestion,
+          citations: json.data.citations?.map((c) => ({ sourceId: c.sourceId, page: c.page })),
+          channel: 'lounge',
+          kind: 'miko',
+          createdAt: new Date().toISOString(),
+        };
+        const updated: LocalRoomRecord = {
+          ...postReplyRoom,
+          messages: [...(postReplyRoom.messages ?? []), replyMsg].slice(-60),
+        };
+        await db.rooms.put(updated);
+        setRoom(updated);
+        sfx.play('chat');
+        broadcastRoom(updated, 'ROOM_CHAT');
+
+        if (mikoRoomVoice) {
+          const spokenReply = json.data.checkQuestion
+            ? `${json.data.explanation} Quick question for the room: ${json.data.checkQuestion}`
+            : json.data.explanation;
+          speechQueue.speak({
+            id: `room-teach-${Date.now()}`,
+            priority: 2,
+            text: spokenReply,
+            romanizedCaption: json.data.romanizedCaption,
+            language: targetLang,
+          });
+        }
+      }
+    } finally {
+      setAskingMiko(false);
+    }
+  };
+
+  const handleDiscussionUtterance = async (utterance: string, directOrQuestion: boolean) => {
+    const clean = utterance.trim();
+    if (!clean || !roomRef.current) return;
+
+    const latest = await sendMessage(`(Voice) ${clean}`, 'chat', directOrQuestion);
+    if (directOrQuestion) {
+      discussionBufferRef.current = [];
+      return;
+    }
+
+    discussionBufferRef.current = [...discussionBufferRef.current, clean].slice(-4);
+    if (discussionBufferRef.current.length >= 2) {
+      const topicSummary = discussionBufferRef.current.join(' | ').slice(0, 320);
+      discussionBufferRef.current = [];
+      const coHostPrompt = `Our group was just discussing: "${topicSummary}". Reply briefly to our discussion, add one clear helpful point, and ask us one short check question!`;
+      await askMikoInRoom(coHostPrompt, latest ?? roomRef.current ?? undefined);
+    }
+  };
+
+  const sendMessage = async (
+    text: string,
+    kind: RoomChatMessage['kind'] = 'chat',
+    forceAskMiko = false
+  ): Promise<LocalRoomRecord | null> => {
+    if (!room || !text.trim()) return null;
+    const msg: RoomChatMessage = {
+      id: createId('msg'),
+      senderAlias: kind === 'system' ? 'MIKO Room Bot' : selfAlias,
+      content: text.trim(),
+      channel: 'lounge',
+      kind,
+      createdAt: new Date().toISOString(),
+      isSelf: kind !== 'system',
+    };
+    const updated: LocalRoomRecord = {
+      ...room,
+      messages: [...(room.messages ?? []), msg].slice(-60),
+    };
+    await db.rooms.put(updated);
+    setRoom(updated);
+    roomRef.current = updated;
+    sfx.play('chat');
+    broadcastRoom(updated, 'ROOM_CHAT');
+
+    if (kind === 'chat' && (forceAskMiko || shouldAutoAnswerInChat(text))) {
+      await askMikoInRoom(text, updated);
+    }
+    return updated;
+  };
+
+  const handleSendChat = async (e: React.FormEvent, forceAskMiko = false) => {
+    e.preventDefault();
+    if (!chatInput.trim()) return;
+    const text = chatInput;
+    setChatInput('');
+    await sendMessage(text, 'chat', forceAskMiko);
+  };
+
   const toggleReady = async () => {
     if (!room) return;
-    const nextMembers = room.members.map((m) => (m.isSelf ? { ...m, ready: !m.ready } : m));
+    sfx.play('click');
+    const nextMembers = room.members.map((m) =>
+      m.isSelf
+        ? {
+            ...m,
+            ready: !m.ready,
+            status: (!m.ready ? 'ready' : 'idle') as 'ready' | 'idle',
+          }
+        : m
+    );
     const updated = { ...room, members: nextMembers };
     await db.rooms.put(updated);
     setRoom(updated);
-    try {
-      const bc = new BroadcastChannel('doit-ai-rooms');
-      bc.postMessage({ type: 'ROOM_UPDATED', room: updated });
-      bc.close();
-    } catch {
-      // ignore
-    }
+    broadcastRoom(updated);
+  };
+
+  const updateMemberStatus = async (status: 'studying' | 'ready' | 'idle', activeTopic?: string) => {
+    if (!room) return;
+    sfx.play('click');
+    const nextMembers = room.members.map((m) =>
+      m.isSelf ? { ...m, status, ready: status !== 'idle', activeTopic: activeTopic ?? m.activeTopic } : m
+    );
+    const updated = { ...room, members: nextMembers };
+    await db.rooms.put(updated);
+    setRoom(updated);
+    broadcastRoom(updated);
   };
 
   const copyCode = () => {
     if (!room) return;
+    sfx.play('click');
     navigator.clipboard?.writeText(room.inviteCode).catch(() => undefined);
     setCopied(true);
     setTimeout(() => setCopied(false), 1800);
   };
 
+  const generateRoomScheduleFromText = async (
+    rawContentInput: string,
+    titleInput?: string,
+    sourceLabel?: string
+  ) => {
+    if (!room) return;
+    const cleanTitle = (titleInput ?? syllabusTitle).trim() || `${room.title} Exam Plan`;
+    const rawContent =
+      rawContentInput.trim() ||
+      `${cleanTitle}: Module 1 Core Concepts & Formulas. Module 2 Solved Problems & Applications. Module 3 Past Questions & Rapid Review.`;
+
+    setBuildingTimetable(true);
+    try {
+      const ownerId = profile?.id ?? GUEST_OWNER_ID;
+      const courseId = createId('course');
+      const matId = createId('mat');
+      const sourceCode = `RM-${room.inviteCode}`;
+      const now = new Date().toISOString();
+
+      const chunks = chunkExtractedPages({
+        ownerId,
+        materialId: matId,
+        courseId,
+        sourceCode,
+        pages: [{ page: 1, text: rawContent }],
+      });
+
+      // Analyze uploaded text/video transcript to separate individual questions & build clean study tasks
+      let separatedQuestions: SeparatedQuestionItem[] = [];
+      let plannedTasks: Array<{
+        title: string;
+        chapterTitle: string;
+        objective: string;
+        completionEvidence: string;
+        plannedMinutes: number;
+      }> = [];
+
+      const analyzeRes = await fetch('/api/materials/analyze', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          title: cleanTitle,
+          text: rawContent,
+          language: profile?.language ?? 'en-IN',
+        }),
+      });
+      const analyzeJson = (await analyzeRes.json()) as {
+        ok: boolean;
+        data?: {
+          mode?: string;
+          summary?: string;
+          separatedQuestions?: SeparatedQuestionItem[];
+          tasks?: typeof plannedTasks;
+        };
+      };
+      if (analyzeJson.ok && analyzeJson.data) {
+        separatedQuestions = analyzeJson.data.separatedQuestions ?? [];
+        plannedTasks = analyzeJson.data.tasks ?? [];
+      }
+
+      if (plannedTasks.length === 0) {
+        const planRes = await fetch('/api/plan', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            goal: cleanTitle,
+            examDate: `${examDate}T${examTime || '09:00'}:00`,
+            language: profile?.language ?? 'en-IN',
+            dailyMinutes,
+            chunks: chunks.slice(0, 8).map((c) => ({
+              sourceId: c.sourceCode,
+              page: c.page,
+              title: c.title,
+              excerpt: c.excerpt,
+            })),
+          }),
+        });
+        const planJson = (await planRes.json()) as {
+          ok: boolean;
+          data?: { tasks: typeof plannedTasks };
+        };
+        plannedTasks = planJson.data?.tasks ?? [];
+      }
+
+      if (plannedTasks.length === 0) {
+        plannedTasks = [
+          {
+            title: `${cleanTitle} • Core Mastery`,
+            chapterTitle: cleanTitle,
+            objective: 'Master core definitions and worked examples from uploaded material.',
+            completionEvidence: 'Complete recall check in Study Room',
+            plannedMinutes: 25,
+          },
+        ];
+      }
+
+      await db.courses.put({
+        id: courseId,
+        ownerId,
+        title: cleanTitle,
+        goal: cleanTitle,
+        category: 'custom',
+        deadline: `${examDate}T${examTime || '09:00'}:00`,
+        availability: {
+          mon: dailyMinutes,
+          tue: dailyMinutes,
+          wed: dailyMinutes,
+          thu: dailyMinutes,
+          fri: dailyMinutes,
+          sat: Math.min(480, dailyMinutes + 30),
+          sun: Math.min(480, dailyMinutes + 30),
+        },
+        isDemoFixture: false,
+        createdAt: now,
+        updatedAt: now,
+      });
+
+      await db.materials.put({
+        id: matId,
+        ownerId,
+        courseId,
+        sourceCode,
+        filename: sourceLabel || `${cleanTitle}_room_syllabus.txt`,
+        mimeType: 'text/plain',
+        extractionState: 'manual',
+        pageCount: 1,
+        createdAt: now,
+      });
+      await db.chunks.bulkPut(chunks);
+
+      const topicsToPut: Topic[] = [];
+      const tasksToPut: StudyTask[] = [];
+      plannedTasks.forEach((pt, idx) => {
+        const topicId = createId('topic');
+        topicsToPut.push({
+          id: topicId,
+          ownerId,
+          courseId,
+          parentId: null,
+          chapterTitle: pt.chapterTitle,
+          title: pt.title,
+          confidence: 3,
+          orderIndex: idx + 1,
+          createdAt: now,
+        });
+        tasksToPut.push({
+          id: createId('task'),
+          ownerId,
+          courseId,
+          topicId,
+          chapterTitle: pt.chapterTitle,
+          questionGroup: `Room Block ${idx + 1}`,
+          title: pt.title,
+          objective: pt.objective,
+          completionEvidence: pt.completionEvidence,
+          marks: null,
+          plannedMinutes: pt.plannedMinutes,
+          orderIndex: idx + 1,
+          dueAt: null,
+          status: 'pending',
+          lockedByUser: false,
+          sourceRefs: chunks.slice(0, 2).map((c) => c.id),
+          createdAt: now,
+          updatedAt: now,
+        });
+      });
+
+      const timetable = buildDatedExamTimetable({
+        courseTitle: cleanTitle,
+        examDate,
+        examTime,
+        dailyStudyMinutes: dailyMinutes,
+        preferredStartTime: dailyStartTime,
+        tasks: tasksToPut.map((t) => ({
+          id: t.id,
+          title: t.title,
+          chapterTitle: t.chapterTitle,
+          objective: t.objective,
+          plannedMinutes: t.plannedMinutes,
+          status: t.status,
+        })),
+      });
+
+      const slotDueByTaskId = new Map<string, string>();
+      timetable.days.forEach((day) => {
+        day.slots.forEach((slot) => {
+          if (slot.taskId) {
+            slotDueByTaskId.set(slot.taskId, `${day.dateIso}T${slot.startTime}:00`);
+          }
+        });
+      });
+      tasksToPut.forEach((t) => {
+        t.dueAt = slotDueByTaskId.get(t.id) ?? `${examDate}T${examTime}:00`;
+      });
+
+      await db.topics.bulkPut(topicsToPut);
+      await db.tasks.bulkPut(tasksToPut);
+
+      const qNotice =
+        separatedQuestions.length > 0
+          ? ` Separated ${separatedQuestions.length} individual question(s) — first question: "${separatedQuestions[0].question}"`
+          : '';
+
+      const sysMsg: RoomChatMessage = {
+        id: createId('msg'),
+        senderAlias: 'MIKO Analyzer & Timetable',
+        content: `Analyzed "${cleanTitle}" (${tasksToPut.length} topics across ${timetable.totalDays} day(s) until ${examDate} at ${examTime}).${qNotice}`,
+        channel: 'lounge',
+        kind: 'timetable',
+        createdAt: now,
+      };
+
+      const updated: LocalRoomRecord = {
+        ...room,
+        syllabusTitle: cleanTitle,
+        syllabusRaw: rawContent,
+        examDate,
+        examTime,
+        preferredStartTime: dailyStartTime,
+        dailyStudyMinutes: dailyMinutes,
+        courseId,
+        timetable,
+        separatedQuestions,
+        messages: [...(room.messages ?? []), sysMsg].slice(-60),
+      };
+
+      await db.rooms.put(updated);
+      setRoom(updated);
+      roomRef.current = updated;
+      setChannel('exam-schedule');
+      sfx.play('timetable');
+      broadcastRoom(updated, 'ROOM_UPDATED');
+
+      if (mikoRoomVoice) {
+        const spokenLine =
+          separatedQuestions.length > 0
+            ? `I analyzed your upload, separated ${separatedQuestions.length} questions, and built your exam timetable. Here is Question 1: ${separatedQuestions[0].question}`
+            : `Your exam timetable for ${cleanTitle} is ready until ${examDate}!`;
+        speechQueue.speak({
+          id: `room-auto-${Date.now()}`,
+          priority: 2,
+          text: spokenLine,
+          language: profile?.language ?? 'en-IN',
+        });
+      }
+
+      pushToast({
+        title: 'Analyzed & Scheduled Automatically!',
+        description: `${separatedQuestions.length} question(s) separated • ${timetable.remainingLabel}`,
+        variant: 'success',
+      });
+    } finally {
+      setBuildingTimetable(false);
+    }
+  };
+
+  const handleSyllabusFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    const derivedTitle = syllabusTitle.trim() || file.name.replace(/\.[^.]+$/, '').replace(/[_-]+/g, ' ');
+    if (!syllabusTitle.trim()) {
+      setSyllabusTitle(derivedTitle);
+    }
+
+    setExtracting(true);
+    setExtractNote('Analyzing uploaded media & extracting content...');
+    try {
+      // 1. Video / Audio upload -> extract transcript via Sarvam STT / Video frame OCR & auto-submit!
+      if (file.type.startsWith('video/') || file.type.startsWith('audio/')) {
+        setExtractNote('Decoding video/audio track and transcribing with Sarvam AI...');
+        const mediaRes = await extractTranscriptFromMediaFile(file, {
+          language: profile?.language ?? 'en-IN',
+          cloudOcrEnabled: capabilities.cloudOcrEnabled,
+          liveSarvamReady: capabilities.liveSarvamReady,
+        });
+        if (mediaRes.ok && mediaRes.text.trim()) {
+          setSyllabusRaw(mediaRes.text);
+          setExtractNote(`${mediaRes.note} Separating questions and submitting automatically...`);
+          await generateRoomScheduleFromText(mediaRes.text, derivedTitle, file.name);
+          return;
+        }
+        setExtractNote(mediaRes.note);
+        return;
+      }
+
+      // 2. PDF / TXT / MD -> local extraction + auto-analyze & auto-submit cleanly
+      const localRes = await extractMaterialLocally(file);
+      if (localRes.ok && localRes.pages.length > 0) {
+        const joined = localRes.pages.map((p) => `[Page ${p.page}]\n${p.text}`).join('\n\n');
+        setSyllabusRaw(joined);
+        setExtractNote(`Extracted ${localRes.pages.length} page(s). Separating questions and building timetable automatically...`);
+        await generateRoomScheduleFromText(joined, derivedTitle, file.name);
+        return;
+      }
+
+      // 3. Image / scanned PDF -> Sarvam Document AI OCR + auto-analyze & auto-submit
+      if (localRes.isImage || file.type === 'application/pdf') {
+        if (capabilities.cloudOcrEnabled && capabilities.liveSarvamReady) {
+          setExtractNote('Scanning image/PDF with Sarvam Document AI...');
+          const fd = new FormData();
+          fd.append('file', file);
+          fd.append('confirmCloudOcr', 'true');
+          const ocrRes = await fetch('/api/materials/extract', { method: 'POST', body: fd });
+          const ocrJson = (await ocrRes.json()) as {
+            ok: boolean;
+            data?: { pages: Array<{ page: number; text: string }> };
+            error?: { message: string };
+          };
+          if (ocrJson.ok && ocrJson.data?.pages?.length) {
+            const joined = ocrJson.data.pages.map((p) => p.text).join('\n\n');
+            setSyllabusRaw(joined);
+            setExtractNote(`Scanned ${ocrJson.data.pages.length} page(s) via Sarvam Document AI! Auto-separating questions & submitting...`);
+            await generateRoomScheduleFromText(joined, derivedTitle, file.name);
+            return;
+          }
+          setExtractNote(ocrJson.error?.message ?? 'Type or paste key chapters below.');
+        } else {
+          setExtractNote('File ready — paste chapters or questions below to analyze & auto-build timetable.');
+        }
+      }
+    } finally {
+      setExtracting(false);
+    }
+  };
+
+  const handleBuildRoomTimetable = async (e: React.FormEvent) => {
+    e.preventDefault();
+    await generateRoomScheduleFromText(syllabusRaw, syllabusTitle);
+  };
+
   return (
     <AppShell>
-      <div className="max-w-3xl mx-auto space-y-6">
-        <Link href="/rooms" className="inline-flex items-center gap-1.5 text-xs text-[#8DD6FF] hover:underline">
-          <ArrowLeft className="w-3.5 h-3.5" />
-          Back to Study Rooms
-        </Link>
+      <div className="max-w-6xl mx-auto space-y-4">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <Link href="/rooms" className="inline-flex items-center gap-1.5 text-xs text-[#8DD6FF] hover:underline">
+            <ArrowLeft className="w-3.5 h-3.5" />
+            Back to Study Rooms
+          </Link>
+          <span className="text-[11px] font-medium text-[#3FB950] uppercase tracking-wider">
+            Live Synchronized Sprint
+          </span>
+        </div>
 
         {!room ? (
           <div className="rounded-[12px] bg-[#0F1011] border border-[#23252A] p-6 space-y-3">
@@ -112,56 +825,529 @@ export default function RoomDetailPage() {
             </Link>
           </div>
         ) : (
-          <div className="space-y-5">
-            <div className="rounded-[14px] bg-[#0F1011] border border-[#23252A] p-6 flex flex-wrap items-center justify-between gap-4">
-              <div className="space-y-1.5">
-                <span className="text-[11px] font-medium text-[#3FB950] uppercase tracking-wider">
-                  Live Synchronized Sprint
-                </span>
-                <h1 className="font-heading text-xl font-semibold text-[#F7F8F8]">{room.title}</h1>
-                <div className="flex items-center gap-2 text-xs text-[#8A8F98]">
-                  <span>Invite Code:</span>
-                  <code className="font-mono font-bold px-2 py-0.5 rounded bg-[#141516] border border-[#23252A] text-[#8DD6FF]">
-                    {room.inviteCode}
-                  </code>
-                  <button
-                    type="button"
-                    onClick={copyCode}
-                    className="inline-flex items-center gap-1 text-xs text-[#8A8F98] hover:text-[#F7F8F8]"
-                  >
-                    {copied ? <Check className="w-3.5 h-3.5 text-[#3FB950]" /> : <Copy className="w-3.5 h-3.5" />}
-                    {copied ? 'Copied' : 'Copy'}
-                  </button>
+          <div className="space-y-4">
+            {/* LIVE VIDEO STAGE: ALL CAMS + AUDIO + AI CO-HOST LISTENING */}
+            <RoomVideoStage
+              roomId={room.id}
+              selfAlias={selfAlias}
+              mikoName={profile?.preferences.mikoName ?? 'MIKO'}
+              language={profile?.language ?? 'en-IN'}
+              mikoSpeaking={mikoSpeaking}
+              mikoThinking={askingMiko}
+              mikoLastLine={mikoLastLine}
+              members={room.members}
+              onDiscussionUtterance={handleDiscussionUtterance}
+              onAskMikoTrigger={(prompt) => {
+                speechQueue.unlockAudio();
+                void askMikoInRoom(prompt, room);
+              }}
+            />
+
+            <div className="grid lg:grid-cols-[250px_1fr_240px] gap-4 items-start">
+            {/* LEFT DISCORD CHANNEL & SPRINT RAIL */}
+            <aside className="rounded-[12px] bg-[#0F1011] border border-[#23252A] p-3.5 space-y-4">
+              <div className="space-y-1.5 pb-3 border-b border-[#23252A]">
+                <h1 className="font-heading text-base font-semibold text-[#F7F8F8] truncate">
+                  {room.title}
+                </h1>
+                <div className="flex items-center justify-between gap-2 text-xs text-[#8A8F98]">
+                  <span>Code:</span>
+                  <div className="flex items-center gap-1.5">
+                    <code className="font-mono font-bold px-1.5 py-0.5 rounded bg-[#141516] border border-[#23252A] text-[#8DD6FF]">
+                      {room.inviteCode}
+                    </code>
+                    <button
+                      type="button"
+                      onClick={copyCode}
+                      aria-label="Copy room invite code"
+                      className="text-[#8A8F98] hover:text-[#F7F8F8]"
+                    >
+                      {copied ? <Check className="w-3.5 h-3.5 text-[#3FB950]" /> : <Copy className="w-3.5 h-3.5" />}
+                    </button>
+                  </div>
                 </div>
               </div>
 
-              <div className="flex flex-col items-end gap-2">
-                <div className="inline-flex items-center gap-2 font-timer text-3xl font-bold text-[#F7F8F8] tabular-nums">
-                  <Timer className="w-5 h-5 text-[#3FB950]" />
-                  {formatDurationClock(secondsLeft)}
+              {/* Channels */}
+              <div className="space-y-1">
+                <p className="px-2 text-[10px] font-semibold uppercase tracking-wider text-[#62666D]">
+                  Study Channels
+                </p>
+                {[
+                  { id: 'lounge', label: 'study-lounge', icon: Hash },
+                  { id: 'syllabus-timetable', label: 'syllabus-timetable', icon: Upload },
+                  { id: 'exam-schedule', label: 'exam-schedule', icon: Calendar },
+                ].map((c) => {
+                  const Icon = c.icon;
+                  const active = channel === c.id;
+                  return (
+                    <button
+                      key={c.id}
+                      type="button"
+                      onClick={() => {
+                        sfx.play('tab');
+                        setChannel(c.id as RoomChannel);
+                      }}
+                      className={`w-full flex items-center gap-2 px-2.5 py-2 rounded-[7px] text-xs font-medium transition ${
+                        active
+                          ? 'bg-[#161B22] text-[#F7F8F8] border border-[#30363D]'
+                          : 'text-[#8A8F98] hover:bg-[#141516] hover:text-[#F7F8F8]'
+                      }`}
+                    >
+                      <Icon className="w-3.5 h-3.5 text-[#8DD6FF] shrink-0" />
+                      <span className="truncate">{c.label}</span>
+                    </button>
+                  );
+                })}
+              </div>
+
+              {/* Voice / Sprint Connected Box (Discord Voice-Channel Style) */}
+              <div className="rounded-[10px] bg-[#0D1117] border border-[#30363D] p-3 space-y-3">
+                <div className="flex items-center justify-between text-[11px]">
+                  <span className="inline-flex items-center gap-1.5 font-semibold text-[#3FB950]">
+                    <Headphones className="w-3.5 h-3.5" />
+                    Focus Sprint Audio
+                  </span>
+                  <span className="font-timer font-bold text-sm text-[#F7F8F8] tabular-nums inline-flex items-center gap-1">
+                    <Timer className="w-3.5 h-3.5 text-[#3FB950]" />
+                    {formatDurationClock(secondsLeft)}
+                  </span>
                 </div>
-                <div className="flex items-center gap-2">
+
+                <div className="flex flex-col gap-1.5">
                   <Button
                     size="sm"
                     variant={running ? 'secondary' : 'mint'}
                     onClick={() => {
+                      speechQueue.unlockAudio();
                       const next = !running;
+                      sfx.play(next ? 'start' : 'pause');
                       setRunning(next);
                       broadcastTimer(next, secondsLeft);
+                      updateMemberStatus(next ? 'studying' : 'ready', room.syllabusTitle);
+                      if (next) {
+                        void sendMessage(
+                          `${selfAlias} started a ${room.durationMinutes}m synced sprint! MIKO will check in halfway — drop questions with ? or @MIKO anytime.`,
+                          'system'
+                        );
+                      }
                     }}
+                    className="w-full"
                   >
                     {running ? <Pause className="w-3.5 h-3.5" /> : <Play className="w-3.5 h-3.5" />}
                     {running ? 'Pause Sprint' : 'Start Synced Sprint'}
                   </Button>
-                  <Button size="sm" variant="secondary" onClick={toggleReady}>
+                  <Button size="sm" variant="secondary" onClick={toggleReady} className="w-full">
                     <CheckCircle2 className="w-3.5 h-3.5 text-[#3FB950]" />
                     Toggle Ready
                   </Button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      speechQueue.unlockAudio();
+                      setMikoRoomVoice((v) => !v);
+                    }}
+                    className={`w-full inline-flex items-center justify-center gap-1.5 px-2.5 py-1.5 rounded-[7px] border text-[11px] font-medium transition ${
+                      mikoRoomVoice
+                        ? 'bg-[#238636]/15 border-[#3FB950]/45 text-[#3FB950]'
+                        : 'bg-[#141516] border-[#23252A] text-[#8A8F98]'
+                    }`}
+                  >
+                    {mikoRoomVoice ? <Volume2 className="w-3.5 h-3.5" /> : <VolumeX className="w-3.5 h-3.5" />}
+                    {mikoRoomVoice ? 'MIKO Room Voice: On' : 'MIKO Room Voice: Off'}
+                  </button>
                 </div>
               </div>
-            </div>
+            </aside>
 
-            <RoomBoard members={room.members} />
+            {/* CENTER DISCORD CHANNEL WORKSPACE */}
+            <section className="rounded-[12px] bg-[#0D1117] border border-[#30363D] min-w-0 flex flex-col">
+              {/* Channel Header Bar */}
+              <div className="px-4 py-3 border-b border-[#30363D] bg-[#161B22] flex flex-wrap items-center justify-between gap-2 rounded-t-[12px]">
+                <div className="flex items-center gap-2 min-w-0">
+                  <Hash className="w-4 h-4 text-[#8DD6FF] shrink-0" />
+                  <h2 className="font-heading text-sm font-semibold text-[#F0F6FC] truncate">
+                    {channel === 'lounge'
+                      ? 'study-lounge'
+                      : channel === 'syllabus-timetable'
+                        ? 'syllabus-timetable'
+                        : 'exam-schedule'}
+                  </h2>
+                </div>
+                {room.timetable && (
+                  <span className="text-[11px] font-timer text-[#3FB950] inline-flex items-center gap-1">
+                    <CalendarClock className="w-3.5 h-3.5" />
+                    {room.timetable.remainingLabel}
+                  </span>
+                )}
+              </div>
+
+              {/* CHANNEL 1: #study-lounge (Discord Live Chat + Quick Actions) */}
+              {channel === 'lounge' && (
+                <div className="p-4 flex flex-col gap-4">
+                  <div className="space-y-2.5 max-h-[380px] overflow-y-auto pr-1">
+                    {(room.messages ?? []).map((m) => (
+                      <div
+                        key={m.id}
+                        className={`rounded-[9px] px-3.5 py-2.5 text-xs space-y-1.5 border ${
+                          m.kind === 'miko'
+                            ? 'bg-[#1F6FEB]/12 border-[#58A6FF]/40 text-[#F0F6FC]'
+                            : m.kind === 'timetable'
+                              ? 'bg-[#238636]/15 border-[#3FB950]/45 text-[#F0F6FC]'
+                              : m.kind === 'system'
+                                ? 'bg-[#161B22] border-[#30363D] text-[#9198A1]'
+                                : 'bg-[#08090A]/80 border-[#23252A] text-[#F0F6FC]'
+                        }`}
+                      >
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="font-semibold text-[#8DD6FF] inline-flex items-center gap-1.5">
+                            {m.kind === 'miko' && <Bot className="w-3.5 h-3.5 text-[#3FB950]" />}
+                            {m.senderAlias}
+                          </span>
+                          <span className="text-[10px] text-[#62666D] font-timer">
+                            {new Date(m.createdAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
+                          </span>
+                        </div>
+                        <p className="leading-relaxed whitespace-pre-wrap">{m.content}</p>
+                        {m.workedExample && (
+                          <div className="rounded-[7px] bg-[#0D1117] border border-[#30363D] p-2.5 text-[11px] text-[#3FB950]">
+                            <strong>Example:</strong> <span className="text-[#D0D6E0]">{m.workedExample}</span>
+                          </div>
+                        )}
+                        {m.checkQuestion && (
+                          <p className="text-[11px] text-[#8DD6FF]">
+                            <strong>MIKO Check:</strong> {m.checkQuestion}
+                          </p>
+                        )}
+                        {m.citations && m.citations.length > 0 && (
+                          <p className="text-[10px] text-[#8A8F98]">
+                            Sources: {m.citations.map((c) => `[${c.sourceId} p.${c.page}]`).join(', ')}
+                          </p>
+                        )}
+                        {m.kind === 'timetable' && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              sfx.play('tab');
+                              setChannel('exam-schedule');
+                            }}
+                            className="mt-1 inline-flex items-center gap-1 text-[11px] font-semibold text-[#3FB950] hover:underline"
+                          >
+                            View Shared Exam Timetable →
+                          </button>
+                        )}
+                      </div>
+                    ))}
+                    {askingMiko && (
+                      <div className="rounded-[9px] px-3.5 py-2 text-xs bg-[#161B22] border border-[#30363D] text-[#8DD6FF] inline-flex items-center gap-2">
+                        <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                        {profile?.preferences.mikoName ?? 'MIKO'} is typing an answer...
+                      </div>
+                    )}
+                  </div>
+
+                  {/* Quick accountability chips + Discord input bar */}
+                  <div className="flex flex-wrap gap-1.5">
+                    {[
+                      'Starting a focused block now!',
+                      'Finished 1 topic — moving to recall check',
+                      'MIKO, give our group a quick check question!',
+                    ].map((quick) => (
+                      <button
+                        key={quick}
+                        type="button"
+                        onClick={() => sendMessage(quick, 'chat')}
+                        className="px-2.5 py-1 rounded-full bg-[#161B22] border border-[#30363D] hover:border-[#8DD6FF] text-[11px] text-[#9198A1] hover:text-[#F0F6FC] transition"
+                      >
+                        {quick}
+                      </button>
+                    ))}
+                  </div>
+
+                  <form onSubmit={(e) => handleSendChat(e, false)} className="flex flex-wrap gap-2">
+                    <input
+                      value={chatInput}
+                      onChange={(e) => setChatInput(e.target.value)}
+                      placeholder="Message #study-lounge or ask a question (? / @MIKO)..."
+                      className="flex-1 min-w-[200px] rounded-[8px] bg-[#08090A] border border-[#30363D] px-3 py-2 text-sm text-[#F0F6FC] placeholder:text-[#62666D]"
+                    />
+                    <Button type="submit" variant="mint" size="sm" disabled={askingMiko}>
+                      <Send className="w-3.5 h-3.5" />
+                      Send
+                    </Button>
+                    <Button
+                      type="button"
+                      variant="secondary"
+                      size="sm"
+                      disabled={askingMiko}
+                      onClick={(e) => {
+                        const q = chatInput.trim() || `Quiz our group quickly on ${room.syllabusTitle || room.title}`;
+                        setChatInput('');
+                        void sendMessage(q, 'chat', true);
+                        e.preventDefault();
+                      }}
+                    >
+                      <Bot className="w-3.5 h-3.5 text-[#8DD6FF]" />
+                      Ask MIKO
+                    </Button>
+                  </form>
+                </div>
+              )}
+
+              {/* CHANNEL 2: #syllabus-timetable (Upload + Exam Date/Time -> Auto Schedule) */}
+              {channel === 'syllabus-timetable' && (
+                <form onSubmit={handleBuildRoomTimetable} className="p-4 space-y-4">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="space-y-0.5">
+                      <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#3FB950]">
+                        <Sparkles className="w-3.5 h-3.5" />
+                        Upload Syllabus &amp; Generate Exam Timetable
+                      </span>
+                      <p className="text-xs text-[#9198A1]">
+                        Pick your Exam Date &amp; Time — MIKO distributes topics evenly and reserves final days for revision.
+                      </p>
+                    </div>
+
+                    <label className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-[7px] bg-[#161B22] border border-[#30363D] hover:border-[#8DD6FF] text-xs font-medium text-[#8DD6FF] cursor-pointer">
+                      {extracting ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Upload className="w-3.5 h-3.5" />}
+                      Upload Video / PDF / Image (Auto-Submit)
+                      <input
+                        type="file"
+                        accept="video/*,audio/*,image/*,.pdf,.txt,.md"
+                        className="hidden"
+                        onChange={handleSyllabusFileUpload}
+                      />
+                    </label>
+                  </div>
+
+                  {extractNote && <p className="text-xs text-[#3FB950]">{extractNote}</p>}
+
+                  <div className="grid sm:grid-cols-2 gap-3">
+                    <label className="block text-xs font-medium text-[#F0F6FC]">
+                      Subject / Exam Title
+                      <input
+                        value={syllabusTitle}
+                        onChange={(e) => setSyllabusTitle(e.target.value)}
+                        placeholder="e.g., Organic Chemistry End-Sem Exam"
+                        className="mt-1 w-full rounded-[8px] bg-[#08090A] border border-[#30363D] px-3 py-2 text-sm text-[#F0F6FC]"
+                      />
+                    </label>
+                    <label className="block text-xs font-medium text-[#F0F6FC]">
+                      Daily Study Budget (minutes/day)
+                      <input
+                        type="number"
+                        min={20}
+                        max={480}
+                        value={dailyMinutes}
+                        onChange={(e) => setDailyMinutes(Number(e.target.value))}
+                        className="mt-1 w-full rounded-[8px] bg-[#08090A] border border-[#30363D] px-3 py-2 text-sm text-[#F0F6FC] font-timer"
+                      />
+                    </label>
+                    <label className="block text-xs font-medium text-[#F0F6FC]">
+                      Exam Date
+                      <input
+                        type="date"
+                        value={examDate}
+                        onChange={(e) => setExamDate(e.target.value)}
+                        className="mt-1 w-full rounded-[8px] bg-[#08090A] border border-[#30363D] px-3 py-2 text-sm text-[#F0F6FC] font-timer"
+                      />
+                    </label>
+                    <div className="grid grid-cols-2 gap-2">
+                      <label className="block text-xs font-medium text-[#F0F6FC]">
+                        Exam Time
+                        <input
+                          type="time"
+                          value={examTime}
+                          onChange={(e) => setExamTime(e.target.value)}
+                          className="mt-1 w-full rounded-[8px] bg-[#08090A] border border-[#30363D] px-2.5 py-2 text-sm text-[#F0F6FC] font-timer"
+                        />
+                      </label>
+                      <label className="block text-xs font-medium text-[#F0F6FC]">
+                        Study Start Time
+                        <input
+                          type="time"
+                          value={dailyStartTime}
+                          onChange={(e) => setDailyStartTime(e.target.value)}
+                          className="mt-1 w-full rounded-[8px] bg-[#08090A] border border-[#30363D] px-2.5 py-2 text-sm text-[#F0F6FC] font-timer"
+                        />
+                      </label>
+                    </div>
+                  </div>
+
+                  <textarea
+                    value={syllabusRaw}
+                    onChange={(e) => setSyllabusRaw(e.target.value)}
+                    rows={5}
+                    placeholder="Paste syllabus chapters/topics here or upload a file above..."
+                    className="w-full rounded-[8px] bg-[#08090A] border border-[#30363D] p-3 text-sm text-[#F0F6FC] placeholder:text-[#62666D]"
+                  />
+
+                  <div className="flex justify-end">
+                    <Button type="submit" variant="mint" disabled={buildingTimetable || extracting}>
+                      {buildingTimetable ? 'Generating Room Timetable...' : 'Generate & Share Exam Timetable'}
+                    </Button>
+                  </div>
+                </form>
+              )}
+
+              {/* CHANNEL 3: #exam-schedule (Dated Timetable Overview + Start Topic Links) */}
+              {channel === 'exam-schedule' && (
+                <div className="p-4 space-y-4">
+                  {!room.timetable ? (
+                    <div className="rounded-[10px] bg-[#161B22] border border-[#30363D] p-6 text-center space-y-3">
+                      <MessageSquare className="w-6 h-6 text-[#8DD6FF] mx-auto" />
+                      <p className="text-sm font-medium text-[#F0F6FC]">No room timetable generated yet</p>
+                      <p className="text-xs text-[#9198A1]">
+                        Upload your syllabus and enter an Exam Date &amp; Time in <strong className="text-[#8DD6FF]">#syllabus-timetable</strong>.
+                      </p>
+                      <Button
+                        size="sm"
+                        variant="mint"
+                        onClick={() => {
+                          sfx.play('tab');
+                          setChannel('syllabus-timetable');
+                        }}
+                      >
+                        Go to #syllabus-timetable
+                      </Button>
+                    </div>
+                  ) : (
+                    <>
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div>
+                          <h3 className="font-heading text-base font-semibold text-[#F0F6FC]">
+                            {room.timetable.courseTitle}
+                          </h3>
+                          <p className="text-xs text-[#9198A1]">
+                            {room.timetable.studyDaysCount} study day(s) + {room.timetable.revisionReserveDays} revision reserve day(s) • Daily slot from {room.timetable.preferredStartTime}
+                          </p>
+                        </div>
+                        <Button
+                          size="sm"
+                          variant="secondary"
+                          onClick={() => setChannel('syllabus-timetable')}
+                        >
+                          Edit Syllabus / Date
+                        </Button>
+                      </div>
+
+                      {room.separatedQuestions && room.separatedQuestions.length > 0 && (
+                        <div className="rounded-[10px] bg-[#161B22] border border-[#58A6FF]/35 p-3.5 space-y-2.5">
+                          <p className="text-xs font-semibold text-[#8DD6FF]">
+                            Separated &amp; Analyzed Questions ({room.separatedQuestions.length})
+                          </p>
+                          <div className="space-y-2">
+                            {room.separatedQuestions.map((sq, idx) => (
+                              <div
+                                key={sq.id}
+                                className="rounded-[8px] bg-[#0D1117] border border-[#30363D] p-2.5 flex flex-wrap items-center justify-between gap-2 text-xs"
+                              >
+                                <div className="min-w-0">
+                                  <span className="text-[10px] font-semibold uppercase text-[#3FB950]">
+                                    Q{idx + 1} • {sq.topic}
+                                  </span>
+                                  <p className="text-[#F0F6FC] mt-0.5">{sq.question}</p>
+                                </div>
+                                <Button
+                                  size="sm"
+                                  variant="secondary"
+                                  onClick={() => {
+                                    setChannel('lounge');
+                                    void sendMessage(`Analyze Q${idx + 1}: ${sq.question}`, 'chat', true);
+                                  }}
+                                >
+                                  Ask MIKO
+                                </Button>
+                              </div>
+                            ))}
+                          </div>
+                        </div>
+                      )}
+
+                      <div className="space-y-3">
+                        {room.timetable.days.map((day) => (
+                          <div
+                            key={day.dateIso}
+                            className={`rounded-[10px] border p-3.5 space-y-2 ${
+                              day.isRevisionDay
+                                ? 'bg-[#161B22] border-[#E3B341]/50'
+                                : 'bg-[#08090A]/80 border-[#23252A]'
+                            }`}
+                          >
+                            <div className="flex items-center justify-between gap-2 text-xs">
+                              <span className="font-semibold text-[#F0F6FC]">
+                                Day {day.dayNumber} • {day.dayLabel} ({day.dateIso})
+                              </span>
+                              <span
+                                className={`px-2 py-0.5 rounded-full text-[10px] font-medium ${
+                                  day.isRevisionDay
+                                    ? 'bg-[#E3B341]/15 text-[#E3B341]'
+                                    : 'bg-[#238636]/20 text-[#3FB950]'
+                                }`}
+                              >
+                                {day.isRevisionDay ? 'Revision & Backlog Reserve' : `${day.totalMinutes}m planned`}
+                              </span>
+                            </div>
+
+                            <div className="space-y-1.5">
+                              {day.slots.map((slot) => (
+                                <div
+                                  key={slot.slotId}
+                                  className="rounded-[8px] bg-[#161B22] border border-[#30363D] px-3 py-2 flex flex-wrap items-center justify-between gap-2 text-xs"
+                                >
+                                  <div className="min-w-0">
+                                    <p className="font-timer text-[11px] text-[#8DD6FF]">
+                                      {slot.startTime}–{slot.endTime} ({slot.plannedMinutes} min)
+                                    </p>
+                                    <p className="font-medium text-[#F0F6FC]">{slot.title}</p>
+                                    <p className="text-[11px] text-[#9198A1]">{slot.objective}</p>
+                                  </div>
+                                  {slot.taskId && (
+                                    <Link href={`/study/${slot.taskId}`}>
+                                      <Button size="sm" variant="mint">
+                                        <Play className="w-3 h-3" />
+                                        Start Studying
+                                      </Button>
+                                    </Link>
+                                  )}
+                                </div>
+                              ))}
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+                    </>
+                  )}
+                </div>
+              )}
+            </section>
+
+            {/* RIGHT DISCORD MEMBERS PRESENCE SIDEBAR */}
+            <aside className="space-y-3">
+              <RoomBoard members={room.members} />
+              <div className="rounded-[12px] bg-[#0F1011] border border-[#23252A] p-3 space-y-2">
+                <p className="text-[10px] font-semibold uppercase tracking-wider text-[#62666D]">
+                  My Live Presence
+                </p>
+                <div className="grid grid-cols-3 gap-1.5">
+                  {(['studying', 'ready', 'idle'] as const).map((st) => (
+                    <button
+                      key={st}
+                      type="button"
+                      onClick={() => updateMemberStatus(st, room.syllabusTitle)}
+                      className={`px-2 py-1.5 rounded-[7px] text-[11px] font-medium capitalize border transition ${
+                        room.members.find((m) => m.isSelf)?.status === st
+                          ? 'bg-[#161B22] border-[#3FB950]/50 text-[#3FB950]'
+                          : 'bg-[#08090A] border-[#23252A] text-[#8A8F98] hover:text-[#F7F8F8]'
+                      }`}
+                    >
+                      {st}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            </aside>
+            </div>
           </div>
         )}
       </div>

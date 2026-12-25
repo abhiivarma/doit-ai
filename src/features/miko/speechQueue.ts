@@ -1,3 +1,5 @@
+import { sfx } from './sfx';
+
 export type SpeechPriority = 1 | 2 | 3 | 4 | 5;
 
 export interface QueuedSpeechItem {
@@ -30,6 +32,7 @@ class MikoSpeechCoordinator {
     this.textOnly = opts.textOnly;
     this.onCaption = opts.onCaption;
     this.onSpeakingState = opts.onSpeakingState;
+    sfx.configure({ muted: this.muted, textOnly: this.textOnly, volume: this.volume });
     if (this.muted || this.textOnly) {
       this.stopAll();
     }
@@ -37,6 +40,7 @@ class MikoSpeechCoordinator {
 
   /** Call synchronously inside click handler so Chrome allows async audio output cleanly */
   public unlockAudio(): void {
+    sfx.unlock();
     if (typeof window === 'undefined') return;
     try {
       const Ctx = window.AudioContext || (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
@@ -55,6 +59,14 @@ class MikoSpeechCoordinator {
   /** Pleasant soft WebAudio confirmation or firm alert tone */
   public playTone(kind: 'listening' | 'sent' | 'reward' | 'alert'): void {
     if (this.muted || this.textOnly || typeof window === 'undefined') return;
+    if (kind === 'alert') {
+      sfx.play('shout');
+      return;
+    }
+    if (kind === 'reward') {
+      sfx.play('reward');
+      return;
+    }
     try {
       this.unlockAudio();
       const ctx = this.audioCtx;
@@ -63,20 +75,6 @@ class MikoSpeechCoordinator {
       const osc = ctx.createOscillator();
       const gain = ctx.createGain();
       const now = ctx.currentTime;
-
-      if (kind === 'alert') {
-        osc.type = 'triangle';
-        osc.frequency.setValueAtTime(780, now);
-        osc.frequency.setValueAtTime(580, now + 0.14);
-        osc.frequency.setValueAtTime(840, now + 0.28);
-        gain.gain.setValueAtTime(0.14 * this.volume, now);
-        gain.gain.exponentialRampToValueAtTime(0.001, now + 0.48);
-        osc.connect(gain);
-        gain.connect(ctx.destination);
-        osc.start(now);
-        osc.stop(now + 0.5);
-        return;
-      }
 
       osc.type = 'sine';
       if (kind === 'listening') {

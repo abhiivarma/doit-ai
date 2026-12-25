@@ -70,6 +70,17 @@ export default function RoomsLobbyPage() {
           ready: true,
           verifiedXp: profile?.totalXp ?? 0,
           isSelf: true,
+          status: 'ready',
+        },
+      ],
+      messages: [
+        {
+          id: createId('msg'),
+          senderAlias: 'MIKO Room Bot',
+          content: `Welcome to ${roomTitle}! Upload your syllabus with an Exam Date & Time in #syllabus-timetable to auto-generate a shared countdown timetable, or start a synced sprint.`,
+          channel: 'lounge',
+          kind: 'system',
+          createdAt: nowIso,
         },
       ],
       createdAt: nowIso,
@@ -121,6 +132,43 @@ export default function RoomsLobbyPage() {
         variant: 'warning',
       });
       return;
+    }
+    const userAlias = alias.trim() || 'Scholar';
+    const exists = found.members.some((m) => m.alias.toLowerCase() === userAlias.toLowerCase());
+    if (!exists) {
+      const joinedRoom: LocalRoomRecord = {
+        ...found,
+        members: [
+          ...found.members.map((m) => ({ ...m, isSelf: false })),
+          {
+            id: createId('member'),
+            alias: userAlias,
+            ready: true,
+            verifiedXp: profile?.totalXp ?? 0,
+            isSelf: true,
+            status: 'ready',
+          },
+        ],
+        messages: [
+          ...(found.messages ?? []),
+          {
+            id: createId('msg'),
+            senderAlias: 'MIKO Room Bot',
+            content: `${userAlias} joined the study room!`,
+            channel: 'lounge',
+            kind: 'system',
+            createdAt: new Date().toISOString(),
+          },
+        ],
+      };
+      await db.rooms.put(joinedRoom);
+      try {
+        const bc = new BroadcastChannel('doit-ai-rooms');
+        bc.postMessage({ type: 'ROOM_UPDATED', room: joinedRoom });
+        bc.close();
+      } catch {
+        // ignore if BroadcastChannel unavailable
+      }
     }
     router.push(`/rooms/${found.id}`);
   };

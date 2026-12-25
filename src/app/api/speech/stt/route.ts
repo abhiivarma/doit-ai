@@ -11,7 +11,7 @@ import {
 import { callSarvamStt, callSarvamTransliterate } from '@/lib/server/sarvam';
 import { toBasicRomanizedTelugu } from '@/lib/i18n/teLatin';
 
-const MAX_AUDIO_BYTES = 4 * 1024 * 1024; // 4 MB cap for <=30s clip
+const MAX_AUDIO_BYTES = 8 * 1024 * 1024; // 8 MB cap for speech & extracted video audio clips
 
 export async function POST(req: Request) {
   const requestId = getRequestId();
@@ -61,7 +61,7 @@ export async function POST(req: Request) {
     const mode = languageHint === 'mixed-te-en' ? 'codemix' : 'transcribe';
     const res = await callSarvamStt({
       audioBlob: audio,
-      filename: 'recording.webm',
+      filename: (audio as File).name || 'recording.webm',
       languageCode: langParam,
       mode,
       keyterms: ['half-life', 'first-order', 'ligand', 'rate constant', 'ln(2)/k'],

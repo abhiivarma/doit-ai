@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import { TeachRequestSchema, WhiteboardOpSchema } from '@/lib/contracts/api';
 import { sanitizeUntrustedText } from '@/features/learning/rubric';
+import { separateQuestionsLocally } from '@/features/learning/questionSplit';
 import { toBasicRomanizedTelugu } from '@/lib/i18n/teLatin';
 import { budgetGuard } from '@/lib/server/budget';
 import {
@@ -58,16 +59,46 @@ export async function POST(req: Request) {
       });
 
       const structured = extractJsonBlock<{
-        explanation?: string;
-        workedExample?: string;
-        checkQuestion?: string;
-        citations?: Array<{ sourceId: string; page: number; excerpt: string }>;
+        explanation?: unknown;
+        workedExample?: unknown;
+        checkQuestion?: unknown;
+        citations?: unknown[];
+        whiteboardSteps?: unknown[];
         whiteboardOps?: unknown[];
       }>(res.content);
 
-      if (structured?.explanation) {
+      const cleanExplanation =
+        typeof structured?.explanation === 'string'
+          ? structured.explanation.trim()
+          : '';
+
+      if (structured && cleanExplanation) {
+        const cleanWorked =
+          typeof structured.workedExample === 'string'
+            ? structured.workedExample.trim()
+            : structured.workedExample && typeof structured.workedExample === 'object'
+              ? Object.values(structured.workedExample as Record<string, unknown>)
+                  .map((v) => String(v))
+                  .join(' ')
+              : '';
+        const cleanCheck =
+          typeof structured.checkQuestion === 'string' && structured.checkQuestion.trim()
+            ? structured.checkQuestion.trim()
+            : 'Try summarizing this concept in your own words.';
+        const rawSteps = Array.isArray(structured.whiteboardSteps) ? structured.whiteboardSteps : [];
         const rawOps = Array.isArray(structured.whiteboardOps) ? structured.whiteboardOps : [];
-        const coercedOps = rawOps.map((raw, idx) => {
+        const coercedOps = (rawOps.length > 0
+          ? rawOps
+          : rawSteps.map((step, idx) => ({
+              id: `wb-${idx + 1}`,
+              type: idx === 0 ? 'text' : 'highlight',
+              x: 36,
+              y: 36 + idx * 54,
+              content: String(step),
+              stepIndex: idx,
+            }))
+        )
+          .map((raw, idx) => {
           const obj = (raw && typeof raw === 'object' ? raw : {}) as Record<string, unknown>;
           const rawType = String(obj.type ?? 'text').toLowerCase();
           const type =
@@ -99,36 +130,39 @@ export async function POST(req: Request) {
         if (finalOps.length === 0) {
           finalOps = [
             { id: 'wb-1', type: 'text', x: 36, y: 36, content: topicTitle.slice(0, 140), stepIndex: 0 },
-            { id: 'wb-2', type: 'highlight', x: 36, y: 92, content: structured.explanation.slice(0, 220), stepIndex: 1 },
-            ...(structured.workedExample
-              ? [{ id: 'wb-3', type: 'shape' as const, x: 36, y: 158, content: structured.workedExample.slice(0, 220), stepIndex: 2 }]
+            { id: 'wb-2', type: 'highlight', x: 36, y: 92, content: cleanExplanation.slice(0, 220), stepIndex: 1 },
+            ...(cleanWorked
+              ? [{ id: 'wb-3', type: 'shape' as const, x: 36, y: 158, content: cleanWorked.slice(0, 220), stepIndex: 2 }]
               : []),
           ];
         }
 
         const validSourceIds = new Set(safeChunks.map((c) => c.sourceId));
         const citations = (structured.citations ?? [])
-          .filter((c) => validSourceIds.has(c.sourceId))
+          .filter(
+            (c): c is { sourceId: string; page: number; excerpt: string } =>
+              Boolean(c && typeof c === 'object' && 'sourceId' in c && validSourceIds.has(String((c as { sourceId: string }).sourceId)))
+          )
           .slice(0, 4);
 
         let romanizedCaption: string | undefined;
         if (romanizedCaptions && (language === 'te-IN' || language === 'mixed-te-en')) {
           try {
             romanizedCaption = await callSarvamTransliterate({
-              input: structured.explanation.slice(0, 500),
+              input: cleanExplanation.slice(0, 500),
               requestId: `${requestId}_tr`,
             });
           } catch {
-            romanizedCaption = toBasicRomanizedTelugu(structured.explanation);
+            romanizedCaption = toBasicRomanizedTelugu(cleanExplanation);
           }
         }
 
         return apiSuccess(
           {
             mode: 'live_sarvam' as const,
-            explanation: structured.explanation,
-            workedExample: structured.workedExample ?? '',
-            checkQuestion: structured.checkQuestion ?? 'Try summarizing this step in your own words.',
+            explanation: cleanExplanation,
+            workedExample: cleanWorked,
+            checkQuestion: cleanCheck,
             citations:
               citations.length > 0
                 ? citations
@@ -148,15 +182,25 @@ export async function POST(req: Request) {
     }
   }
 
-  // Deterministic grounded Practice Demo tutor response
+  // Deterministic grounded Practice Demo tutor response (analyzing raw extracts cleanly rather than dumping raw paper dumps)
   const primary = safeChunks[0];
   const isChem = primary.sourceId.startsWith('CK') || topicTitle.toLowerCase().includes('kinetics') || topicTitle.toLowerCase().includes('half');
   const isLigand = primary.sourceId.startsWith('CC') || topicTitle.toLowerCase().includes('ligand');
   const isPython = primary.sourceId.startsWith('PY') || topicTitle.toLowerCase().includes('python');
 
-  let explanation = `Based strictly on ${primary.sourceId} (p.${primary.page}): ${primary.excerpt}`;
-  let workedExample = 'Break the core statement into cause -> equation/definition -> unit or edge check.';
-  let checkQuestion = 'In your own words, what is the key relationship proved in this passage?';
+  const separated = separateQuestionsLocally(primary.excerpt, topicTitle);
+  let explanation =
+    separated.length > 0
+      ? `I analyzed your ${primary.sourceId} material (p.${primary.page}) and separated ${separated.length} distinct question(s) around ${separated[0].topic}. Let's tackle Question 1 carefully before moving on.`
+      : `Let's break down ${topicTitle} using ${primary.sourceId} (p.${primary.page}): focus on the core mechanism, why it happens, and test yourself with one concrete example.`;
+  let workedExample =
+    separated.length > 0
+      ? separated[0].hint
+      : 'Break the core statement into cause -> equation/definition -> unit or edge check.';
+  let checkQuestion =
+    separated.length > 0
+      ? separated[0].question
+      : 'In your own words, what is the key relationship proved in this passage?';
   let whiteboardOps: Array<z.infer<typeof WhiteboardOpSchema>> = [
     { id: 'wb-1', type: 'text', x: 40, y: 40, content: topicTitle, color: '#F8FAFC', stepIndex: 0 },
     { id: 'wb-2', type: 'highlight', x: 40, y: 95, content: primary.excerpt.slice(0, 110), color: '#8B5CF6', stepIndex: 1 },

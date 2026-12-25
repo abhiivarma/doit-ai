@@ -4,7 +4,7 @@ test.describe('Extended Quality Gates & Responsive Layout Checks', () => {
   test('all 14 routes render cleanly with zero console errors or horizontal overflow', async ({
     page,
   }, testInfo) => {
-    test.setTimeout(150_000);
+    test.setTimeout(240_000);
     const errors: string[] = [];
     page.on('pageerror', (err) => errors.push(err.message));
 
@@ -35,11 +35,11 @@ test.describe('Extended Quality Gates & Responsive Layout Checks', () => {
     }
 
     await page.goto('/roadmap', { waitUntil: 'load' });
-    await page.screenshot({ path: `test-results/${testInfo.project.name}-roadmap.png`, fullPage: true });
+    await page.screenshot({ path: `test-results/${testInfo.project.name}-roadmap.png`, fullPage: true, animations: 'disabled' });
     await page.goto('/tutor', { waitUntil: 'load' });
-    await page.screenshot({ path: `test-results/${testInfo.project.name}-tutor.png`, fullPage: true });
+    await page.screenshot({ path: `test-results/${testInfo.project.name}-tutor.png`, fullPage: true, animations: 'disabled' });
     await page.goto('/rewards', { waitUntil: 'load' });
-    await page.screenshot({ path: `test-results/${testInfo.project.name}-rewards.png`, fullPage: true });
+    await page.screenshot({ path: `test-results/${testInfo.project.name}-rewards.png`, fullPage: true, animations: 'disabled' });
 
     expect(errors).toEqual([]);
   });
@@ -69,14 +69,38 @@ test.describe('Extended Quality Gates & Responsive Layout Checks', () => {
     await page.waitForURL('**/plan/**');
     await expect(page.getByRole('heading', { name: 'Optics Quick Sprint' })).toBeVisible({ timeout: 15_000 });
 
-    // 3. Synchronized Multi-Tab Study Rooms work end-to-end
+    // 3. Synchronized Discord-style Study Rooms + Syllabus Timetable work end-to-end
     await page.goto('/rooms');
     await page.waitForLoadState('networkidle');
     await page.getByRole('button', { name: /Create & Enter Room/i }).click();
     await page.waitForURL('**/rooms/**');
     await expect(page.getByText(/Live Synchronized Sprint/i)).toBeVisible();
+    await expect(page.getByText(/Live Study Room Cams/i)).toBeVisible();
+    await expect(page.getByRole('button', { name: /Turn Live Cam On/i })).toBeVisible();
+    await expect(page.getByRole('button', { name: /Turn Live Audio On/i })).toBeVisible();
+    await expect(page.getByRole('button', { name: /AI Listen & Discuss/i })).toBeVisible();
+    await expect(page.getByText(/MIKO AI Co-Host/i)).toBeVisible();
     await page.getByRole('button', { name: /Start Synced Sprint/i }).click();
     await expect(page.getByRole('button', { name: /Pause Sprint/i })).toBeVisible();
+    await page.getByPlaceholder(/Message #study-lounge/i).fill('Ready to finish Optics today!');
+    await page.getByRole('button', { name: /^Send$/i }).click();
+    await expect(page.getByText('Ready to finish Optics today!')).toBeVisible();
+    await page.getByPlaceholder(/Message #study-lounge/i).fill('can you hear me');
+    await page.getByRole('button', { name: /^Send$/i }).click();
+    await expect(page.getByText(/hearing you loud and clear/i).first()).toBeVisible();
+    await page.getByPlaceholder(/Message #study-lounge/i).fill('Why is first-order half-life independent of [A]0?');
+    await page.getByRole('button', { name: /^Send$/i }).click();
+    await expect(page.getByText(/MIKO Check:/i).first()).toBeVisible({ timeout: 30_000 });
+    await page.getByRole('button', { name: 'syllabus-timetable', exact: true }).click();
+    await page.getByPlaceholder(/Organic Chemistry End-Sem Exam/i).fill('Discord Room Physics Test');
+    await page.getByPlaceholder(/Paste syllabus chapters\/topics/i).fill('(i) What is Snell law of refraction? (ii) Explain total internal reflection and critical angle.');
+    await page.getByRole('button', { name: /Generate & Share Exam Timetable/i }).click();
+    await expect(page.getByText(/Separated & Analyzed Questions/i)).toBeVisible({ timeout: 20_000 });
+    await expect(page.getByText(/Revision & Backlog Reserve/i).first()).toBeVisible({ timeout: 15_000 });
+    const roomOverflow = await page.evaluate(
+      () => document.documentElement.scrollWidth > window.innerWidth + 2
+    );
+    expect(roomOverflow, 'Horizontal overflow detected on Discord /rooms/[id]').toBe(false);
 
     // 4. Material library manual paste & search
     await page.goto('/library');

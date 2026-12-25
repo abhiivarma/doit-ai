@@ -15,8 +15,8 @@ export async function callSarvamChat(params: {
   temperature?: number;
   requestId: string;
 }): Promise<SarvamChatResult> {
-  // sarvam-105b is a reasoning model; ensure generous token ceiling + low reasoning_effort so message.content is populated
-  const maxTokens = Math.max(1200, Math.min(2200, params.maxTokens ?? 1400));
+  // sarvam-105b is a reasoning model; ensure generous token headroom so reasoning_content completes and populates message.content
+  const maxTokens = Math.max(3200, Math.min(4500, (params.maxTokens ?? 1400) + 1800));
   const est = budgetGuard.estimateUpperBoundInr('chat', {
     inputChars: params.systemPrompt.length + params.userPrompt.length,
     maxOutputTokens: maxTokens,
@@ -47,7 +47,7 @@ export async function callSarvamChat(params: {
         max_tokens: maxTokens,
         temperature: params.temperature ?? 0.25,
       }),
-      signal: AbortSignal.timeout(22_000),
+      signal: AbortSignal.timeout(28_000),
     });
 
     if (!res.ok) {

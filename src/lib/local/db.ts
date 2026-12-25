@@ -16,6 +16,8 @@ import type {
   Topic,
   VerificationMode,
 } from '@/lib/contracts/entities';
+import type { DatedExamTimetable } from '@/features/learning/planner';
+import type { SeparatedQuestionItem } from '@/features/learning/questionSplit';
 import {
   CHEMISTRY_CHUNKS,
   CHEMISTRY_COURSE_ID,
@@ -65,6 +67,19 @@ export const DEFAULT_PREFERENCES: LearnerPreferences = {
   micEnabled: false,
 };
 
+export interface RoomChatMessage {
+  id: string;
+  senderAlias: string;
+  content: string;
+  channel: 'lounge' | 'syllabus-timetable' | 'doubts';
+  kind?: 'chat' | 'system' | 'timetable' | 'miko';
+  workedExample?: string;
+  checkQuestion?: string;
+  citations?: Array<{ sourceId: string; page: number }>;
+  createdAt: string;
+  isSelf?: boolean;
+}
+
 export interface LocalRoomRecord {
   id: string;
   title: string;
@@ -79,7 +94,19 @@ export interface LocalRoomRecord {
     ready: boolean;
     verifiedXp: number;
     isSelf: boolean;
+    status?: 'studying' | 'ready' | 'idle' | 'away';
+    activeTopic?: string;
   }>;
+  messages?: RoomChatMessage[];
+  examDate?: string;
+  examTime?: string;
+  preferredStartTime?: string;
+  dailyStudyMinutes?: number;
+  syllabusTitle?: string;
+  syllabusRaw?: string;
+  courseId?: string;
+  timetable?: DatedExamTimetable | null;
+  separatedQuestions?: SeparatedQuestionItem[];
   createdAt: string;
 }
 

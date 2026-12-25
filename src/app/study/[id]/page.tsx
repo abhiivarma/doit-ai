@@ -48,7 +48,9 @@ import {
   getMikoStrictExitPrompt,
   getMikoWakeAckPrompt,
 } from '@/features/miko/phrases';
+import { detectConversationalCheck } from '@/features/miko/wakeWord';
 import { speechQueue } from '@/features/miko/speechQueue';
+import { sfx } from '@/features/miko/sfx';
 import { retrieveGroundedChunks } from '@/features/learning/retrieve';
 import { createId } from '@/lib/utils';
 import type {
@@ -100,10 +102,11 @@ export default function StudyRoomPage() {
   const tabIdRef = useRef<string>(createTabId());
   const sessionIdRef = useRef<string>(createId('sess'));
   const lastAwayAlertAtRef = useRef<number>(0);
+  const cameraUserOffRef = useRef<boolean>(false);
 
   const demoThresholds = profile?.preferences.demoPresenceThresholds ?? false;
-  const thresholdCueSec = demoThresholds ? 2 : 4;
-  const thresholdVoiceSec = demoThresholds ? 2 : 4;
+  const thresholdCueSec = demoThresholds ? 2 : 3;
+  const thresholdVoiceSec = demoThresholds ? 2 : 3;
   const thresholdPauseSec = demoThresholds ? 8 : 30;
 
   // Load task, source chunks, and initialize session reducer
@@ -389,12 +392,18 @@ export default function StudyRoomPage() {
         },
       });
 
-      if (sig.observation === 'away' && sig.absenceDurationSec >= thresholdVoiceSec) {
+      if (
+        sig.observation === 'away' &&
+        sig.absenceDurationSec >= thresholdVoiceSec &&
+        sessionState.state !== 'break' &&
+        sessionState.state !== 'ended' &&
+        sessionState.pauseReason !== 'manual'
+      ) {
         const now = Date.now();
-        // Shout at thresholdVoiceSec (~3-4s) and repeat every 14s while still away
-        if (now - lastAwayAlertAtRef.current >= 14_000) {
+        // Shout at 3s absence and continuously repeat every 8s while nobody is in front of camera
+        if (now - lastAwayAlertAtRef.current >= 8_000) {
           lastAwayAlertAtRef.current = now;
-          speechQueue.playTone('alert');
+          sfx.play('shout');
           const prompt = getMikoAwayPrompt({
             displayName: profile?.displayName,
             language: profile?.language ?? 'en-IN',
@@ -407,12 +416,27 @@ export default function StudyRoomPage() {
             romanizedCaption: prompt.romanizedCaption,
             language: profile?.language ?? 'en-IN',
           });
+          if (profile?.preferences.muted) {
+            pushToast({
+              title: 'Nobody at screen — Audio Muted!',
+              description: 'Click Unmute MIKO in the top bar so you can hear away alerts.',
+              variant: 'warning',
+            });
+          }
         }
       } else if (sig.observation !== 'away') {
         lastAwayAlertAtRef.current = 0;
       }
     },
-    [profile, thresholdCueSec, thresholdPauseSec, thresholdVoiceSec]
+    [
+      profile,
+      pushToast,
+      sessionState.pauseReason,
+      sessionState.state,
+      thresholdCueSec,
+      thresholdPauseSec,
+      thresholdVoiceSec,
+    ]
   );
 
   const handleToggleFullscreen = async () => {
@@ -445,6 +469,10 @@ export default function StudyRoomPage() {
 
   const handleStartOrResume = async () => {
     speechQueue.unlockAudio();
+    sfx.play('start');
+    if (!cameraUserOffRef.current) {
+      setCameraEnabled(true);
+    }
     let fsRefused = false;
     let fsActive = Boolean(document.fullscreenElement);
     if (profile?.preferences.strictFullscreen && !fsActive) {
@@ -479,6 +507,7 @@ export default function StudyRoomPage() {
   };
 
   const handleFinishTopic = () => {
+    sfx.play('complete');
     setCameraEnabled(false);
     dispatch({ type: 'FINISH_TOPIC', payload: { nowMs: Date.now() } });
     router.push(`/recall/${task?.id ?? taskIdParam}?session=${sessionState.sessionId}`);
@@ -552,6 +581,21 @@ export default function StudyRoomPage() {
       speechQueue.playTone('listening');
 
       if (trailingQuery && !isAgreementCheck) {
+        const hearing = detectConversationalCheck(trailingQuery, profile?.preferences.mikoName ?? 'MIKO');
+        if (hearing.matched) {
+          speechQueue.speak({
+            id: `hear-${Date.now()}`,
+            priority: 2,
+            text: hearing.replyText,
+            language: profile?.language ?? 'en-IN',
+          });
+          pushToast({
+            title: `${profile?.preferences.mikoName ?? 'MIKO'}`,
+            description: hearing.replyText,
+            variant: 'info',
+          });
+          return;
+        }
         pushToast({
           title: `${profile?.preferences.mikoName ?? 'MIKO'} heard you`,
           description: `"${trailingQuery}"`,
@@ -813,7 +857,12 @@ export default function StudyRoomPage() {
                 type="button"
                 onClick={() => {
                   speechQueue.unlockAudio();
-                  setCameraEnabled((prev) => !prev);
+                  sfx.play('click');
+                  setCameraEnabled((prev) => {
+                    const next = !prev;
+                    cameraUserOffRef.current = !next;
+                    return next;
+                  });
                 }}
                 className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-[7px] border text-xs font-medium transition ${
                   cameraEnabled
@@ -916,7 +965,10 @@ export default function StudyRoomPage() {
                 <button
                   key={tab.id}
                   type="button"
-                  onClick={() => setActiveTab(tab.id as typeof activeTab)}
+                  onClick={() => {
+                    sfx.play('tab');
+                    setActiveTab(tab.id as typeof activeTab);
+                  }}
                   className={`inline-flex items-center gap-2 px-3.5 py-2 rounded-[8px] text-xs font-medium min-h-[38px] border transition ${
                     activeTab === tab.id
                       ? 'bg-[#161B22] border-[#30363D] text-[#F7F8F8]'
@@ -988,19 +1040,24 @@ export default function StudyRoomPage() {
           state={sessionState.state}
           isFullscreen={isFullscreen}
           onStartOrResume={handleStartOrResume}
-          onPause={() => dispatch({ type: 'MANUAL_PAUSE', payload: { nowMs: Date.now() } })}
-          onBreak={() =>
+          onPause={() => {
+            sfx.play('pause');
+            dispatch({ type: 'MANUAL_PAUSE', payload: { nowMs: Date.now() } });
+          }}
+          onBreak={() => {
+            sfx.play('break');
             dispatch({
               type: 'START_BREAK',
               payload: { nowMs: Date.now(), breakSeconds: 5 * 60 },
-            })
-          }
-          onEndBreak={() =>
+            });
+          }}
+          onEndBreak={() => {
+            sfx.play('start');
             dispatch({
               type: 'END_BREAK',
               payload: { nowMs: Date.now(), autoStartOptIn: true },
-            })
-          }
+            });
+          }}
           onAskMiko={() => {
             setAskAutoMic(false);
             setAskDialogOpen(true);

@@ -67,11 +67,13 @@ All Sarvam integrations live strictly on the server in `src/lib/server/sarvam.ts
 | **Voice Input (STT)** | `POST /api/speech/stt` | `POST /speech-to-text`<br>`saaras:v4` | Processes `<= 4 MB` audio clips (`<= 30s`) with binary signature verification (`validateServerBufferSignature`), domain `keyterms`, and automatic mode switching (`codemix` for `mixed-te-en`, `transcribe` for `en-IN`/`te-IN`). |
 | **MIKO Voice Output (TTS)** | `POST /api/speech/tts` | `POST /text-to-speech`<br>`bulbul:v4-flash` (`bulbul:v3` fallback) | Streams `audio/wav` using `simran_en_edtech_bot` (English) or `sravani_te_companion` (Telugu). Automatically retries with verified `bulbul:v3` speakers (`simran` / `kavya`) if needed, plus browser `speechSynthesis` fallback offline. |
 | **Romanized Telugu Captions** | `/api/teach`, `/api/speech/stt`, `/api/speech/tts` | `POST /transliterate`<br>(`te-IN` → `en-IN`) | Attaches live `te-Latn` captions in JSON responses and `X-Romanized-Caption` headers (with deterministic local `toBasicRomanizedTelugu` fallback when offline). |
-| **Handwritten & Scan OCR** | `POST /api/materials/extract` | `POST /doc-ai/v1/job/parse`<br>`/status`, `/results`, `/download-url` | Opt-in OCR (`confirmCloudOcr=true`, `ENABLE_CLOUD_OCR=true`) for textbook photos, handwritten notes, or scanned PDFs (`<= 8 MB`). Polls job status, reads `/results`, or inflates Markdown/text from Sarvam's result ZIP archive directly via `node:zlib`. |
+| **Question & Video Analyzer** | `POST /api/materials/analyze` | `POST /v2/chat/completions`<br>`sarvam-105b` (`ANALYZER_SYSTEM_PROMPT`) | Analyzes uploaded video transcripts (`videoExtract.ts` → `saaras:v4` STT / slide PNG OCR) or documents, separates multi-question text cleanly into standalone items (`separateQuestionsLocally`), and auto-submits tasks & timetables. |
+| **MIKO Hearing Check & Co-Host** | Client & `/rooms/[id]` | `detectConversationalCheck` + `speechQueue` | Immediately replies aloud to `"Can you hear me?"` (`"Yes, I am hearing you loud and clear!"`), isolates room context so unrelated PDFs never leak, and analyzes extracts before asking ONE clean check question. |
 
 ### 2. Why `reasoning_effort: 'low'` & Coerced Pipelines Matter
 
-- **`sarvam-105b` token budgeting:** Because `sarvam-105b` is a reasoning model, `callSarvamChat()` sets `reasoning_effort: 'low'` and enforces `max_tokens` between `1200` and `2200` so reasoning tokens never starve the final structured JSON `message.content`.
+- **Handwritten & Scan OCR (`POST /api/materials/extract`):** Uses Sarvam Document AI (`POST /doc-ai/v1/job/parse` → `/status`, `/results`, `/download-url`) with `confirmCloudOcr=true` and `node:zlib` ZIP/Markdown inflation for textbook photos, handwritten notes, or silent lecture slide frames.
+- **Video / Audio Extraction (`src/features/learning/videoExtract.ts`):** Decodes uploaded `.mp4`/`.webm`/`.mov`/`.mp3`/`.wav` tracks into 16 kHz mono WAV for `POST /api/speech/stt` (`saaras:v4`), automatically runs `POST /api/materials/analyze` to separate embedded questions, and auto-submits courses, separated question cards, and dated exam timetables across `/rooms/[id]`, `/plan`, and `/library`.
 - **Whiteboard Resilience:** AI-generated whiteboard operations in `/api/teach` pass through type normalization (`equation`/`math` → `formula`, `box`/`diagram` → `shape`), coordinate clamping, and `WhiteboardOpSchema` validation—synthesizing clean fallback visual cards automatically if raw model steps are sparse.
 - **Anti-Injection Prompting (`src/lib/server/prompts/systemPrompts.ts`):** All system prompts treat uploaded textbook excerpts and student recall text strictly as untrusted data and forbid inventing citations or overriding rubric marks.
 
@@ -105,17 +107,17 @@ DOIT AI ships with `AI_ENABLED=false` by default and tracks spend against `AI_FR
 ### 2. MIKO 3D Companion & Voice State Machine (`src/components/miko/`, `src/features/miko/`)
 - **Procedural 3D Robot (`Robot.tsx`, `Face.tsx`, `Hands.tsx`, `Props.tsx`):** Built in Three.js / React Three Fiber with pearl-ceramic torso, glossy dark visor, luminous eyes driven by live smoothed webcam gaze (`gazeX`, `gazeY`), floating mitten hands, and context props (miniature book + pencil while reading/writing, cozy pillow during breaks). Draggable directly across the Study Room viewport.
 - **20-State Animation Derivation (`animationState.ts`):** `deriveMikoStateFromContext()` maps live speech, listening, thinking, session state, phone detection, reading/writing posture, and head gaze into: `idle`, `floating`, `blinking`, `greeting`, `smiling`, `thinking`, `listening`, `speaking`, `reading`, `writing`, `looking_left`, `looking_right`, `looking_down`, `curious`, `concerned`, `encouraging`, `celebrating`, `sleeping`, `taking_a_break`, and `victory_dance`.
-- **Audio Coordination (`speechQueue.ts`):** Prioritized playback queue (`1–5`), WebAudio `unlockAudio()` on user click, soft chimes (`listening`, `sent`, `reward`, `alert`), mute/text-only controls, and a prominent top-HUD **Unmute MIKO** action whenever sound is muted.
+- **Audio Coordination & Rich WebAudio SFX (`speechQueue.ts`, `sfx.ts`):** Prioritized voice queue (`1–5`), WebAudio `unlockAudio()`, tactile feedback SFX (`start`, `pause`, `break`, `click`, `tab`, `chat`, `timetable`, `reward`, `complete`), loud 3-burst `shout` siren when absent, and a prominent top-HUD **Unmute MIKO** action whenever sound is muted.
 - **Hands-Free Wake-Word Listener (`WakeWordListener.tsx`, `wakeWord.ts`):** Optional **`Hey MIKO Voice`** mode (persisted in `localStorage`) uses continuous Chrome `SpeechRecognition` (`detectWakePhrase`) matching `"Hey MIKO"`, `"Hey, hey MIKO"`, phonetic variations (`mico`, `meeko`, `meeco`, `mika`, `niko`), and the learner's custom agent name. Supports quick agreement checks (MIKO answers aloud and opens a 9s follow-up listening window) or direct trailing questions sent straight to `/api/teach` and rendered on the whiteboard.
 
 ### 3. On-Device Computer Vision (`src/features/vision/`)
-- **Zero-Server Video Processing:** Opt-in browser pipeline using `@mediapipe/tasks-vision` (WASMs copied locally to `public/wasm/`).
+- **Zero-Server Video Processing:** Opt-in browser pipeline using `@mediapipe/tasks-vision` (WASMs copied locally to `public/wasm/`), auto-starting cleanly when you click **Start Studying** (unless toggled **Camera Off** manually).
 - **Models & Hardware Adaptation (`signals.ts`):**
   - `FaceLandmarker` (`minFaceDetectionConfidence: 0.62`, `minFacePresenceConfidence: 0.62`, `minTrackingConfidence: 0.58`, bounding-box size guard against wall textures), initializing GPU delegate first and falling back cleanly to CPU.
   - `EfficientDet-Lite0` COCO object detector (`book`, `cell phone`, `laptop`) sampled at `640×480` (~5 face checks/sec, ~1 object check/sec) for smooth performance on 8 GB Windows laptops.
 - **Temporal Posture Classifier (`classifier.ts`):**
   - Smooths frames over a `4.5s` rolling window and detects `screen_likely`, `book_likely`, `possible_writing` (downward pitch with book/desk posture—never penalized), `phone_visible` (calm confirmation banner with **Still Studying** or **Allow Phone for Task**), and `away`.
-  - Four consecutive missing-face frames transition cleanly to `'away'` (~0.9s), and sustained absence triggers a visual check-in followed by repeating 14-second spoken MIKO callouts and an automatic 3-second cancelable auto-resume countdown when you return.
+  - Four consecutive missing-face frames transition cleanly to `'away'` (~0.9s). When nobody is in front of the camera for **3s**, MIKO plays a 3-burst alarm siren and shouts continuously every **8s** until you return (followed by a 3s cancelable auto-resume countdown).
 
 ### 4. Study Workspace Tools (`src/components/study/`, `src/components/recall/`)
 - **Source Material Viewer:** Displays grounded textbook chunks with exact page badges.
@@ -131,7 +133,10 @@ DOIT AI ships with `AI_ENABLED=false` by default and tracks spend against `AI_FR
   - `+5 XP` + `5 coins`: Due spaced-repetition review (`>= 70%` accuracy)
 - **Spaced Repetition (`reviews.ts`):** Automatically schedules open topic reviews at **`+1d`**, **`+3d`**, and **`+7d`**.
 - **Progression & Shop:** `100 XP / level`; Level 3 automatically unlocks **Modern Library Hall**; coins unlock cosmetic MIKO visors, floating accessories, shells, and environments from `SHOP_CATALOG`.
-- **Multiplayer Study Rooms (`src/app/rooms/`):** Create or join private rooms via 6-character invite codes with synchronized sprint timers and verified-XP leaderboards—synced locally across browser tabs via `BroadcastChannel('doit-ai-rooms')` or backed by Supabase PostgreSQL + Realtime when configured.
+- **Dated Exam Timetable & Discord-Style Study Rooms (`planner.ts`, `RoomVideoStage.tsx`, `src/app/rooms/[id]/`, `/calendar`, `/plan`):**
+  - Discord-style `/rooms/[id]` with live **All-Cams Video & Audio Stage** (`RTCPeerConnection` multi-tab video/audio streaming via `BroadcastChannel('doit-ai-rooms-rtc-<roomId>')` + **MIKO AI Co-Host** talking avatar tile + **AI Listen & Discuss** continuous speech listener that hears group discussions, answers spoken doubts via `/api/teach` + Sarvam TTS, and chimes in with follow-up questions), channels (`#study-lounge`, `#syllabus-timetable` upload + Exam Date & Time picker, `#exam-schedule` countdown links), synced sprint timer, and member presence sidebar (`Studying`, `Ready`, `Idle`, `Away`).
+  - `buildDatedExamTimetable()` distributes uploaded syllabus chapters evenly from today until the chosen **Exam Date & Time**, automatically assigning daily study time windows and reserving final day(s) for Revision & Backlog recovery.
+  - Standalone **AI Tutor (`/tutor`)** also supports **`Always-On Talk With MIKO`** and speaks follow-up check questions aloud after explaining doubts.
 
 ---
 
@@ -297,7 +302,7 @@ The workspace was verified on **Next.js `16.5.3` (Turbopack) + React `19.3.1`** 
 
 - **TypeScript (`npm run typecheck`):** Passed (`0` errors)
 - **ESLint (`npm run lint`):** Passed (`0` errors)
-- **Unit & Integration (`npm run test`):** `10` test files / `32` tests passed (`clock`, `rubric`, `xp`, `planner`, `vision`, `wakeWord`, `privacy`, `completion`, `sarvam`, `rooms`)
-- **Production Build (`npm run build`):** All `29` static/dynamic routes compiled cleanly
-- **Browser E2E (`npm run test:e2e`):** `12/12` Playwright tests passed across desktop Chromium and mobile (`390×844`) covering guest start, study room controls, white whiteboard, Ask MIKO, recall follow-up grading, idempotent XP, offline recovery, multi-tab rooms, and responsive layout gates.
+- **Unit & Integration (`npm run test`):** `10` test files / `35` tests passed (`clock`, `rubric`, `xp`, `planner`, `questionSplit`, `vision`, `wakeWord`, `privacy`, `completion`, `sarvam`, `rooms`)
+- **Production Build (`npm run build`):** All `30` static/dynamic routes compiled cleanly
+- **Browser E2E (`npm run test:e2e`):** `12/12` Playwright tests passed (`5.6m`) across desktop Chromium and mobile (`390×844`) covering guest start, study room controls, white whiteboard, Ask MIKO, Discord-style All-Cams stage + hearing checks + live AI Q&A + separated question extraction & `#syllabus-timetable` dated scheduling, recall follow-up grading, idempotent XP, offline recovery, and responsive layout gates.
 - **Note on Hardware Tests:** Automated headless Chromium runs do not attach physical webcam or microphone hardware, so live webcam MediaPipe classification (`PresenceCameraPanel`) and live microphone wake-word speech recognition (`WakeWordListener`) were verified via unit tests and DOM/route compilation and should be tested interactively in desktop Chrome with local camera/microphone permissions.
