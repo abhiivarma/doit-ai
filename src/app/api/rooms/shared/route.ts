@@ -8,9 +8,8 @@ import {
   verifySameOrigin,
 } from '@/lib/server/limits';
 import {
-  findSharedRoomByCode,
-  getSharedRoomById,
-  joinSharedRoomByCode,
+  hydrateSharedRoomFromSupabaseByCode,
+  hydrateSharedRoomFromSupabaseById,
   upsertSharedRoom,
 } from '@/lib/server/roomStore';
 import type { LocalRoomRecord } from '@/lib/local/db';
@@ -65,12 +64,12 @@ export async function GET(req: Request) {
   const code = searchParams.get('code')?.trim();
 
   if (id) {
-    const room = getSharedRoomById(id);
+    const room = await hydrateSharedRoomFromSupabaseById(id);
     if (!room) return apiFailure('INVALID_INPUT', 'Room not found.', requestId, 404);
     return apiSuccess({ room }, requestId);
   }
   if (code) {
-    const room = findSharedRoomByCode(code);
+    const room = await hydrateSharedRoomFromSupabaseByCode(code, 'Guest', undefined, false);
     if (!room) return apiFailure('INVALID_INPUT', 'Room code not found or expired.', requestId, 404);
     return apiSuccess({ room }, requestId);
   }
@@ -99,10 +98,11 @@ export async function POST(req: Request) {
   }
 
   if (parsed.data.action === 'join') {
-    const joined = joinSharedRoomByCode(
+    const joined = await hydrateSharedRoomFromSupabaseByCode(
       parsed.data.inviteCode,
       parsed.data.alias,
-      parsed.data.memberId
+      parsed.data.memberId,
+      true
     );
     if (!joined) {
       return apiFailure(

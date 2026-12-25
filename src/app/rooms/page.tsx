@@ -34,12 +34,48 @@ export default function RoomsLobbyPage() {
   const [inviteCodeInput, setInviteCodeInput] = useState('');
 
   const alias = aliasOverride ?? (profile?.displayName?.trim() || 'StudyBuddy');
+  const cloudRoomsReady = capabilities.roomsEnabled && capabilities.supabaseConfigured;
 
   useEffect(() => {
-    db.rooms.toArray().then(setRooms).catch(() => undefined);
-  }, []);
+    let active = true;
+    async function loadRooms() {
+      const localList = await db.rooms.toArray().catch(() => [] as LocalRoomRecord[]);
+      const byId = new Map<string, LocalRoomRecord>(localList.map((r) => [r.id, r]));
 
-  const cloudRoomsReady = capabilities.roomsEnabled && capabilities.supabaseConfigured;
+      if (cloudRoomsReady) {
+        try {
+          const res = await fetch('/api/rooms');
+          if (res.ok) {
+            const json = (await res.json()) as { ok: boolean; data?: { rooms: LocalRoomRecord[] } };
+            if (json.ok && Array.isArray(json.data?.rooms)) {
+              for (const cloudRoom of json.data.rooms) {
+                const existing = byId.get(cloudRoom.id);
+                const merged: LocalRoomRecord = {
+                  ...(existing ?? {}),
+                  ...cloudRoom,
+                };
+                byId.set(merged.id, merged);
+                await db.rooms.put(merged).catch(() => undefined);
+              }
+            }
+          }
+        } catch {
+          // keep local rooms cleanly if offline/guest
+        }
+      }
+
+      if (active) {
+        const sorted = Array.from(byId.values()).sort((a, b) =>
+          (b.createdAt || '').localeCompare(a.createdAt || '')
+        );
+        setRooms(sorted);
+      }
+    }
+    void loadRooms();
+    return () => {
+      active = false;
+    };
+  }, [cloudRoomsReady]);
 
   const generateCode = () =>
     Math.random().toString(36).slice(2, 8).toUpperCase().padEnd(6, 'X');
@@ -60,10 +96,39 @@ export default function RoomsLobbyPage() {
         });
         const json = (await res.json()) as {
           ok: boolean;
-          data?: { room: { id: string }; inviteCode: string };
+          data?: { room: { id: string }; inviteCode: string; localRoom?: LocalRoomRecord };
           error?: { message: string };
         };
         if (json.ok && json.data) {
+          const roomObj: LocalRoomRecord = json.data.localRoom ?? {
+            id: json.data.room.id,
+            title: roomTitle,
+            inviteCode: json.data.inviteCode,
+            hostAlias: userAlias,
+            durationMinutes,
+            startAt: null,
+            expiresAt: new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString(),
+            members: [
+              {
+                id: cloudUser.id,
+                alias: userAlias,
+                ready: true,
+                verifiedXp: profile?.totalXp ?? 0,
+                isSelf: true,
+                status: 'ready',
+              },
+            ],
+            createdAt: new Date().toISOString(),
+          };
+          try {
+            window.localStorage.setItem(
+              `doit-ai:room-self:${roomObj.id}`,
+              JSON.stringify({ memberId: cloudUser.id, alias: userAlias })
+            );
+          } catch {
+            // ignore storage errors
+          }
+          await db.rooms.put(roomObj);
           pushToast({ title: `Cloud room created! Code: ${json.data.inviteCode}`, variant: 'success' });
           router.push(`/rooms/${json.data.room.id}`);
           return;
@@ -157,10 +222,29 @@ export default function RoomsLobbyPage() {
         });
         const json = (await res.json()) as {
           ok: boolean;
-          data?: { room: { id: string } };
+          data?: { room: { id: string }; localRoom?: LocalRoomRecord; memberId?: string };
           error?: { message: string };
         };
         if (json.ok && json.data) {
+          const selfId = json.data.memberId ?? cloudUser.id;
+          try {
+            window.localStorage.setItem(
+              `doit-ai:room-self:${json.data.room.id}`,
+              JSON.stringify({ memberId: selfId, alias: userAlias })
+            );
+          } catch {
+            // ignore storage errors
+          }
+          if (json.data.localRoom) {
+            const normalized: LocalRoomRecord = {
+              ...json.data.localRoom,
+              members: json.data.localRoom.members.map((m) => ({
+                ...m,
+                isSelf: m.id === selfId,
+              })),
+            };
+            await db.rooms.put(normalized);
+          }
           router.push(`/rooms/${json.data.room.id}`);
           return;
         }
@@ -377,10 +461,16 @@ export default function RoomsLobbyPage() {
           </form>
         </div>
 
-        {/* Saved / Recent Rooms */}
-        {rooms.length > 0 && (
-          <section className="rounded-[12px] bg-[#0F1011] border border-[#23252A] p-5 space-y-3">
-            <h2 className="font-heading text-sm font-semibold text-[#F7F8F8]">Active Local Rooms</h2>
+        {/* Saved / Recent & Cloud Rooms */}
+        <section className="rounded-[12px] bg-[#0F1011] border border-[#23252A] p-5 space-y-3">
+          <h2 className="font-heading text-sm font-semibold text-[#F7F8F8]">
+            Your Active Study Rooms ({rooms.length})
+          </h2>
+          {rooms.length === 0 ? (
+            <p className="text-xs text-[#8A8F98]">
+              No active rooms joined on this account yet — create a private study room above, enter a friend&apos;s 6-character code, or open an invite room link directly.
+            </p>
+          ) : (
             <div className="grid sm:grid-cols-2 gap-3">
               {rooms.map((r) => (
                 <Link
@@ -398,8 +488,8 @@ export default function RoomsLobbyPage() {
                 </Link>
               ))}
             </div>
-          </section>
-        )}
+          )}
+        </section>
       </div>
     </AppShell>
   );

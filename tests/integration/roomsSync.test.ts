@@ -1,6 +1,11 @@
 import { describe, expect, it } from 'vitest';
 import { pollRtcSignals, postRtcSignal } from '@/lib/server/rtcStore';
-import { joinSharedRoomByCode, upsertSharedRoom } from '@/lib/server/roomStore';
+import {
+  getSupabaseRoomsForUser,
+  hydrateSharedRoomFromSupabaseByCode,
+  joinSharedRoomByCode,
+  upsertSharedRoom,
+} from '@/lib/server/roomStore';
 import type { LocalRoomRecord } from '@/lib/local/db';
 
 describe('rtcStore & roomStore cross-browser sync', () => {
@@ -83,5 +88,38 @@ describe('rtcStore & roomStore cross-browser sync', () => {
     });
     expect(synced.members).toHaveLength(2);
     expect(synced.timerRunning).toBe(true);
+  });
+
+  it('lists joined/hosted rooms for a friend userId and resolves shared invite codes seamlessly', async () => {
+    const code = `FRND${Math.floor(10 + Math.random() * 89)}`;
+    const room: LocalRoomRecord = {
+      id: `room-frnd-${Date.now()}`,
+      title: 'Friend Sync Test Room',
+      inviteCode: code,
+      hostAlias: 'HostUser',
+      durationMinutes: 25,
+      startAt: null,
+      expiresAt: new Date(Date.now() + 60_000).toISOString(),
+      members: [
+        {
+          id: 'supabase-host-uid',
+          alias: 'HostUser',
+          ready: true,
+          verifiedXp: 0,
+          isSelf: false,
+          status: 'ready',
+        },
+      ],
+      messages: [],
+      createdAt: new Date().toISOString(),
+    };
+    upsertSharedRoom(room);
+
+    const joined = await hydrateSharedRoomFromSupabaseByCode(code, 'FriendUser', 'supabase-friend-uid', true);
+    expect(joined).not.toBeNull();
+    expect(joined?.members.some((m) => m.id === 'supabase-friend-uid')).toBe(true);
+
+    const listedForFriend = await getSupabaseRoomsForUser('supabase-friend-uid');
+    expect(listedForFriend.some((r) => r.id === room.id)).toBe(true);
   });
 });

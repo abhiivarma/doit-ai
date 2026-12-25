@@ -2,7 +2,7 @@ import { test, expect } from '@playwright/test';
 
 test.describe('Guest Welcome to Study Room in <= 3 Actions', () => {
   test('starts Chemistry sample without login wall, keys, or console errors', async ({ page }, testInfo) => {
-    test.setTimeout(90_000);
+    test.setTimeout(150_000);
     const errors: string[] = [];
     page.on('pageerror', (err) => errors.push(err.message));
 

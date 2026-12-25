@@ -1,8 +1,10 @@
 import 'server-only';
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import type { LocalRoomRecord } from '@/lib/local/db';
+import { createSupabaseAdminClient } from '@/lib/supabase/server';
 
 const STORE_FILE = path.join(os.tmpdir(), 'doit-ai-shared-rooms-v1.json');
 
@@ -151,4 +153,208 @@ export function joinSharedRoomByCode(code: string, alias: string, memberId?: str
   };
 
   return upsertSharedRoom(updated);
+}
+
+interface SupabaseRoomRow {
+  id: string;
+  host_id: string;
+  title: string;
+  expires_at: string;
+  start_at: string | null;
+  duration_minutes: number;
+  created_at: string;
+}
+
+interface SupabaseRoomMemberRow {
+  room_id: string;
+  user_id: string;
+  alias: string;
+  ready: boolean;
+  verified_xp: number;
+}
+
+function buildLocalRoomFromSupabase(
+  row: SupabaseRoomRow,
+  memberRows: SupabaseRoomMemberRow[],
+  inviteCodeOverride?: string
+): LocalRoomRecord {
+  const cached = getSharedRoomById(row.id);
+  const resolvedCode =
+    inviteCodeOverride?.trim().toUpperCase() ||
+    cached?.inviteCode ||
+    row.id.replace(/-/g, '').slice(0, 6).toUpperCase();
+
+  const members: LocalRoomRecord['members'] = memberRows.map((m) => {
+    const cachedMember = cached?.members.find((cm) => cm.id === m.user_id);
+    return {
+      id: m.user_id,
+      alias: m.alias || cachedMember?.alias || 'Scholar',
+      ready: Boolean(m.ready ?? cachedMember?.ready ?? true),
+      verifiedXp: Number(m.verified_xp ?? cachedMember?.verifiedXp ?? 0),
+      isSelf: false,
+      status: cachedMember?.status ?? (m.ready ? 'ready' : 'idle'),
+      activeTopic: cachedMember?.activeTopic,
+    };
+  });
+
+  const hostAlias =
+    members.find((m) => m.id === row.host_id)?.alias ||
+    cached?.hostAlias ||
+    'Host';
+
+  const record: LocalRoomRecord = {
+    ...(cached ?? {}),
+    id: row.id,
+    title: row.title,
+    inviteCode: resolvedCode,
+    hostAlias,
+    durationMinutes: row.duration_minutes || cached?.durationMinutes || 25,
+    startAt: row.start_at ?? cached?.startAt ?? null,
+    expiresAt: row.expires_at,
+    members: members.length > 0 ? members : cached?.members ?? [],
+    messages:
+      cached?.messages && cached.messages.length > 0
+        ? cached.messages
+        : [
+            {
+              id: `msg-init-${row.id.slice(0, 8)}`,
+              senderAlias: 'MIKO Room Bot',
+              content: `Welcome to ${row.title}! Upload your syllabus with an Exam Date & Time in #syllabus-timetable to auto-generate a shared countdown timetable, or start a synced sprint.`,
+              channel: 'lounge',
+              kind: 'system',
+              createdAt: row.created_at || new Date().toISOString(),
+            },
+          ],
+    createdAt: row.created_at || cached?.createdAt || new Date().toISOString(),
+  };
+
+  return upsertSharedRoom(record);
+}
+
+export async function hydrateSharedRoomFromSupabaseById(id: string): Promise<LocalRoomRecord | null> {
+  const local = getSharedRoomById(id);
+  if (local) return local;
+
+  if (!/^[0-9a-f-]{36}$/i.test(id)) return null;
+  const admin = createSupabaseAdminClient();
+  if (!admin) return null;
+
+  const { data: row } = await admin
+    .from('rooms')
+    .select('id, host_id, title, expires_at, start_at, duration_minutes, created_at')
+    .eq('id', id)
+    .gt('expires_at', new Date().toISOString())
+    .single();
+  if (!row) return null;
+
+  const { data: memberRows } = await admin
+    .from('room_members')
+    .select('room_id, user_id, alias, ready, verified_xp')
+    .eq('room_id', row.id);
+
+  return buildLocalRoomFromSupabase(
+    row as SupabaseRoomRow,
+    (memberRows ?? []) as SupabaseRoomMemberRow[]
+  );
+}
+
+export async function hydrateSharedRoomFromSupabaseByCode(
+  code: string,
+  alias: string,
+  memberId?: string,
+  joinIfMissing = false
+): Promise<LocalRoomRecord | null> {
+  const existingLocal = findSharedRoomByCode(code);
+  if (existingLocal) {
+    return joinIfMissing ? joinSharedRoomByCode(code, alias, memberId) : existingLocal;
+  }
+
+  const cleanCode = code.trim().toUpperCase();
+  if (!cleanCode) return null;
+  const admin = createSupabaseAdminClient();
+  if (!admin) return null;
+
+  const digest = crypto.createHash('sha256').update(cleanCode).digest('hex');
+  const { data: row } = await admin
+    .from('rooms')
+    .select('id, host_id, title, expires_at, start_at, duration_minutes, created_at')
+    .eq('invite_digest', digest)
+    .gt('expires_at', new Date().toISOString())
+    .single();
+  if (!row) return null;
+
+  const { data: memberRows } = await admin
+    .from('room_members')
+    .select('room_id, user_id, alias, ready, verified_xp')
+    .eq('room_id', row.id);
+
+  buildLocalRoomFromSupabase(
+    row as SupabaseRoomRow,
+    (memberRows ?? []) as SupabaseRoomMemberRow[],
+    cleanCode
+  );
+  return joinIfMissing ? joinSharedRoomByCode(cleanCode, alias, memberId) : findSharedRoomByCode(cleanCode);
+}
+
+export async function getSupabaseRoomsForUser(userId: string): Promise<LocalRoomRecord[]> {
+  const resultsById = new Map<string, LocalRoomRecord>();
+  const store = getGlobalStore();
+  const nowMs = Date.now();
+
+  for (const room of Object.values(store.byId)) {
+    const unexpired = !room.expiresAt || new Date(room.expiresAt).getTime() > nowMs;
+    if (unexpired && room.members.some((m) => m.id === userId)) {
+      resultsById.set(room.id, room);
+    }
+  }
+
+  const admin = createSupabaseAdminClient();
+  if (admin) {
+    const nowIso = new Date().toISOString();
+    const [{ data: hostedRows }, { data: membershipRows }] = await Promise.all([
+      admin
+        .from('rooms')
+        .select('id, host_id, title, expires_at, start_at, duration_minutes, created_at')
+        .eq('host_id', userId)
+        .gt('expires_at', nowIso),
+      admin.from('room_members').select('room_id').eq('user_id', userId),
+    ]);
+
+    const memberIds = ((membershipRows ?? []) as Array<{ room_id: string }>).map((r) => r.room_id);
+    const hostedIds = new Set(((hostedRows ?? []) as SupabaseRoomRow[]).map((r) => r.id));
+    const missingIds = memberIds.filter((id) => !hostedIds.has(id));
+
+    let extraRows: SupabaseRoomRow[] = [];
+    if (missingIds.length > 0) {
+      const { data } = await admin
+        .from('rooms')
+        .select('id, host_id, title, expires_at, start_at, duration_minutes, created_at')
+        .in('id', missingIds)
+        .gt('expires_at', nowIso);
+      extraRows = (data ?? []) as SupabaseRoomRow[];
+    }
+
+    const allRows = [...((hostedRows ?? []) as SupabaseRoomRow[]), ...extraRows];
+    if (allRows.length > 0) {
+      const { data: allMembers } = await admin
+        .from('room_members')
+        .select('room_id, user_id, alias, ready, verified_xp')
+        .in(
+          'room_id',
+          allRows.map((r) => r.id)
+        );
+      const membersByRoom = new Map<string, SupabaseRoomMemberRow[]>();
+      for (const m of (allMembers ?? []) as SupabaseRoomMemberRow[]) {
+        const list = membersByRoom.get(m.room_id) ?? [];
+        list.push(m);
+        membersByRoom.set(m.room_id, list);
+      }
+      for (const row of allRows) {
+        const hydrated = buildLocalRoomFromSupabase(row, membersByRoom.get(row.id) ?? []);
+        resultsById.set(hydrated.id, hydrated);
+      }
+    }
+  }
+
+  return Array.from(resultsById.values()).sort((a, b) => b.createdAt.localeCompare(a.createdAt));
 }

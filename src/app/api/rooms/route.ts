@@ -8,7 +8,27 @@ import {
   getRequestId,
   verifySameOrigin,
 } from '@/lib/server/limits';
-import { createSupabaseServerClient, isSupabaseServerConfigured } from '@/lib/supabase/server';
+import { getSupabaseRoomsForUser, upsertSharedRoom } from '@/lib/server/roomStore';
+import {
+  createSupabaseAdminClient,
+  createSupabaseServerClient,
+  isSupabaseServerConfigured,
+} from '@/lib/supabase/server';
+import type { LocalRoomRecord } from '@/lib/local/db';
+
+export async function GET(req: Request) {
+  const requestId = getRequestId();
+  if (!checkRateLimit(getActorKey(req), 40)) {
+    return apiFailure('RATE_LIMITED', 'Rate limit exceeded', requestId, 429, true);
+  }
+  const supabase = await createSupabaseServerClient();
+  const user = (await supabase?.auth.getUser())?.data.user;
+  if (!supabase || !user) {
+    return apiFailure('UNAUTHORIZED', 'Sign in required for cloud room listing.', requestId, 401);
+  }
+  const rooms = await getSupabaseRoomsForUser(user.id);
+  return apiSuccess({ rooms }, requestId);
+}
 
 export async function POST(req: Request) {
   const requestId = getRequestId();
@@ -50,8 +70,10 @@ export async function POST(req: Request) {
     return apiFailure('UNAUTHORIZED', 'Sign in required for cloud multiplayer rooms.', requestId, 401);
   }
 
+  const dbClient = createSupabaseAdminClient() ?? supabase;
+
   await Promise.resolve(
-    supabase
+    dbClient
       .from('profiles')
       .upsert(
         { id: user.id, display_name: parsed.data.alias },
@@ -59,7 +81,7 @@ export async function POST(req: Request) {
       )
   ).catch(() => undefined);
 
-  const { data: room, error } = await supabase
+  const { data: room, error } = await dbClient
     .from('rooms')
     .insert({
       host_id: user.id,
@@ -68,14 +90,14 @@ export async function POST(req: Request) {
       expires_at: expiresAt,
       duration_minutes: parsed.data.durationMinutes,
     })
-    .select('id, title, expires_at, duration_minutes')
+    .select('id, title, expires_at, duration_minutes, created_at')
     .single();
 
   if (error || !room) {
     return apiFailure('UPSTREAM_ERROR', 'Failed to create cloud room.', requestId, 500, true);
   }
 
-  await supabase.from('room_members').insert({
+  await dbClient.from('room_members').upsert({
     room_id: room.id,
     user_id: user.id,
     alias: parsed.data.alias,
@@ -83,5 +105,37 @@ export async function POST(req: Request) {
     verified_xp: 0,
   });
 
-  return apiSuccess({ room, inviteCode }, requestId, 201);
+  const nowIso = room.created_at || new Date().toISOString();
+  const localRoom = upsertSharedRoom({
+    id: room.id,
+    title: room.title,
+    inviteCode,
+    hostAlias: parsed.data.alias,
+    durationMinutes: room.duration_minutes,
+    startAt: null,
+    expiresAt: room.expires_at,
+    members: [
+      {
+        id: user.id,
+        alias: parsed.data.alias,
+        ready: true,
+        verifiedXp: 0,
+        isSelf: true,
+        status: 'ready',
+      },
+    ],
+    messages: [
+      {
+        id: `msg-init-${room.id.slice(0, 8)}`,
+        senderAlias: 'MIKO Room Bot',
+        content: `Welcome to ${room.title}! Upload your syllabus with an Exam Date & Time in #syllabus-timetable to auto-generate a shared countdown timetable, or start a synced sprint.`,
+        channel: 'lounge',
+        kind: 'system',
+        createdAt: nowIso,
+      },
+    ],
+    createdAt: nowIso,
+  } satisfies LocalRoomRecord);
+
+  return apiSuccess({ room, inviteCode, localRoom }, requestId, 201);
 }

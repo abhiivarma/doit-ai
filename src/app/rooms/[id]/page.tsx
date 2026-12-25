@@ -49,6 +49,7 @@ export default function RoomDetailPage() {
   const { capabilities, profile, pushToast, updatePreferences } = useApp();
 
   const [room, setRoom] = useState<LocalRoomRecord | null>(null);
+  const [loadingRoom, setLoadingRoom] = useState(true);
   const [channel, setChannel] = useState<RoomChannel>('lounge');
   const [running, setRunning] = useState(false);
   const [secondsLeft, setSecondsLeft] = useState(25 * 60);
@@ -141,6 +142,7 @@ export default function RoomDetailPage() {
     const hydrateRoomState = (rawRoom: LocalRoomRecord) => {
       const r = applyLocalIdentity(rawRoom);
       setRoom(r);
+      setLoadingRoom(false);
       roomRef.current = r;
       if (r.timerUpdatedAt) {
         syncSharedTimerFromRoom(r);
@@ -181,7 +183,7 @@ export default function RoomDetailPage() {
           }).catch(() => undefined);
           return;
         }
-        // If opened directly via URL in another browser or incognito, fetch & auto-register distinct self member
+        // If opened directly via URL in another browser, incognito, or friend's account, fetch & auto-register distinct self member
         void fetch(`/api/rooms/shared?id=${encodeURIComponent(roomId)}`)
           .then((res) => res.json())
           .then(async (json: { ok: boolean; data?: { room: LocalRoomRecord } }) => {
@@ -212,11 +214,13 @@ export default function RoomDetailPage() {
               const normalized = applyLocalIdentity(remoteRoom);
               await db.rooms.put(normalized);
               hydrateRoomState(normalized);
+            } else {
+              setLoadingRoom(false);
             }
           })
-          .catch(() => undefined);
+          .catch(() => setLoadingRoom(false));
       })
-      .catch(() => undefined);
+      .catch(() => setLoadingRoom(false));
 
     const pollId = setInterval(() => {
       fetch(`/api/rooms/shared?id=${encodeURIComponent(roomId)}`)
@@ -1003,13 +1007,19 @@ export default function RoomDetailPage() {
           </span>
         </div>
 
-        {!room ? (
+        {loadingRoom && !room ? (
+          <div className="rounded-[12px] bg-[#0F1011] border border-[#23252A] p-6 flex items-center gap-3 text-sm text-[#D0D6E0]">
+            <Loader2 className="w-4 h-4 animate-spin text-[#27A644]" />
+            Loading Study Room...
+          </div>
+        ) : !room ? (
           <div className="rounded-[12px] bg-[#0F1011] border border-[#23252A] p-6 space-y-3">
             <h1 className="font-heading text-lg font-semibold text-[#F7F8F8]">
-              Room not found on this browser
+              Room not found or expired on this server
             </h1>
             <p className="text-sm text-[#8A8F98]">
-              We never fabricate multiplayer participants. Create a new room or continue solo focus anytime from Today.
+              Enter your friend&apos;s 6-character invite code in Study Rooms (make sure you both open the same URL, e.g.{' '}
+              <code>http://localhost:3000</code> or the shared network/Vercel URL) or create a new room below.
             </p>
             <Link href="/rooms">
               <Button variant="mint">Back to Room Lobby</Button>
