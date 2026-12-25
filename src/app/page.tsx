@@ -1,6 +1,5 @@
 'use client';
 
-import dynamic from 'next/dynamic';
 import Image from 'next/image';
 import { useEffect, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
@@ -27,8 +26,11 @@ import { sfx } from '@/features/miko/sfx';
 import { Button } from '@/components/ui/Button';
 import { Dialog } from '@/components/ui/Dialog';
 import { ScrollReveal } from '@/components/ui/ScrollReveal';
-import { StaticMiko } from '@/components/miko/StaticMiko';
 import { GlassSetupWizard } from '@/components/setup/GlassSetupWizard';
+import {
+  InteractiveMiko,
+  type MikoInteractionState,
+} from '@/components/miko/InteractiveMiko';
 import { SprintDock } from '@/components/study/SprintDock';
 import {
   clearSprintState,
@@ -46,11 +48,6 @@ import {
 } from '@/features/session/day1Sprint';
 import { createSupabaseBrowserClient, isSupabaseBrowserConfigured } from '@/lib/supabase/browser';
 import type { MikoAnimationState } from '@/lib/contracts/entities';
-
-const LazyMikoCanvas = dynamic(() => import('@/components/miko/MikoCanvas').then((m) => m.MikoCanvas), {
-  ssr: false,
-  loading: () => <StaticMiko state="greeting" size={240} />,
-});
 
 const HERO_MODES: Array<{
   id: string;
@@ -107,6 +104,10 @@ export default function WelcomePage() {
     badge: string;
     tip: string;
   } | null>(null);
+  const [mikoInteraction, setMikoInteraction] = useState<{
+    interaction: MikoInteractionState;
+    line: string | null;
+  }>({ interaction: 'idle', line: null });
   const [navError, setNavError] = useState<string | null>(null);
 
   // Day 1 Sprint Launcher & Live Dock (SSR-safe localStorage persistence)
@@ -604,7 +605,7 @@ export default function WelcomePage() {
             />
 
             <div className="relative z-10 flex flex-col items-center bg-transparent">
-              <LazyMikoCanvas
+              <InteractiveMiko
                 state={sprint.phase === 'completed' ? 'celebrating' : (wizardMeta?.mikoState ?? activeHeroMode.state)}
                 visorColor={profile?.preferences.mikoColor ?? '#5E6AD2'}
                 visorStyle={profile?.preferences.mikoVisorStyle ?? 'visor:mint-pulse'}
@@ -613,6 +614,7 @@ export default function WelcomePage() {
                 lowPowerMode={profile?.preferences.lowPowerMode ?? false}
                 reducedMotion={profile?.preferences.reducedMotion ?? false}
                 size={236}
+                onInteractionChange={setMikoInteraction}
               />
             </div>
 
@@ -622,13 +624,15 @@ export default function WelcomePage() {
                   <Cpu className="w-3.5 h-3.5 text-[#9AA5F6]" />
                   {profile?.preferences.mikoName ?? 'MIKO'} • {wizardMeta ? 'Setup Guide' : activeHeroMode.label}
                 </span>
-                <span className="px-2 py-0.5 rounded-full bg-white/[0.06] border border-white/[0.1] text-[10px] font-medium text-[#E2E8F0]">
-                  {wizardMeta?.badge ?? activeHeroMode.badge}
+                <span className="px-2 py-0.5 rounded-full bg-white/[0.06] border border-white/[0.1] text-[10px] font-medium text-[#E2E8F0] capitalize">
+                  {mikoInteraction.interaction !== 'idle' && mikoInteraction.interaction !== 'tracking'
+                    ? mikoInteraction.interaction
+                    : (wizardMeta?.badge ?? activeHeroMode.badge)}
                 </span>
               </div>
 
               <p className="text-xs sm:text-[13px] text-[#E2E8F0] leading-relaxed">
-                {wizardMeta?.tip ?? activeHeroMode.line}
+                {mikoInteraction.line ?? wizardMeta?.tip ?? activeHeroMode.line}
               </p>
 
               <div className="grid grid-cols-3 gap-2 pt-1 text-[11px]">

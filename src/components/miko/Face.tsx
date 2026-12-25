@@ -3,17 +3,30 @@
 import { useRef } from 'react';
 import { useFrame } from '@react-three/fiber';
 import * as THREE from 'three';
+import type { MutableRefObject } from 'react';
 import type { MikoAnimationState } from '@/lib/contracts/entities';
+
+export interface MikoLiveRef {
+  gazeX: number;
+  gazeY: number;
+  dragVx: number;
+  dragVy: number;
+  dizzy: number;
+  startled: number;
+  sleepy: number;
+  poke: number;
+}
 
 interface FaceProps {
   state: MikoAnimationState;
   eyeColor: string;
   gazeX: number;
   gazeY: number;
+  liveRef?: MutableRefObject<MikoLiveRef>;
   reducedMotion?: boolean;
 }
 
-export function MikoFace({ state, eyeColor, gazeX, gazeY, reducedMotion }: FaceProps) {
+export function MikoFace({ state, eyeColor, gazeX, gazeY, liveRef, reducedMotion }: FaceProps) {
   const leftEyeGroupRef = useRef<THREE.Group>(null);
   const rightEyeGroupRef = useRef<THREE.Group>(null);
   const eyesContainerRef = useRef<THREE.Group>(null);
@@ -31,6 +44,13 @@ export function MikoFace({ state, eyeColor, gazeX, gazeY, reducedMotion }: FaceP
     blinkTimerRef.current += dt;
     const t = blinkTimerRef.current;
 
+    const live = liveRef?.current;
+    const rawGazeX = live ? live.gazeX : gazeX;
+    const rawGazeY = live ? live.gazeY : gazeY;
+    const isStartled = Boolean(live && live.startled > 0.25);
+    const isDizzy = Boolean(live && live.dizzy > 0.25);
+    const isSleepy = Boolean(live && live.sleepy > 0.5);
+
     // Clamped natural eye tracking
     if (eyesContainerRef.current) {
       const targetX =
@@ -38,20 +58,24 @@ export function MikoFace({ state, eyeColor, gazeX, gazeY, reducedMotion }: FaceP
           ? -0.095
           : state === 'looking_right'
             ? 0.095
-            : THREE.MathUtils.clamp(gazeX * 0.095, -0.095, 0.095);
+            : isDizzy && !reducedMotion
+              ? Math.cos(t * 14) * 0.04
+              : THREE.MathUtils.clamp(rawGazeX * 0.11, -0.11, 0.11);
       const targetY =
         state === 'looking_down' || state === 'reading' || state === 'writing'
           ? -0.065
-          : THREE.MathUtils.clamp(gazeY * 0.065, -0.065, 0.065);
+          : isDizzy && !reducedMotion
+            ? Math.sin(t * 14) * 0.03
+            : THREE.MathUtils.clamp(rawGazeY * 0.075, -0.075, 0.075);
       eyesContainerRef.current.position.x = THREE.MathUtils.lerp(
         eyesContainerRef.current.position.x,
         targetX,
-        dt * 9
+        dt * 12
       );
       eyesContainerRef.current.position.y = THREE.MathUtils.lerp(
         eyesContainerRef.current.position.y,
         0.02 + targetY,
-        dt * 9
+        dt * 12
       );
     }
 
@@ -59,17 +83,25 @@ export function MikoFace({ state, eyeColor, gazeX, gazeY, reducedMotion }: FaceP
     const cycle = t % 4.1;
     const proceduralBlink = !reducedMotion && cycle > 3.94;
     const eyesClosed =
-      state === 'blinking' || state === 'sleeping' || state === 'taking_a_break' || proceduralBlink;
+      state === 'blinking' ||
+      state === 'sleeping' ||
+      state === 'taking_a_break' ||
+      isSleepy ||
+      proceduralBlink;
 
-    const targetScaleY = eyesClosed
-      ? 0.1
-      : isHappy
-        ? 0.68
-        : state === 'curious'
-          ? 1.15
-          : state === 'concerned'
-            ? 0.82
-            : 1.0;
+    const targetScaleY = isStartled
+      ? 1.32
+      : eyesClosed
+        ? 0.1
+        : isDizzy
+          ? 0.62
+          : isHappy
+            ? 0.68
+            : state === 'curious'
+              ? 1.15
+              : state === 'concerned'
+                ? 0.82
+                : 1.0;
 
     if (leftEyeGroupRef.current && rightEyeGroupRef.current) {
       leftEyeGroupRef.current.scale.y = THREE.MathUtils.lerp(
@@ -79,9 +111,11 @@ export function MikoFace({ state, eyeColor, gazeX, gazeY, reducedMotion }: FaceP
       );
       rightEyeGroupRef.current.scale.y = THREE.MathUtils.lerp(
         rightEyeGroupRef.current.scale.y,
-        state === 'curious' ? 0.92 : targetScaleY,
+        state === 'curious' ? 0.92 : isDizzy ? 0.82 : targetScaleY,
         dt * 18
       );
+      leftEyeGroupRef.current.rotation.z = isDizzy && !reducedMotion ? t * 10 : 0;
+      rightEyeGroupRef.current.rotation.z = isDizzy && !reducedMotion ? -t * 10 : 0;
     }
 
     // Voice equalizer bars when speaking / listening

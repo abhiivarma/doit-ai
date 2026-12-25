@@ -1,8 +1,9 @@
 'use client';
 
-import React, { Component, Suspense, useEffect, useState } from 'react';
+import React, { Component, Suspense, useEffect, useState, type MutableRefObject } from 'react';
 import { Canvas } from '@react-three/fiber';
 import type { MikoAnimationState } from '@/lib/contracts/entities';
+import type { MikoLiveRef } from './Face';
 import { Robot } from './Robot';
 import { StaticMiko } from './StaticMiko';
 
@@ -33,6 +34,7 @@ export interface MikoCanvasProps {
   shellTheme?: string;
   gazeX?: number;
   gazeY?: number;
+  liveRef?: MutableRefObject<MikoLiveRef>;
   lowPowerMode?: boolean;
   reducedMotion?: boolean;
   size?: number;
@@ -47,6 +49,7 @@ export function MikoCanvas({
   shellTheme = 'default',
   gazeX = 0,
   gazeY = 0,
+  liveRef,
   lowPowerMode = false,
   reducedMotion = false,
   size = 160,
@@ -121,6 +124,7 @@ export function MikoCanvas({
               shellTheme={shellTheme}
               gazeX={gazeX}
               gazeY={gazeY}
+              liveRef={liveRef}
               reducedMotion={reducedMotion}
             />
           </Canvas>

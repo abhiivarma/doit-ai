@@ -179,6 +179,8 @@ export function StaticMiko({
                 <circle cx="74" cy="67" r="2.2" fill="#FFFFFF" />
                 <rect x="102" y="63" width="11" height="15" rx="5.5" fill={effectiveEyeColor} />
                 <circle cx="109" cy="67" r="2.2" fill="#FFFFFF" />
+                <circle cx="62" cy="78" r="3" fill="#FF7B72" fillOpacity="0.32" />
+                <circle cx="118" cy="78" r="3" fill="#FF7B72" fillOpacity="0.32" />
               </>
             )}
           </g>

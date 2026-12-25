@@ -1,9 +1,12 @@
 'use client';
 
-import { useRef } from 'react';
+import { useRef, type MutableRefObject } from 'react';
 import { useFrame } from '@react-three/fiber';
 import * as THREE from 'three';
 import type { MikoAnimationState } from '@/lib/contracts/entities';
+import { MikoFace, type MikoLiveRef } from './Face';
+import { MikoHands } from './Hands';
+import { MikoProps } from './Props';
 
 export function Robot({
   state,
@@ -13,6 +16,7 @@ export function Robot({
   shellTheme = 'default',
   gazeX = 0,
   gazeY = 0,
+  liveRef,
   reducedMotion = false,
 }: {
   state: MikoAnimationState;
@@ -22,6 +26,7 @@ export function Robot({
   shellTheme?: string;
   gazeX?: number;
   gazeY?: number;
+  liveRef?: MutableRefObject<MikoLiveRef>;
   reducedMotion?: boolean;
 }) {
   const rootRef = useRef<THREE.Group>(null);
@@ -46,16 +51,21 @@ export function Robot({
     const dt = Math.min(delta, 0.05);
     clockRef.current += dt;
     const t = clockRef.current;
+    const live = liveRef?.current;
+    const liveGazeX = live ? live.gazeX : gazeX;
+    const liveGazeY = live ? live.gazeY : gazeY;
 
     if (rootRef.current) {
-      const floatAmp = reducedMotion || state === 'sleeping' || state === 'taking_a_break' ? 0 : 0.07;
-      const baseY = state === 'taking_a_break' || state === 'sleeping' ? -0.18 : 0.06;
+      const sleepy = Boolean(live && live.sleepy > 0.5);
+      const floatAmp = reducedMotion || state === 'sleeping' || state === 'taking_a_break' || sleepy ? 0.015 : 0.075;
+      const baseY = state === 'taking_a_break' || state === 'sleeping' || sleepy ? -0.14 : 0.06;
       const celebrateHop =
         !reducedMotion && (state === 'celebrating' || state === 'victory_dance')
           ? Math.abs(Math.sin(t * 6.5)) * 0.2
           : 0;
-      const targetY = baseY + Math.sin(t * 2.2) * floatAmp + celebrateHop;
-      rootRef.current.position.y = THREE.MathUtils.lerp(rootRef.current.position.y, targetY, dt * 6);
+      const pokeBounce = !reducedMotion && live ? Math.sin(live.poke * Math.PI) * 0.14 : 0;
+      const targetY = baseY + Math.sin(t * 2.15) * floatAmp + celebrateHop + pokeBounce;
+      rootRef.current.position.y = THREE.MathUtils.lerp(rootRef.current.position.y, targetY, dt * 7);
 
       if (!reducedMotion && (state === 'celebrating' || state === 'victory_dance')) {
         rootRef.current.rotation.y += dt * 3.8;
@@ -65,8 +75,8 @@ export function Robot({
             ? -0.28
             : state === 'looking_right'
               ? 0.28
-              : THREE.MathUtils.clamp(gazeX * 0.24, -0.28, 0.28);
-        rootRef.current.rotation.y = THREE.MathUtils.lerp(rootRef.current.rotation.y, targetYaw, dt * 6);
+              : THREE.MathUtils.clamp(liveGazeX * 0.34, -0.34, 0.34);
+        rootRef.current.rotation.y = THREE.MathUtils.lerp(rootRef.current.rotation.y, targetYaw, dt * 9);
       }
     }
 
@@ -76,17 +86,18 @@ export function Robot({
           ? 0.22
           : state === 'listening'
             ? 0.08 + (reducedMotion ? 0 : Math.sin(t * 4) * 0.03)
-            : THREE.MathUtils.clamp(-gazeY * 0.14, -0.18, 0.2);
+            : THREE.MathUtils.clamp(-liveGazeY * 0.2, -0.22, 0.22);
 
+      const shakeRoll = live && live.dizzy > 0.2 && !reducedMotion ? Math.sin(t * 26) * 0.14 * live.dizzy : 0;
       const targetRoll =
-        state === 'curious'
+        (state === 'curious'
           ? 0.18
           : state === 'thinking'
             ? -0.11
-            : 0;
+            : THREE.MathUtils.clamp(-liveGazeX * 0.08, -0.12, 0.12)) + shakeRoll;
 
-      headGroupRef.current.rotation.x = THREE.MathUtils.lerp(headGroupRef.current.rotation.x, targetPitch, dt * 6);
-      headGroupRef.current.rotation.z = THREE.MathUtils.lerp(headGroupRef.current.rotation.z, targetRoll, dt * 6);
+      headGroupRef.current.rotation.x = THREE.MathUtils.lerp(headGroupRef.current.rotation.x, targetPitch, dt * 10);
+      headGroupRef.current.rotation.z = THREE.MathUtils.lerp(headGroupRef.current.rotation.z, targetRoll, dt * 10);
     }
 
     if (haloRingRef.current && !reducedMotion) {
@@ -178,17 +189,14 @@ export function Robot({
             eyeColor={effectiveEyeColor}
             gazeX={gazeX}
             gazeY={gazeY}
+            liveRef={liveRef}
             reducedMotion={reducedMotion}
           />
         </group>
 
-        <MikoHands state={state} reducedMotion={reducedMotion} />
+        <MikoHands state={state} liveRef={liveRef} reducedMotion={reducedMotion} />
         <MikoProps state={state} accessory={accessory} reducedMotion={reducedMotion} />
       </group>
     </group>
   );
 }
-
-import { MikoFace } from './Face';
-import { MikoHands } from './Hands';
-import { MikoProps } from './Props';
