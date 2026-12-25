@@ -121,51 +121,90 @@ export async function readDocumentWithSarvamOrLocal(
     canSendToServer &&
     (requiresDocAiOnly || (opts.preferSarvamReader && opts.cloudOcrEnabled && opts.liveSarvamReady));
 
-  if (shouldCallSarvamFirst) {
-    try {
-      const fd = new FormData();
-      fd.append('file', preparedFile);
-      fd.append('confirmCloudOcr', 'true');
-      fd.append('language', toSarvamTtsLanguage(opts.language));
+  const callExtractApiWithRetry = async (): Promise<{
+    ok: boolean;
+    pages?: Array<{ page: number; text: string; uncertain?: boolean }>;
+    errorNote?: string;
+  }> => {
+    for (let attempt = 0; attempt < 2; attempt += 1) {
+      try {
+        const fd = new FormData();
+        fd.append('file', preparedFile);
+        fd.append('confirmCloudOcr', 'true');
+        fd.append('language', toSarvamTtsLanguage(opts.language));
 
-      const res = await fetch('/api/materials/extract', { method: 'POST', body: fd });
-      const json = (await res.json()) as {
-        ok: boolean;
-        data?: { pages: Array<{ page: number; text: string; uncertain?: boolean }> };
-        error?: { message: string };
+        const res = await fetch('/api/materials/extract', { method: 'POST', body: fd });
+        const contentType = res.headers.get('content-type') || '';
+        if (!contentType.includes('application/json')) {
+          if (res.status >= 500 && attempt === 0) {
+            await new Promise((r) => setTimeout(r, 1200));
+            continue;
+          }
+          return {
+            ok: false,
+            errorNote: `Document Reader server returned HTTP ${res.status}. Wait a moment and retry, or paste key points below.`,
+          };
+        }
+
+        const json = (await res.json()) as {
+          ok: boolean;
+          data?: { pages: Array<{ page: number; text: string; uncertain?: boolean }> };
+          error?: { message: string; retryable?: boolean };
+        };
+
+        if (json.ok && json.data?.pages && json.data.pages.length > 0) {
+          return { ok: true, pages: json.data.pages };
+        }
+
+        if ((res.status >= 500 || json.error?.retryable) && attempt === 0) {
+          await new Promise((r) => setTimeout(r, 1200));
+          continue;
+        }
+
+        return {
+          ok: false,
+          errorNote: json.error?.message ?? 'Sarvam Document Reader could not read text from this file.',
+        };
+      } catch {
+        if (attempt === 0) {
+          await new Promise((r) => setTimeout(r, 1200));
+          continue;
+        }
+        return {
+          ok: false,
+          errorNote:
+            'Could not reach Document Reader server (connection interrupted or server restarting). Retry upload or paste key points below.',
+        };
+      }
+    }
+    return {
+      ok: false,
+      errorNote: 'Sarvam Document Reader could not complete right now. Please retry or paste text.',
+    };
+  };
+
+  if (shouldCallSarvamFirst) {
+    const serverRes = await callExtractApiWithRetry();
+    if (serverRes.ok && serverRes.pages && serverRes.pages.length > 0) {
+      const sortedPages = [...serverRes.pages].sort((a, b) => a.page - b.page);
+      return {
+        ok: true,
+        pages: sortedPages,
+        extractionState: 'cloud_ocr',
+        usedSarvamDocAi: true,
+        sourcePrefix: 'DOC',
+        note: `Read ${sortedPages.length} page(s) using Sarvam Document Reader.`,
       };
-      if (json.ok && json.data?.pages && json.data.pages.length > 0) {
-        const sortedPages = [...json.data.pages].sort((a, b) => a.page - b.page);
-        return {
-          ok: true,
-          pages: sortedPages,
-          extractionState: 'cloud_ocr',
-          usedSarvamDocAi: true,
-          sourcePrefix: 'DOC',
-          note: `Read ${sortedPages.length} page(s) using Sarvam Document Reader.`,
-        };
-      }
-      if (requiresDocAiOnly) {
-        return {
-          ok: false,
-          pages: [],
-          extractionState: 'unreadable',
-          usedSarvamDocAi: false,
-          sourcePrefix: 'DOC',
-          note: json.error?.message ?? 'Sarvam Document Reader could not read text from this image.',
-        };
-      }
-    } catch {
-      if (requiresDocAiOnly) {
-        return {
-          ok: false,
-          pages: [],
-          extractionState: 'unreadable',
-          usedSarvamDocAi: false,
-          sourcePrefix: 'DOC',
-          note: 'Sarvam Document Reader request failed — check your connection or paste key points.',
-        };
-      }
+    }
+    if (requiresDocAiOnly) {
+      return {
+        ok: false,
+        pages: [],
+        extractionState: 'unreadable',
+        usedSarvamDocAi: false,
+        sourcePrefix: 'DOC',
+        note: serverRes.errorNote ?? 'Sarvam Document Reader could not read text from this image.',
+      };
     }
   } else if (requiresDocAiOnly && preparedFile.size > MAX_OCR_UPLOAD_BYTES) {
     return {
@@ -195,29 +234,27 @@ export async function readDocumentWithSarvamOrLocal(
 
   // If local PDF had scanned image pages (unreadable text), retry Sarvam Document Reader directly!
   if (canSendToServer && lower.endsWith('.pdf')) {
-    try {
-      const fd = new FormData();
-      fd.append('file', preparedFile);
-      fd.append('confirmCloudOcr', 'true');
-      fd.append('language', toSarvamTtsLanguage(opts.language));
-      const res = await fetch('/api/materials/extract', { method: 'POST', body: fd });
-      const json = (await res.json()) as {
-        ok: boolean;
-        data?: { pages: Array<{ page: number; text: string; uncertain?: boolean }> };
+    const serverRes = await callExtractApiWithRetry();
+    if (serverRes.ok && serverRes.pages && serverRes.pages.length > 0) {
+      const sortedPages = [...serverRes.pages].sort((a, b) => a.page - b.page);
+      return {
+        ok: true,
+        pages: sortedPages,
+        extractionState: 'cloud_ocr',
+        usedSarvamDocAi: true,
+        sourcePrefix: 'DOC',
+        note: `Scanned PDF parsed (${sortedPages.length} page(s)) via Sarvam Document Reader.`,
       };
-      if (json.ok && json.data?.pages && json.data.pages.length > 0) {
-        const sortedPages = [...json.data.pages].sort((a, b) => a.page - b.page);
-        return {
-          ok: true,
-          pages: sortedPages,
-          extractionState: 'cloud_ocr',
-          usedSarvamDocAi: true,
-          sourcePrefix: 'DOC',
-          note: `Scanned PDF parsed (${sortedPages.length} page(s)) via Sarvam Document Reader.`,
-        };
-      }
-    } catch {
-      // keep fallback reason below
+    }
+    if (serverRes.errorNote) {
+      return {
+        ok: false,
+        pages: [],
+        extractionState: 'unreadable',
+        usedSarvamDocAi: false,
+        sourcePrefix: 'DOC',
+        note: serverRes.errorNote,
+      };
     }
   }
 

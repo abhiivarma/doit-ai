@@ -291,6 +291,13 @@ export function parseAndSortChapters(rawText: string, fallbackLabel = 'Core Syll
 
     // Sub-bullet under previous chapter or standalone unnumbered topic
     const bulletClean = cleanLine.replace(/^[-•*]\s*/, '').trim();
+    const isAdvisoryProse =
+      /\b(?:model paper|exam pattern|students should|follow the prescribed|they can also use|identify areas requiring|evaluating their understanding|verify the applicable)\b/i.test(
+        bulletClean
+      );
+    if (isAdvisoryProse && buckets.size > 0) {
+      continue;
+    }
     if (buckets.size > 0 && bulletClean.length > 0 && bulletClean.length <= 160) {
       const keys = Array.from(buckets.keys());
       const latest = buckets.get(keys[keys.length - 1]);

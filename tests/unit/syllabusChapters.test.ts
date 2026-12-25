@@ -72,4 +72,20 @@ Chapter 3: Trigonometry — identities and equations
     expect(parsed[2].title).toContain('Magnetic Effects');
     expect(parsed.some((c) => /solutions|chemical kinetics|chapter name/i.test(c.title))).toBe(false);
   });
+
+  it('ignores advisory exam-pattern footer prose after numbered chapters in OCR screenshots', () => {
+    const screenshotOcr = `
+According to the AP Inter 2nd year Maths syllabus, students should follow the prescribed Mathematics II syllabus.
+1. Relations and Functions
+2. Matrices
+13. Probability
+They can also use the AP Inter 2nd Year Maths Model Paper 2026-27 after completing the relevant chapters.
+AP Inter 2nd Year Maths Exam Pattern 2026-27
+    `.trim();
+
+    const parsed = parseAndSortChapters(screenshotOcr, 'AP Inter 2nd Year Maths');
+    expect(parsed.map((c) => c.orderNumber)).toEqual([1, 2, 13]);
+    expect(parsed[2].title).toBe('Probability');
+    expect(parsed[2].summary).not.toContain('Exam Pattern');
+  });
 });

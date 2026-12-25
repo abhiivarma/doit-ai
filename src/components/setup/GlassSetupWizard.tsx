@@ -204,10 +204,26 @@ export function GlassSetupWizard({
         const joined = sortedPages.map((p) => `[Page ${p.page}]\n${p.text}`).join('\n\n');
         setSyllabusText(joined);
         const cleanedFileName = file.name.replace(/\.[^.]+$/, '').replace(/[_-]+/g, ' ').trim();
-        if (cleanedFileName) {
-          setSubjectTitle(cleanedFileName);
+        const isGenericCaptureName =
+          /^(?:screenshot|screen\s*shot|img|image|photo|whatsapp\s*image|dsc|pxl|cam|scan|untitled)(?:[\s\d_-]*)$/i.test(
+            cleanedFileName
+          ) || /^screenshot\s+\d{4}/i.test(cleanedFileName);
+
+        let derivedSubject = isGenericCaptureName ? '' : cleanedFileName;
+        if (!derivedSubject) {
+          const syllabusMatch = joined.match(/\b([A-Za-z0-9][A-Za-z0-9\s&.-]{2,48}?)\s+syllabus\b/i);
+          if (syllabusMatch?.[1]) {
+            derivedSubject = syllabusMatch[1]
+              .replace(/^according to (?:the\s+)?/i, '')
+              .replace(/^for\s+/i, '')
+              .trim();
+          }
         }
-        const detectedCount = parseAndSortChapters(joined, cleanedFileName || classLevel).length;
+        if (derivedSubject) {
+          setSubjectTitle(derivedSubject.slice(0, 64));
+        }
+
+        const detectedCount = parseAndSortChapters(joined, derivedSubject || classLevel).length;
         setUploadStatus(
           `${res.usedSarvamDocAi ? 'Sarvam Document Reader extracted' : 'Loaded'} ${sortedPages.length} page(s) from "${file.name}" (${detectedCount} chapter/topic item(s) detected). Click "Sort Lessons & Select Chapters" below!`
         );
