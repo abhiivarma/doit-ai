@@ -149,7 +149,31 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       window.addEventListener('offline', onOffline);
 
       if ('serviceWorker' in navigator) {
-        navigator.serviceWorker.register('/sw.js').catch(() => undefined);
+        if (process.env.NODE_ENV === 'production') {
+          navigator.serviceWorker.register('/sw.js').catch(() => undefined);
+        } else {
+          // Never cache dev chunks; unregister stale SWs and clear shell caches in development.
+          navigator.serviceWorker
+            .getRegistrations()
+            .then((registrations) => {
+              registrations.forEach((registration) => {
+                registration.unregister().catch(() => undefined);
+              });
+            })
+            .catch(() => undefined);
+          if ('caches' in window) {
+            caches
+              .keys()
+              .then((keys) => {
+                keys
+                  .filter((key) => key.startsWith('doit-ai-shell-'))
+                  .forEach((key) => {
+                    caches.delete(key).catch(() => undefined);
+                  });
+              })
+              .catch(() => undefined);
+          }
+        }
       }
 
       return () => {
