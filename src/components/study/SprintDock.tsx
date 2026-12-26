@@ -28,6 +28,7 @@ import type { BuddyReaction } from '@/features/session/studyBuddyMessages';
 
 interface SprintDockProps {
   sprint: Day1SprintState;
+  ownerLabel?: string | null;
   buddyReaction?: BuddyReaction | null;
   celebrationMinutes?: number | null;
   chimeMuted?: boolean;
@@ -49,6 +50,7 @@ interface SprintDockProps {
 
 export function SprintDock({
   sprint,
+  ownerLabel = null,
   buddyReaction = null,
   celebrationMinutes = null,
   chimeMuted = false,
@@ -160,6 +162,16 @@ export function SprintDock({
             <span className="text-xs text-[#8A8F98] truncate max-w-[260px] sm:max-w-[360px]">
               {topic.trim() || 'Untitled study sprint'}
             </span>
+
+            {ownerLabel && (
+              <span
+                data-testid="sprint-owner-badge"
+                title="This timer is private to your account/device and never shared with others."
+                className="hidden sm:inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-mono bg-[#141516] border border-[#23252A] text-[#8A8F98]"
+              >
+                {ownerLabel}
+              </span>
+            )}
           </div>
 
           <div className="flex items-center gap-2.5 text-xs">

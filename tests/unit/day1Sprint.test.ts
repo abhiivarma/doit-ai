@@ -4,6 +4,9 @@ import {
   formatClock,
   getAutoBreakMinutes,
   getDefaultSprintState,
+  getSprintStorageKey,
+  reconcileSprintClock,
+  SPRINT_STORAGE_KEY,
   SPRINT_TOPIC_PRESETS,
 } from '@/features/session/day1Sprint';
 
@@ -48,7 +51,56 @@ describe('Day 1 Sprint Scheduler', () => {
     expect(def.phase).toBe('focus');
     expect(def.runState).toBe('idle');
     expect(def.secondsLeft).toBe(25 * 60);
+    expect(def.endsAtMs).toBeNull();
     expect(def.xp).toBe(0);
     expect(def.streak).toBe(0);
+  });
+
+  it('isolates sprint storage keys per account and per device (never universal)', () => {
+    const aliceKey = getSprintStorageKey('user-alice-123');
+    const bobKey = getSprintStorageKey('user-bob-456');
+    const guestKey = getSprintStorageKey(null);
+
+    expect(aliceKey).not.toBe(SPRINT_STORAGE_KEY);
+    expect(bobKey).not.toBe(SPRINT_STORAGE_KEY);
+    expect(guestKey).not.toBe(SPRINT_STORAGE_KEY);
+    expect(aliceKey).not.toBe(bobKey);
+    expect(aliceKey).not.toBe(guestKey);
+    expect(aliceKey).toContain(':user:user-alice-123');
+    expect(bobKey).toContain(':user:user-bob-456');
+    expect(guestKey).toContain(':device:');
+  });
+
+  it('reconciles each user running timer accurately against wall-clock endsAtMs', () => {
+    const now = 1_700_000_000_000;
+    const base = {
+      ...getDefaultSprintState(),
+      selectedFocusMinutes: 25,
+      autoBreakMinutes: 5,
+      phase: 'focus' as const,
+      runState: 'running' as const,
+      secondsLeft: 25 * 60,
+      endsAtMs: now + 100 * 1000,
+    };
+
+    // 40s elapsed -> 60s remaining
+    const mid = reconcileSprintClock(base, now + 40_000);
+    expect(mid.phase).toBe('focus');
+    expect(mid.secondsLeft).toBe(60);
+
+    // Past focus end into break
+    const inBreak = reconcileSprintClock(base, now + 120_000);
+    expect(inBreak.phase).toBe('break');
+    expect(inBreak.runState).toBe('running');
+    expect(inBreak.xp).toBe(25);
+    expect(inBreak.streak).toBe(1);
+    expect(inBreak.secondsLeft).toBe(280);
+
+    // Past break end -> completed
+    const done = reconcileSprintClock(base, now + 100_000 + 5 * 60_000 + 5_000);
+    expect(done.phase).toBe('completed');
+    expect(done.runState).toBe('idle');
+    expect(done.secondsLeft).toBe(0);
+    expect(done.endsAtMs).toBeNull();
   });
 });

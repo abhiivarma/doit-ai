@@ -44,9 +44,12 @@ import {
   formatClock,
   getAutoBreakMinutes,
   getDefaultSprintState,
+  getShortDeviceLabel,
+  getSprintStorageKey,
   loadSprintState,
   MAX_FOCUS_MINUTES,
   MIN_FOCUS_MINUTES,
+  reconcileSprintClock,
   saveSprintState,
   SPRINT_TOPIC_PRESETS,
   type Day1SprintState,
@@ -100,7 +103,10 @@ export default function WelcomePage() {
   const [authDialogOpen, setAuthDialogOpen] = useState(false);
   const [emailInput, setEmailInput] = useState('');
   const [authStatus, setAuthStatus] = useState<string | null>(null);
+  const [cloudUserId, setCloudUserId] = useState<string | null>(null);
   const [cloudUserEmail, setCloudUserEmail] = useState<string | null>(null);
+  const [authResolved, setAuthResolved] = useState(false);
+  const [deviceShortId, setDeviceShortId] = useState<string | null>(null);
   const [startingChem, setStartingChem] = useState(false);
   const [heroModeIdx, setHeroModeIdx] = useState(0);
   const [wizardMeta, setWizardMeta] = useState<{
@@ -124,27 +130,56 @@ export default function WelcomePage() {
   const [partyMode, setPartyMode] = useState(false);
   const [celebrationMinutes, setCelebrationMinutes] = useState<number | null>(null);
   const [chimeMuted, setChimeMuted] = useState(false);
+  const loadedStorageKeyRef = useRef<string | null>(null);
   const partyTimeoutRef = useRef<number | null>(null);
   const prevPhaseRef = useRef<Day1SprintState['phase']>('focus');
   const prevXpRef = useRef<number>(0);
   const wasHydratedRef = useRef(false);
   const skipBreakToastRef = useRef(false);
 
+  // Resolve an individual owner ID: Supabase account ID -> non-guest profile ID -> null (device-isolated ID)
+  const sprintOwnerId =
+    cloudUserId ??
+    cloudUserEmail ??
+    (profile && !profile.isGuest ? profile.id : null);
+
+  const ownerLabel = cloudUserEmail
+    ? `Your timer • ${cloudUserEmail.split('@')[0]}`
+    : profile && !profile.isGuest
+      ? `Your timer • ${profile.displayName}`
+      : deviceShortId
+        ? `Personal timer • Device #${deviceShortId}`
+        : null;
+
+  // Load this specific user's/device's isolated timer whenever auth/profile changes
   useEffect(() => {
-    const loaded = loadSprintState();
+    if (!authResolved) return;
+    const storageKey = getSprintStorageKey(sprintOwnerId);
+    const loaded = loadSprintState(sprintOwnerId);
+    const shortId = getShortDeviceLabel();
     queueMicrotask(() => {
+      loadedStorageKeyRef.current = storageKey;
+      wasHydratedRef.current = false;
       prevPhaseRef.current = loaded.phase;
       prevXpRef.current = loaded.xp;
+      setDeviceShortId(shortId);
       setSprint(loaded);
       setCustomMinutesInput(String(loaded.selectedFocusMinutes));
+      setBuddyReaction(null);
+      setCelebrationMinutes(null);
+      setConfettiActive(false);
+      setPartyMode(false);
       setSprintHydrated(true);
     });
-  }, []);
+  }, [authResolved, sprintOwnerId]);
 
+  // Persist strictly to THIS owner's isolated key — never bleed across account switches
   useEffect(() => {
-    if (!sprintHydrated) return;
-    saveSprintState(sprint);
-  }, [sprint, sprintHydrated]);
+    if (!sprintHydrated || !authResolved) return;
+    const currentKey = getSprintStorageKey(sprintOwnerId);
+    if (loadedStorageKeyRef.current !== currentKey) return;
+    saveSprintState(sprint, sprintOwnerId);
+  }, [sprint, sprintHydrated, authResolved, sprintOwnerId]);
 
   useEffect(() => {
     if (!sprintHydrated) return;
@@ -201,6 +236,9 @@ export default function WelcomePage() {
     const timer = window.setInterval(() => {
       setSprint((prev) => {
         if (prev.runState !== 'running') return prev;
+        if (typeof prev.endsAtMs === 'number') {
+          return reconcileSprintClock(prev, Date.now());
+        }
         if (prev.secondsLeft > 1) {
           return { ...prev, secondsLeft: prev.secondsLeft - 1 };
         }
@@ -209,11 +247,13 @@ export default function WelcomePage() {
         if (prev.phase === 'focus') {
           const earnedXp = prev.awardedCurrentBlock ? 0 : prev.selectedFocusMinutes;
           const nextStreak = prev.awardedCurrentBlock ? prev.streak : prev.streak + 1;
+          const breakSecs = prev.autoBreakMinutes * 60;
           return {
             ...prev,
             phase: 'break',
             runState: prev.autoStartBreak ? 'running' : 'paused',
-            secondsLeft: prev.autoBreakMinutes * 60,
+            secondsLeft: breakSecs,
+            endsAtMs: prev.autoStartBreak ? Date.now() + breakSecs * 1000 : null,
             xp: prev.xp + earnedXp,
             streak: nextStreak,
             awardedCurrentBlock: true,
@@ -226,6 +266,7 @@ export default function WelcomePage() {
             phase: 'completed',
             runState: 'idle',
             secondsLeft: 0,
+            endsAtMs: null,
           };
         }
 
@@ -237,17 +278,36 @@ export default function WelcomePage() {
   }, [sprintHydrated, sprint.runState]);
 
   useEffect(() => {
-    if (!isSupabaseBrowserConfigured()) return;
+    if (!isSupabaseBrowserConfigured()) {
+      queueMicrotask(() => setAuthResolved(true));
+      return;
+    }
     const supabase = createSupabaseBrowserClient();
-    if (!supabase) return;
+    if (!supabase) {
+      queueMicrotask(() => setAuthResolved(true));
+      return;
+    }
+
     supabase.auth
       .getUser()
       .then(({ data }) => {
-        if (data.user?.email) {
-          setCloudUserEmail(data.user.email);
-        }
+        setCloudUserId(data.user?.id ?? null);
+        setCloudUserEmail(data.user?.email ?? null);
       })
-      .catch(() => undefined);
+      .catch(() => undefined)
+      .finally(() => {
+        setAuthResolved(true);
+      });
+
+    const { data: sub } = supabase.auth.onAuthStateChange((_event, session) => {
+      setCloudUserId(session?.user?.id ?? null);
+      setCloudUserEmail(session?.user?.email ?? null);
+      setAuthResolved(true);
+    });
+
+    return () => {
+      sub.subscription.unsubscribe();
+    };
   }, []);
 
   useEffect(() => {
@@ -292,17 +352,28 @@ export default function WelcomePage() {
   const handleStartFromHero = () => {
     sfx.unlock();
     sfx.play('start');
+    const now = Date.now();
+    setBuddyReaction(null);
+    setCelebrationMinutes(null);
+    setConfettiActive(false);
+    setPartyMode(false);
     setSprint((prev) => {
       if (prev.phase === 'completed' || (prev.phase === 'focus' && prev.runState === 'idle')) {
+        const secs = prev.selectedFocusMinutes * 60;
         return {
           ...prev,
           phase: 'focus',
           runState: 'running',
-          secondsLeft: prev.selectedFocusMinutes * 60,
+          secondsLeft: secs,
+          endsAtMs: now + secs * 1000,
           awardedCurrentBlock: false,
         };
       }
-      return { ...prev, runState: 'running' };
+      return {
+        ...prev,
+        runState: 'running',
+        endsAtMs: now + prev.secondsLeft * 1000,
+      };
     });
     scrollTo('#study-dock', { offset: -76 });
   };
@@ -310,21 +381,28 @@ export default function WelcomePage() {
   const handleDockStart = () => {
     sfx.unlock();
     sfx.play('start');
+    const now = Date.now();
     setBuddyReaction(null);
     setCelebrationMinutes(null);
     setConfettiActive(false);
     setPartyMode(false);
     setSprint((prev) => {
       if (prev.phase === 'completed') {
+        const secs = prev.selectedFocusMinutes * 60;
         return {
           ...prev,
           phase: 'focus',
           runState: 'running',
-          secondsLeft: prev.selectedFocusMinutes * 60,
+          secondsLeft: secs,
+          endsAtMs: now + secs * 1000,
           awardedCurrentBlock: false,
         };
       }
-      return { ...prev, runState: 'running' };
+      return {
+        ...prev,
+        runState: 'running',
+        endsAtMs: now + prev.secondsLeft * 1000,
+      };
     });
   };
 
@@ -335,14 +413,22 @@ export default function WelcomePage() {
     const elapsedSeconds = Math.max(0, totalSeconds - sprint.secondsLeft);
     const reaction = getStudyBuddyReaction(totalSeconds, elapsedSeconds);
     setBuddyReaction(reaction);
-    setSprint((prev) => (prev.runState === 'running' ? { ...prev, runState: 'paused' } : prev));
+    setSprint((prev) =>
+      prev.runState === 'running' ? { ...prev, runState: 'paused', endsAtMs: null } : prev
+    );
   };
 
   const handleBuddyPrimary = () => {
     sfx.unlock();
     sfx.play('start');
+    const now = Date.now();
     setBuddyReaction(null);
-    setSprint((prev) => ({ ...prev, phase: 'focus', runState: 'running' }));
+    setSprint((prev) => ({
+      ...prev,
+      phase: 'focus',
+      runState: 'running',
+      endsAtMs: now + prev.secondsLeft * 1000,
+    }));
   };
 
   const handleBuddySecondary = () => {
@@ -354,6 +440,7 @@ export default function WelcomePage() {
       phase: 'focus',
       runState: 'idle',
       secondsLeft: prev.selectedFocusMinutes * 60,
+      endsAtMs: null,
       awardedCurrentBlock: false,
     }));
   };
@@ -370,13 +457,16 @@ export default function WelcomePage() {
       phase: 'break',
       runState: 'running',
       secondsLeft: 5 * 60,
+      endsAtMs: Date.now() + 5 * 60 * 1000,
     }));
   };
 
   const handleDockPause = () => {
     sfx.unlock();
     sfx.play('pause');
-    setSprint((prev) => (prev.runState === 'running' ? { ...prev, runState: 'paused' } : prev));
+    setSprint((prev) =>
+      prev.runState === 'running' ? { ...prev, runState: 'paused', endsAtMs: null } : prev
+    );
   };
 
   const handleDockAddFive = () => {
@@ -384,7 +474,12 @@ export default function WelcomePage() {
     sfx.play('click');
     setSprint((prev) => {
       if (prev.phase === 'completed') return prev;
-      return { ...prev, secondsLeft: prev.secondsLeft + 5 * 60 };
+      const nextSeconds = prev.secondsLeft + 5 * 60;
+      return {
+        ...prev,
+        secondsLeft: nextSeconds,
+        endsAtMs: prev.runState === 'running' ? Date.now() + nextSeconds * 1000 : null,
+      };
     });
   };
 
@@ -399,6 +494,7 @@ export default function WelcomePage() {
         phase: 'completed',
         runState: 'idle',
         secondsLeft: 0,
+        endsAtMs: null,
       };
     });
     pushToast({
@@ -415,11 +511,13 @@ export default function WelcomePage() {
       if (prev.phase === 'focus') {
         const earnedXp = prev.awardedCurrentBlock ? 0 : prev.selectedFocusMinutes;
         const nextStreak = prev.awardedCurrentBlock ? prev.streak : prev.streak + 1;
+        const breakSecs = prev.autoBreakMinutes * 60;
         return {
           ...prev,
           phase: 'break',
           runState: prev.autoStartBreak ? 'running' : 'paused',
-          secondsLeft: prev.autoBreakMinutes * 60,
+          secondsLeft: breakSecs,
+          endsAtMs: prev.autoStartBreak ? Date.now() + breakSecs * 1000 : null,
           xp: prev.xp + earnedXp,
           streak: nextStreak,
           awardedCurrentBlock: true,
@@ -430,6 +528,7 @@ export default function WelcomePage() {
         phase: 'completed',
         runState: 'idle',
         secondsLeft: 0,
+        endsAtMs: null,
       };
     });
   };
@@ -441,13 +540,17 @@ export default function WelcomePage() {
     setPartyMode(false);
     setCelebrationMinutes(null);
     setBuddyReaction(null);
-    setSprint((prev) => ({
-      ...prev,
-      phase: 'focus',
-      runState: 'running',
-      secondsLeft: prev.selectedFocusMinutes * 60,
-      awardedCurrentBlock: false,
-    }));
+    setSprint((prev) => {
+      const secs = prev.selectedFocusMinutes * 60;
+      return {
+        ...prev,
+        phase: 'focus',
+        runState: 'running',
+        secondsLeft: secs,
+        endsAtMs: Date.now() + secs * 1000,
+        awardedCurrentBlock: false,
+      };
+    });
   };
 
   const handleResetDemo = () => {
@@ -457,13 +560,13 @@ export default function WelcomePage() {
     setPartyMode(false);
     setCelebrationMinutes(null);
     setBuddyReaction(null);
-    clearSprintState();
+    clearSprintState(sprintOwnerId);
     const fresh = getDefaultSprintState();
     setSprint(fresh);
     setCustomMinutesInput(String(fresh.selectedFocusMinutes));
     pushToast({
-      title: 'Demo reset',
-      description: 'Timer, topic, micro-goal, XP, and streak restored to defaults.',
+      title: 'Personal timer reset',
+      description: 'Your own timer, topic, micro-goal, XP, and streak were restored to defaults.',
       variant: 'info',
     });
   };
@@ -901,6 +1004,7 @@ export default function WelcomePage() {
 
             <SprintDock
               sprint={sprint}
+              ownerLabel={ownerLabel}
               buddyReaction={buddyReaction}
               celebrationMinutes={celebrationMinutes}
               chimeMuted={chimeMuted}
@@ -1028,8 +1132,9 @@ export default function WelcomePage() {
                   onClick={async () => {
                     const supabase = createSupabaseBrowserClient();
                     await supabase?.auth.signOut();
+                    setCloudUserId(null);
                     setCloudUserEmail(null);
-                    setAuthStatus('Signed out cleanly. Guest IndexedDB data remains intact.');
+                    setAuthStatus('Signed out cleanly. Your personal device timer remains isolated.');
                   }}
                 >
                   Sign Out
