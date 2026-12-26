@@ -679,6 +679,13 @@ export default function WelcomePage() {
           </nav>
 
           <div className="flex items-center gap-2 shrink-0">
+            <Link
+              href="/rooms"
+              className="inline-flex lg:hidden items-center gap-1.5 text-[11px] font-medium px-2.5 py-1.5 rounded-[7px] border bg-[#141516] hover:bg-[#191A1B] text-[#F7F8F8] border-[#23252A] min-h-[34px]"
+            >
+              <Users className="w-3.5 h-3.5 text-[#5E6AD2]" />
+              Rooms
+            </Link>
             <span className="hidden sm:inline-flex items-center gap-1.5 text-[11px] font-medium px-2.5 py-1 rounded-full border bg-[#141516] text-[#D0D6E0] border-[#23252A]">
               <span
                 className={`w-1.5 h-1.5 rounded-full ${

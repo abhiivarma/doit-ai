@@ -395,13 +395,13 @@ export default function RoomsLobbyPage() {
               />
             </label>
 
-            <div className="grid grid-cols-2 gap-3">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <label className="block text-xs font-medium text-[#F7F8F8]">
                 Your Alias
                 <input
                   value={alias}
                   onChange={(e) => setAliasOverride(e.target.value)}
-                  className="mt-1.5 w-full rounded-[8px] bg-[#08090A] border border-[#23252A] px-3 py-2 text-sm text-[#F7F8F8]"
+                  className="mt-1.5 w-full min-h-[44px] rounded-[8px] bg-[#08090A] border border-[#23252A] px-3 py-2 text-base sm:text-sm text-[#F7F8F8]"
                 />
               </label>
 
@@ -410,7 +410,7 @@ export default function RoomsLobbyPage() {
                 <select
                   value={durationMinutes}
                   onChange={(e) => setDurationMinutes(Number(e.target.value))}
-                  className="mt-1.5 w-full rounded-[8px] bg-[#08090A] border border-[#23252A] px-3 py-2 text-sm text-[#F7F8F8]"
+                  className="mt-1.5 w-full min-h-[44px] rounded-[8px] bg-[#08090A] border border-[#23252A] px-3 py-2 text-base sm:text-sm text-[#F7F8F8]"
                 >
                   {[15, 25, 45, 60].map((m) => (
                     <option key={m} value={m}>
@@ -421,7 +421,7 @@ export default function RoomsLobbyPage() {
               </label>
             </div>
 
-            <Button type="submit" variant="mint" className="w-full">
+            <Button type="submit" variant="mint" className="w-full min-h-[44px]">
               Create &amp; Enter Room
             </Button>
           </form>
@@ -443,7 +443,10 @@ export default function RoomsLobbyPage() {
                   onChange={(e) => setInviteCodeInput(e.target.value.toUpperCase())}
                   placeholder="e.g., A4B9C2"
                   maxLength={8}
-                  className="mt-1.5 w-full rounded-[8px] bg-[#08090A] border border-[#23252A] px-3 py-2 text-sm font-mono uppercase tracking-widest text-[#F7F8F8]"
+                  autoCapitalize="characters"
+                  autoCorrect="off"
+                  spellCheck={false}
+                  className="mt-1.5 w-full min-h-[44px] rounded-[8px] bg-[#08090A] border border-[#23252A] px-3 py-2 text-base sm:text-sm font-mono uppercase tracking-widest text-[#F7F8F8]"
                 />
               </label>
 
@@ -455,7 +458,7 @@ export default function RoomsLobbyPage() {
               </div>
             </div>
 
-            <Button type="submit" variant="secondary" className="w-full">
+            <Button type="submit" variant="secondary" className="w-full min-h-[44px]">
               Join Room
             </Button>
           </form>

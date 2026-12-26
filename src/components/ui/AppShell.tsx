@@ -226,12 +226,12 @@ export function AppShell({
         {[
           { href: '/today', label: 'Dashboard', icon: Zap },
           { href: '/study/next', label: 'Study', icon: PlayCircle },
-          { href: '/roadmap', label: 'Roadmap', icon: Map },
+          { href: '/rooms', label: 'Rooms', icon: Users },
           { href: '/library', label: 'Materials', icon: FolderOpen },
           { href: '/progress', label: 'Progress', icon: BarChart3 },
         ].map((item) => {
           const Icon = item.icon;
-          const active = pathname.startsWith(item.href);
+          const active = pathname === item.href || pathname.startsWith(`${item.href}/`);
           return (
             <Link
               key={item.href}
@@ -268,7 +268,7 @@ export function AppShell({
                 <X className="w-4 h-4" />
               </button>
             </div>
-            <div className="flex-1 overflow-y-auto space-y-1">
+            <div data-lenis-prevent className="flex-1 overflow-y-auto space-y-1">
               {NAV_ITEMS.map((item) => {
                 const Icon = item.icon;
                 return (
