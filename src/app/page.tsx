@@ -17,6 +17,10 @@ import {
   Video,
   Cpu,
   Clock,
+  ChevronDown,
+  SlidersHorizontal,
+  Menu,
+  Upload,
 } from 'lucide-react';
 import { useApp } from '@/components/providers/AppProvider';
 import { useSmoothScroll } from '@/components/providers/SmoothScrollProvider';
@@ -41,7 +45,6 @@ import {
   clearSprintState,
   clampFocusMinutes,
   FOCUS_DURATION_PRESETS,
-  formatClock,
   getAutoBreakMinutes,
   getDefaultSprintState,
   getShortDeviceLabel,
@@ -68,31 +71,59 @@ const HERO_MODES: Array<{
     id: 'focus',
     label: 'Co-Study',
     state: 'greeting',
-    line: '"Pick one achievable focus block. I will watch the clock and pair your break automatically."',
-    badge: 'Focus Engine Ready',
+    line: "Pick one block and lock in, bro. I'll watch the clock and hype you up till 00:00! 🔥",
+    badge: 'Focus Ready',
   },
   {
     id: 'voice',
     label: 'Live Voice',
     state: 'listening',
-    line: '"Ask me aloud anytime — say Hey MIKO or Can you hear me? and I answer right back."',
-    badge: 'Saaras v4 + Bulbul v4 Flash',
+    line: 'Stuck? Just talk aloud — say "Hey MIKO" and I got you in Telugu or English.',
+    badge: 'Saaras v4 + Bulbul v4',
   },
   {
     id: 'room',
     label: 'Discord Cams',
     state: 'speaking',
-    line: '"Hop into a shared video room, drop your syllabus, and let us prep together before exam day."',
-    badge: 'Multi-Tab WebRTC + Chat',
+    line: 'Grab your squad, open cams, and crush the syllabus together before exams.',
+    badge: 'WebRTC + Synced Sprints',
   },
   {
     id: 'reward',
     label: 'Mastery XP',
     state: 'celebrating',
-    line: '"Prove recall with real citations to earn XP, coins, spaced reviews, and custom visors!"',
-    badge: 'Verified +30 XP Flow',
+    line: 'Explain it back with real page citations to earn XP, streaks, and party mode! 🎉',
+    badge: 'Verified +XP Flow',
   },
 ];
+
+const SARVAM_ENDPOINTS = [
+  {
+    name: 'sarvam-105b',
+    role: 'Plan, Teach, Quiz & Citation Grading',
+    route: '/api/plan, /api/teach, /api/quiz, /api/grade',
+  },
+  {
+    name: 'saaras:v4',
+    role: 'Telugu / English / Codemix Speech-to-Text',
+    route: '/api/speech/stt',
+  },
+  {
+    name: 'bulbul:v3 / v4-flash',
+    role: '24 kHz Expressive AI Voice TTS',
+    route: '/api/speech/tts',
+  },
+  {
+    name: '/transliterate',
+    role: 'Romanized Telugu Captions',
+    route: 'Server adapter (sarvam.ts)',
+  },
+  {
+    name: '/doc-ai/v1',
+    role: 'Explicit-Consent Syllabus OCR & ZIP Parser',
+    route: '/api/materials/extract',
+  },
+] as const;
 
 export default function WelcomePage() {
   const router = useRouter();
@@ -101,6 +132,10 @@ export default function WelcomePage() {
   const [resumableTaskId, setResumableTaskId] = useState<string | null>(null);
   const [resumableTitle, setResumableTitle] = useState<string | null>(null);
   const [authDialogOpen, setAuthDialogOpen] = useState(false);
+  const [sarvamModalOpen, setSarvamModalOpen] = useState(false);
+  const [extrasDrawerOpen, setExtrasDrawerOpen] = useState(false);
+  const [wizardOpen, setWizardOpen] = useState(false);
+  const [extrasExpanded, setExtrasExpanded] = useState(false);
   const [emailInput, setEmailInput] = useState('');
   const [authStatus, setAuthStatus] = useState<string | null>(null);
   const [cloudUserId, setCloudUserId] = useState<string | null>(null);
@@ -581,9 +616,18 @@ export default function WelcomePage() {
         console.error('Demo seed warning:', err);
       });
       setSavedActiveCourseId('course-ap-chem-demo');
-      router.push('/today');
+      const tasks = await db.tasks.where('courseId').equals('course-ap-chem-demo').toArray().catch(() => []);
+      const firstReady =
+        tasks.find((t) => t.status === 'in_progress') ??
+        tasks.find((t) => t.status === 'pending') ??
+        tasks[0];
+      if (firstReady?.id) {
+        router.push(`/study/${firstReady.id}`);
+      } else {
+        router.push('/today');
+      }
     } catch (err) {
-      const msg = err instanceof Error ? err.message : 'Could not open Today workspace';
+      const msg = err instanceof Error ? err.message : 'Could not open Study Room';
       setNavError(msg);
       pushToast({ title: 'Navigation issue', description: msg, variant: 'warning' });
     } finally {
@@ -645,9 +689,9 @@ export default function WelcomePage() {
         }}
       />
 
-      {/* Frosted Glass Top Navigation */}
-      <header className="sticky top-0 z-30 w-full backdrop-blur-2xl bg-[#070910]/65 border-b border-white/[0.09]">
-        <div className="w-full max-w-6xl mx-auto px-4 md:px-6 h-14 flex items-center justify-between gap-4">
+      {/* Minimal Hackathon-Ready Top Navigation */}
+      <header className="sticky top-0 z-30 w-full backdrop-blur-2xl bg-[#070910]/70 border-b border-white/[0.09]">
+        <div className="w-full max-w-6xl mx-auto px-4 md:px-6 h-14 flex items-center justify-between gap-3">
           <div className="flex items-center gap-3 shrink-0">
             <Image src="/icons/doit-mark.svg" alt="DOIT AI" width={26} height={26} className="w-6.5 h-6.5 rounded-[7px]" />
             <div className="flex items-baseline gap-2.5">
@@ -660,136 +704,161 @@ export default function WelcomePage() {
             </div>
           </div>
 
-          <nav className="hidden lg:flex items-center gap-1 text-xs text-[#8A8F98]">
-            {[
-              { href: '/today', label: 'Focus Hub' },
-              { href: '/plan', label: 'Syllabus → Plan' },
-              { href: '/rooms', label: 'Discord Study Rooms' },
-              { href: '/tutor', label: 'AI Tutor' },
-              { href: '/calendar', label: 'Exam Timetable' },
-            ].map((item) => (
-              <Link
-                key={item.href}
-                href={item.href}
-                className="px-2.5 py-1.5 rounded-[6px] hover:bg-[#141516] hover:text-[#F7F8F8] transition"
-              >
-                {item.label}
-              </Link>
-            ))}
-          </nav>
-
           <div className="flex items-center gap-2 shrink-0">
-            <Link
-              href="/rooms"
-              className="inline-flex lg:hidden items-center gap-1.5 text-[11px] font-medium px-2.5 py-1.5 rounded-[7px] border bg-[#141516] hover:bg-[#191A1B] text-[#F7F8F8] border-[#23252A] min-h-[34px]"
+            <button
+              type="button"
+              onClick={() => setSarvamModalOpen(true)}
+              data-testid="sarvam-proof-badge"
+              className="inline-flex items-center gap-1.5 text-[11px] font-mono font-medium px-2.5 py-1 rounded-full border bg-[#141516] hover:bg-[#191A1B] text-[#D0D6E0] border-[#23252A] hover:border-[#3FB950]/50 transition cursor-pointer min-h-[32px]"
             >
-              <Users className="w-3.5 h-3.5 text-[#5E6AD2]" />
-              Rooms
-            </Link>
-            <span className="hidden sm:inline-flex items-center gap-1.5 text-[11px] font-medium px-2.5 py-1 rounded-full border bg-[#141516] text-[#D0D6E0] border-[#23252A]">
               <span
                 className={`w-1.5 h-1.5 rounded-full ${
-                  capabilities.liveSarvamReady ? 'bg-[#27A644]' : 'bg-[#8A8F98]'
+                  capabilities.liveSarvamReady ? 'bg-[#3FB950]' : 'bg-[#E3B341]'
                 }`}
               />
-              {capabilities.liveSarvamReady ? 'Live Sarvam Ready' : 'Practice Demo Mode'}
-            </span>
+              <span className="hidden sm:inline">Sarvam AI · 5 APIs</span>
+              <span className="sm:hidden">Sarvam</span>
+              <span className="text-[#3FB950] font-semibold">₹0</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setExtrasDrawerOpen(true)}
+              data-testid="rooms-extras-btn"
+              className="inline-flex items-center gap-1.5 text-xs font-medium px-2.5 py-1 rounded-[7px] border bg-[#141516] hover:bg-[#191A1B] text-[#F7F8F8] border-[#23252A] transition cursor-pointer min-h-[32px]"
+            >
+              <Menu className="w-3.5 h-3.5 text-[#9AA5F6]" />
+              <span className="hidden sm:inline">Rooms &amp; Extras</span>
+              <span className="sm:hidden">Menu</span>
+            </button>
+
             <Button variant="secondary" size="sm" onClick={() => setAuthDialogOpen(true)}>
               <UserCheck className="w-3.5 h-3.5" />
-              {cloudUserEmail
-                ? cloudUserEmail.split('@')[0]
-                : profile?.isGuest === false
-                  ? profile.displayName
-                  : 'Guest / Sign in'}
+              <span className="hidden sm:inline">
+                {cloudUserEmail
+                  ? cloudUserEmail.split('@')[0]
+                  : profile?.isGuest === false
+                    ? profile.displayName
+                    : 'Guest / Sign in'}
+              </span>
             </Button>
           </div>
         </div>
       </header>
 
-      {/* Glassmorphic Flagship Hero Stage */}
-      <main className="relative z-10 flex-1 w-full max-w-6xl mx-auto px-4 md:px-6 pt-6 pb-14 sm:pt-8 sm:pb-16 flex flex-col justify-between gap-8">
-        <section className="grid lg:grid-cols-[1.24fr_0.76fr] gap-8 lg:gap-10 items-start">
-          {/* Left Hero Copy & 5-Step Glassmorphic Guided Setup Wizard */}
-          <div className="space-y-4">
+      {/* Focused First-Fold Hackathon Hero */}
+      <main className="relative z-10 flex-1 w-full max-w-6xl mx-auto px-4 md:px-6 pt-8 pb-16 sm:pt-12 sm:pb-20 flex flex-col gap-10">
+        <section className="grid lg:grid-cols-[1.15fr_0.85fr] gap-8 lg:gap-12 items-center min-h-[calc(100vh-140px)] sm:min-h-[540px]">
+          {/* Left Column: Razor-Sharp Pitch + ONE Primary CTA */}
+          <div className="space-y-6">
             <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-white/[0.05] backdrop-blur-md border border-white/[0.12] text-[11px] font-medium text-[#E2E8F0]">
-              <Sparkles className="w-3.5 h-3.5 text-[#9AA5F6]" />
-              <span>Stop planning, start doing • Guided Class, Syllabus &amp; Exam Setup</span>
+              <Sparkles className="w-3.5 h-3.5 text-[#3FB950]" />
+              <span>Stop Procrastinating • Built on Sarvam AI</span>
             </div>
 
-            <div className="space-y-2 hero-parallax-subtle">
-              <h1 className="font-heading text-3xl sm:text-5xl lg:text-[48px] font-semibold tracking-[-0.035em] text-[#F7F8F8] leading-[1.06]">
-                What will you <span className="text-[#94A3B8]">finish today?</span>
+            <div className="space-y-3 hero-parallax-subtle">
+              <h1 className="font-heading text-4xl sm:text-5xl lg:text-[56px] font-semibold tracking-[-0.035em] text-[#F7F8F8] leading-[1.04]">
+                Stop planning.
+                <br />
+                <span className="text-[#3FB950]">Start doing.</span>
               </h1>
-              <p className="text-sm sm:text-base text-[#94A3B8] max-w-xl leading-relaxed">
-                Answer 5 quick steps below — upload or speak your syllabus, tick your lessons in order, set your exam date, and start studying immediately.
+              <p className="text-base sm:text-lg text-[#94A3B8] max-w-lg leading-relaxed">
+                Jump straight into one focused Chemistry block with 3D MIKO watching your clock, answering doubts in Telugu/English, and verifying real recall.
               </p>
             </div>
 
-            <GlassSetupWizard onStepMetaChange={setWizardMeta} />
-
-            {/* Subtle Quick-Launch Bypass Links */}
-            <div className="flex flex-wrap items-center gap-x-4 gap-y-2 text-xs text-[#94A3B8] pt-1">
-              {navError && (
-                <p className="w-full text-xs text-[#FF7B72]">
-                  {navError} — <Link href="/today" className="underline text-[#D0D6E0]">Open /today directly</Link>
-                </p>
-              )}
-
-              <button
-                type="button"
+            {/* ONE Primary CTA -> Launches directly into /study/[id] (sessionReducer + IndexedDB) */}
+            <div className="flex flex-wrap items-center gap-3 pt-1">
+              <Button
+                variant="mint"
+                size="lg"
                 onClick={handleTryChemistry}
                 disabled={startingChem}
                 data-testid="try-chemistry-btn"
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-[#27A644]/15 border border-[#27A644]/40 text-[#3FB950] hover:bg-[#27A644]/25 font-medium transition cursor-pointer disabled:opacity-60"
               >
-                <Play className="w-3.5 h-3.5 fill-current" />
-                {startingChem ? 'Opening...' : 'Try Chemistry'}
-              </button>
+                <Play className="w-4 h-4 fill-current" />
+                {startingChem ? 'Launching Study Room...' : 'Try Chemistry Demo'}
+              </Button>
 
+              <Link
+                href="/plan"
+                className="inline-flex items-center gap-2 px-4 py-2.5 rounded-[10px] bg-white/[0.05] hover:bg-white/[0.09] border border-white/[0.12] text-sm font-medium text-[#E2E8F0] transition"
+              >
+                <Upload className="w-4 h-4 text-[#9AA5F6]" />
+                Upload Syllabus
+              </Link>
+            </div>
+
+            {navError && (
+              <p className="text-xs text-[#FF7B72]">
+                {navError} — <Link href="/today" className="underline text-[#D0D6E0]">Open /today directly</Link>
+              </p>
+            )}
+
+            {/* Big, Highlighted Setup Wizard Toggle Card */}
+            <div className="space-y-3 pt-1">
               <button
                 type="button"
-                onClick={handleTryPython}
-                className="inline-flex items-center gap-1.5 text-[#CBD5E1] hover:text-[#F7F8F8] font-medium transition cursor-pointer"
+                onClick={() => setWizardOpen((prev) => !prev)}
+                data-testid="toggle-wizard-btn"
+                className="group w-full max-w-lg text-left rounded-[14px] p-3.5 sm:p-4 bg-gradient-to-r from-[#5E6AD2]/18 via-[#141722] to-[#3FB950]/12 hover:from-[#5E6AD2]/26 hover:to-[#3FB950]/20 border border-[#5E6AD2]/50 hover:border-[#8B95FF] shadow-[0_0_24px_rgba(94,106,210,0.18)] transition flex items-center justify-between gap-3 cursor-pointer"
               >
-                Try Python demo
-                <ArrowRight className="w-3.5 h-3.5" />
+                <div className="flex items-center gap-3 min-w-0">
+                  <div className="w-10 h-10 shrink-0 rounded-[10px] bg-[#5E6AD2]/25 border border-[#8B95FF]/45 flex items-center justify-center text-[#E0E7FF]">
+                    <SlidersHorizontal className="w-5 h-5" />
+                  </div>
+                  <div className="min-w-0">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="font-heading text-sm sm:text-[15px] font-semibold text-[#F7F8F8]">
+                        {wizardOpen ? 'Hide Setup Wizard' : 'More options / Setup Wizard'}
+                      </span>
+                      <span className="font-mono text-[10px] px-1.5 py-0.5 rounded-full bg-[#3FB950]/18 border border-[#3FB950]/40 text-[#3FB950]">
+                        5 Steps
+                      </span>
+                    </div>
+                    <p className="text-[11px] sm:text-xs text-[#9AA5B8] truncate">
+                      Pick class, upload/speak syllabus, tick chapters &amp; set exam date
+                    </p>
+                  </div>
+                </div>
+                <span className="shrink-0 w-8 h-8 rounded-full bg-white/[0.06] border border-white/[0.12] flex items-center justify-center text-[#E2E8F0] group-hover:bg-white/[0.12] transition">
+                  <ChevronDown className={`w-4 h-4 transition-transform duration-200 ${wizardOpen ? 'rotate-180' : ''}`} />
+                </span>
               </button>
 
-              <Link
-                href="/tutor"
-                className="inline-flex items-center gap-1.5 text-[#94A3B8] hover:text-[#F7F8F8] transition"
-              >
-                Voice Call with MIKO
-              </Link>
-
-              <Link
-                href="/rooms"
-                className="inline-flex items-center gap-1.5 text-[#94A3B8] hover:text-[#F7F8F8] transition"
-              >
-                <Users className="w-3.5 h-3.5" />
-                Study Rooms
-              </Link>
-
-              {resumableTaskId && (
-                <Link
-                  href={`/study/${resumableTaskId}`}
-                  className="inline-flex items-center gap-1 text-[#3FB950] hover:text-white transition"
-                >
-                  <RotateCcw className="w-3.5 h-3.5" />
-                  Resume{resumableTitle ? `: ${resumableTitle.split('•')[1]?.trim() || 'Session'}` : ''}
-                </Link>
-              )}
+              <div className="flex flex-wrap items-center gap-x-4 gap-y-2 text-xs text-[#94A3B8]">
+                {resumableTaskId && (
+                  <>
+                    <Link
+                      href={`/study/${resumableTaskId}`}
+                      className="inline-flex items-center gap-1 text-[#3FB950] hover:text-white transition font-medium"
+                    >
+                      <RotateCcw className="w-3.5 h-3.5" />
+                      Resume{resumableTitle ? `: ${resumableTitle.split('•')[1]?.trim() || 'Session'}` : ''}
+                    </Link>
+                    <span className="text-[#23252A]">•</span>
+                  </>
+                )}
+                <span className="text-[#8A8F98]">No login wall • On-device camera</span>
+              </div>
             </div>
+
+            {/* Collapsible 5-Step Setup Wizard (Preserved 100% intact) */}
+            {wizardOpen && (
+              <div className="pt-2">
+                <GlassSetupWizard onStepMetaChange={setWizardMeta} />
+              </div>
+            )}
           </div>
 
-          {/* Right Stage: Floating 3D MIKO + Frosted Glass Telemetry Frame */}
-          <div className="relative flex flex-col items-center justify-center miko-scroll-anchor lg:pt-4 space-y-3">
+          {/* Right Column: Prominent 3D MIKO + Compact Buddy Card */}
+          <div className="relative flex flex-col items-center justify-center miko-scroll-anchor space-y-3">
             <div
               aria-hidden
-              className="pointer-events-none absolute top-6 w-56 h-56 rounded-full blur-3xl opacity-25"
+              className="pointer-events-none absolute top-4 w-60 h-60 rounded-full blur-3xl opacity-25"
               style={{
                 background:
-                  (wizardMeta?.mikoState ?? activeHeroMode.state) === 'celebrating' || sprint.phase === 'completed'
+                  (wizardMeta?.mikoState ?? activeHeroMode.state) === 'celebrating' || partyMode
                     ? 'radial-gradient(circle, rgba(39,166,68,0.45), transparent 72%)'
                     : 'radial-gradient(circle, rgba(94,106,210,0.5), transparent 72%)',
               }}
@@ -813,22 +882,22 @@ export default function WelcomePage() {
                 lowPowerMode={profile?.preferences.lowPowerMode ?? false}
                 reducedMotion={profile?.preferences.reducedMotion ?? false}
                 partyMode={partyMode}
-                size={236}
+                size={256}
                 onInteractionChange={setMikoInteraction}
               />
             </div>
 
             <div
-              className={`relative z-10 w-full max-w-md rounded-[16px] bg-[#101218]/65 backdrop-blur-2xl border shadow-[0_16px_48px_rgba(0,0,0,0.45),inset_0_1px_0_rgba(255,255,255,0.1)] p-4 space-y-3 transition-colors ${
+              className={`relative z-10 w-full max-w-sm rounded-[14px] bg-[#101218]/65 backdrop-blur-2xl border shadow-[0_16px_48px_rgba(0,0,0,0.45),inset_0_1px_0_rgba(255,255,255,0.1)] p-3.5 space-y-2 transition-colors ${
                 partyMode
                   ? 'border-[#3ECF8E]/70 animate-celebrate-border'
                   : 'border-white/[0.12]'
               }`}
             >
-              <div className="flex items-center justify-between gap-2 text-[11px] border-b border-white/[0.08] pb-2.5">
+              <div className="flex items-center justify-between gap-2 text-[11px]">
                 <span className="inline-flex items-center gap-1.5 font-semibold text-[#F7F8F8]">
-                  <Cpu className="w-3.5 h-3.5 text-[#9AA5F6]" />
-                  {profile?.preferences.mikoName ?? 'MIKO'} • {wizardMeta ? 'Setup Guide' : activeHeroMode.label}
+                  <Cpu className="w-3.5 h-3.5 text-[#3FB950]" />
+                  {profile?.preferences.mikoName ?? 'MIKO'}
                 </span>
                 <span className="px-2 py-0.5 rounded-full bg-white/[0.06] border border-white/[0.1] text-[10px] font-medium text-[#E2E8F0] capitalize">
                   {partyMode
@@ -837,67 +906,79 @@ export default function WelcomePage() {
                       ? buddyReaction.mood
                       : mikoInteraction.interaction !== 'idle' && mikoInteraction.interaction !== 'tracking'
                         ? mikoInteraction.interaction
-                        : (wizardMeta?.badge ?? activeHeroMode.badge)}
+                        : (wizardMeta?.badge ?? 'Ready • Poke or Drag Me')}
                 </span>
               </div>
 
               <p className="text-xs sm:text-[13px] text-[#E2E8F0] leading-relaxed">
-                {buddyReaction?.message ?? mikoInteraction.line ?? wizardMeta?.tip ?? activeHeroMode.line}
+                {buddyReaction?.message ?? mikoInteraction.line ?? wizardMeta?.tip ?? "Click Try Chemistry Demo and let's lock in bro — I'll watch the clock and quiz you after! 🔥"}
               </p>
-
-              <div className="grid grid-cols-3 gap-2 pt-1 text-[11px]">
-                <div className="rounded-[8px] bg-white/[0.04] border border-white/[0.08] px-2.5 py-1.5">
-                  <span className="block text-[#94A3B8] text-[10px]">Live Clock</span>
-                  <span className="font-timer tabular-nums font-semibold text-[#F7F8F8]">
-                    {formatClock(sprint.secondsLeft)}
-                  </span>
-                </div>
-                <div className="rounded-[8px] bg-white/[0.04] border border-white/[0.08] px-2.5 py-1.5">
-                  <span className="block text-[#94A3B8] text-[10px]">Break Pair</span>
-                  <span className="font-timer tabular-nums font-medium text-[#F7F8F8]">
-                    +{sprint.autoBreakMinutes}m
-                  </span>
-                </div>
-                <div className="rounded-[8px] bg-white/[0.04] border border-white/[0.08] px-2.5 py-1.5">
-                  <span className="block text-[#94A3B8] text-[10px]">Session XP</span>
-                  <span className="font-timer tabular-nums font-semibold text-[#F7F8F8]">
-                    {sprint.xp} XP
-                  </span>
-                </div>
-              </div>
-            </div>
-
-            {/* Interactive MIKO Mode Switcher */}
-            <div className="grid grid-cols-2 sm:inline-flex w-full sm:w-auto items-center gap-1 p-1 rounded-[10px] bg-white/[0.04] backdrop-blur-xl border border-white/[0.1]">
-              {HERO_MODES.map((m, idx) => (
-                <button
-                  key={m.id}
-                  type="button"
-                  onClick={() => {
-                    sfx.unlock();
-                    sfx.play('click');
-                    setWizardMeta(null);
-                    setHeroModeIdx(idx);
-                  }}
-                  className={`px-2.5 py-1 rounded-[7px] text-[11px] font-medium transition cursor-pointer ${
-                    !wizardMeta && heroModeIdx === idx
-                      ? 'bg-white/[0.12] text-[#F7F8F8] border border-white/[0.15]'
-                      : 'text-[#94A3B8] hover:text-[#F7F8F8] border border-transparent'
-                  }`}
-                >
-                  {m.label}
-                </button>
-              ))}
             </div>
           </div>
         </section>
 
-        {/* Glassmorphic Quick Sprint Launcher & Live Dock */}
-        <ScrollReveal>
-          <div className="space-y-4">
-            <div
-              data-testid="sprint-launcher"
-              className="rounded-[16px] bg-[#101218]/60 backdrop-blur-2xl border border-white/[0.11] p-4 sm:p-5 space-y-4"
+        {/* Collapsed Toggle for Rooms, Quick Sprint Dock & Extra Modules */}
+        <section className="space-y-4 pt-2 border-t border-white/[0.07]">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <button
+              type="button"
+              onClick={() => setExtrasExpanded((prev) => !prev)}
+              data-testid="toggle-extras-btn"
+              className="inline-flex items-center gap-2 px-3.5 py-2 rounded-[10px] bg-[#0F1011] hover:bg-[#141516] border border-[#23252A] text-xs font-medium text-[#D0D6E0] transition cursor-pointer"
+            >
+              <Users className="w-3.5 h-3.5 text-[#9AA5F6]" />
+              {extrasExpanded ? 'Hide Rooms & Extras' : 'Rooms, Quick Timer & Extras'}
+              <ChevronDown className={`w-3.5 h-3.5 transition-transform ${extrasExpanded ? 'rotate-180' : ''}`} />
+            </button>
+
+            <div className="flex flex-wrap items-center gap-3 text-xs text-[#8A8F98]">
+              <button
+                type="button"
+                onClick={handleTryPython}
+                className="hover:text-[#F7F8F8] transition cursor-pointer"
+              >
+                Python Demo →
+              </button>
+              <Link href="/rooms" className="hover:text-[#F7F8F8] transition">
+                Study Rooms
+              </Link>
+              <Link href="/tutor" className="hover:text-[#F7F8F8] transition">
+                AI Voice Tutor
+              </Link>
+            </div>
+          </div>
+
+          {extrasExpanded && (
+            <div className="space-y-6 pt-2">
+              {/* Interactive MIKO Mode Switcher */}
+              <div className="grid grid-cols-2 sm:inline-flex w-full sm:w-auto items-center gap-1 p-1 rounded-[10px] bg-white/[0.04] backdrop-blur-xl border border-white/[0.1]">
+                {HERO_MODES.map((m, idx) => (
+                  <button
+                    key={m.id}
+                    type="button"
+                    onClick={() => {
+                      sfx.unlock();
+                      sfx.play('click');
+                      setWizardMeta(null);
+                      setHeroModeIdx(idx);
+                    }}
+                    className={`px-2.5 py-1 rounded-[7px] text-[11px] font-medium transition cursor-pointer ${
+                      !wizardMeta && heroModeIdx === idx
+                        ? 'bg-white/[0.12] text-[#F7F8F8] border border-white/[0.15]'
+                        : 'text-[#94A3B8] hover:text-[#F7F8F8] border border-transparent'
+                    }`}
+                  >
+                    {m.label}
+                  </button>
+                ))}
+              </div>
+
+              {/* Glassmorphic Quick Sprint Launcher & Live Dock (preserved intact) */}
+              <ScrollReveal>
+                <div className="space-y-4">
+                  <div
+                    data-testid="sprint-launcher"
+                    className="rounded-[16px] bg-[#101218]/60 backdrop-blur-2xl border border-white/[0.11] p-4 sm:p-5 space-y-4"
             >
               <div className="flex flex-col sm:flex-row sm:items-end gap-3">
                 <div className="flex-1 space-y-1.5">
@@ -1117,7 +1198,71 @@ export default function WelcomePage() {
             </Link>
           </ScrollReveal>
         </section>
+            </div>
+          )}
+        </section>
       </main>
+
+      {/* Sarvam AI Proof Badge Modal */}
+      <Dialog
+        open={sarvamModalOpen}
+        onClose={() => setSarvamModalOpen(false)}
+        title="Sarvam AI Stack & ₹0 Budget Guardrail"
+        description="5 live Sarvam endpoints wired server-side with automatic Practice Demo fallback."
+      >
+        <div className="space-y-3">
+          <div className="rounded-[10px] bg-[#141516] border border-[#23252A] p-3 flex items-center justify-between text-xs">
+            <span className="text-[#8A8F98]">Current Mode</span>
+            <span className="font-mono font-semibold text-[#3FB950]">
+              {capabilities.liveSarvamReady ? 'live_sarvam' : 'practice_demo'} · Budget Guard ₹0 (Remaining: ₹{capabilities.remainingInr})
+            </span>
+          </div>
+
+          <div className="space-y-2">
+            {SARVAM_ENDPOINTS.map((ep) => (
+              <div
+                key={ep.name}
+                className="rounded-[9px] bg-[#0F1011] border border-[#23252A] px-3 py-2.5 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-1"
+              >
+                <div>
+                  <span className="font-mono text-xs font-semibold text-[#F7F8F8]">{ep.name}</span>
+                  <p className="text-[11px] text-[#8A8F98]">{ep.role}</p>
+                </div>
+                <span className="font-mono text-[10px] text-[#9AA5F6]">{ep.route}</span>
+              </div>
+            ))}
+          </div>
+        </div>
+      </Dialog>
+
+      {/* Rooms & Extras Slide-In / Modal Drawer */}
+      <Dialog
+        open={extrasDrawerOpen}
+        onClose={() => setExtrasDrawerOpen(false)}
+        title="Rooms & Extras"
+        description="All routes and study tools are one click away."
+      >
+        <div className="grid sm:grid-cols-2 gap-2.5">
+          {[
+            { href: '/today', label: 'Focus Hub (Dashboard)', desc: 'Courses, tasks & daily plan' },
+            { href: '/rooms', label: 'Discord Study Rooms', desc: 'Create or join by 6-char code' },
+            { href: '/tutor', label: 'AI Voice Call Tutor', desc: '24kHz Telugu & English voice call' },
+            { href: '/plan', label: 'Syllabus → Timetable', desc: 'PDF/image OCR & exam countdown' },
+            { href: '/calendar', label: 'Exam Timetable', desc: 'Dated revision schedule' },
+            { href: '/rewards', label: 'Recall & Rewards Armory', desc: 'XP, coins & MIKO visors' },
+          ].map((item) => (
+            <Link
+              key={item.href}
+              href={item.href}
+              onClick={() => setExtrasDrawerOpen(false)}
+              className="rounded-[10px] bg-[#141516] hover:bg-[#191A1B] border border-[#23252A] hover:border-[#34343A] p-3 transition"
+            >
+              <p className="text-xs font-semibold text-[#F7F8F8]">{item.label}</p>
+              <p className="text-[11px] text-[#8A8F98] mt-0.5">{item.desc}</p>
+            </Link>
+          ))}
+        </div>
+      </Dialog>
 
       <Dialog
         open={authDialogOpen}

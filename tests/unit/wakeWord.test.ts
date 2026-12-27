@@ -53,14 +53,14 @@ describe('Wake-word & agreement detection', () => {
       language: 'en-IN',
       coachingTone: 'gentle',
     });
-    expect(retEn.text).toMatch(/Thank you for your return to fullscreen focus, Abhi/i);
+    expect(retEn.text).toMatch(/welcome back to fullscreen, Abhi/i);
 
     const retTe = getMikoFullscreenReturnPrompt({
       displayName: 'Abhi',
       language: 'te-IN',
       coachingTone: 'gentle',
     });
-    expect(retTe.text).toContain('ధన్యవాదాలు');
+    expect(retTe.text).toContain('fullscreen');
     expect(detectRequestedLanguageSwitch('can you talk in Telugu')).toBe('te-IN');
     expect(detectRequestedLanguageSwitch('Please explain in Hindi')).toBe('hi-IN');
   });
