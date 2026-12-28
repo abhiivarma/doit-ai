@@ -11,17 +11,51 @@ import { db, type LocalRoomRecord } from '@/lib/local/db';
 import { createSupabaseBrowserClient } from '@/lib/supabase/browser';
 import { createId } from '@/lib/utils';
 
-function getOrCreateBrowserMemberId(fallbackProfileId?: string): string {
+function getOrCreateMemberId(fallbackProfileId?: string): string {
   if (typeof window === 'undefined') {
     return fallbackProfileId && fallbackProfileId !== 'guest-local' ? fallbackProfileId : 'member-local';
   }
-  const key = 'doit-ai:browser-member-id';
-  const existing = window.localStorage.getItem(key);
-  if (existing) return existing;
-  const next =
-    fallbackProfileId && fallbackProfileId !== 'guest-local' ? fallbackProfileId : createId('mbr');
-  window.localStorage.setItem(key, next);
-  return next;
+  const tabKey = 'doit-ai:tab-member-id';
+  try {
+    const existingTab = window.sessionStorage.getItem(tabKey);
+    if (existingTab) return existingTab;
+    const next = createId('mbr');
+    window.sessionStorage.setItem(tabKey, next);
+    return next;
+  } catch {
+    // Fallback to localStorage only if sessionStorage is unavailable
+    const key = 'doit-ai:browser-member-id';
+    const existing = window.localStorage.getItem(key);
+    if (existing) return existing;
+    const next =
+      fallbackProfileId && fallbackProfileId !== 'guest-local' ? fallbackProfileId : createId('mbr');
+    window.localStorage.setItem(key, next);
+    return next;
+  }
+}
+
+function saveRoomSelfIdentity(roomId: string, memberId: string, alias: string): void {
+  const payload = JSON.stringify({ memberId, alias });
+  try {
+    window.sessionStorage.setItem(`doit-ai:room-self:${roomId}`, payload);
+  } catch {
+    // ignore
+  }
+  try {
+    window.localStorage.setItem(`doit-ai:room-self:${roomId}`, payload);
+  } catch {
+    // ignore
+  }
+}
+
+function parseInviteInput(raw: string): { code: string; directRoomId: string | null } {
+  const trimmed = raw.trim();
+  const roomUrlMatch = trimmed.match(/\/rooms\/([a-zA-Z0-9_-]+)/);
+  if (roomUrlMatch && roomUrlMatch[1]) {
+    return { code: '', directRoomId: roomUrlMatch[1] };
+  }
+  const cleaned = trimmed.replace(/[^a-zA-Z0-9]/g, '').toUpperCase();
+  return { code: cleaned, directRoomId: null };
 }
 
 export default function RoomsLobbyPage() {
@@ -32,6 +66,9 @@ export default function RoomsLobbyPage() {
   const [aliasOverride, setAliasOverride] = useState<string | null>(null);
   const [durationMinutes, setDurationMinutes] = useState(25);
   const [inviteCodeInput, setInviteCodeInput] = useState('');
+  const [creatingRoom, setCreatingRoom] = useState(false);
+  const [joiningRoom, setJoiningRoom] = useState(false);
+  const [joinError, setJoinError] = useState<string | null>(null);
 
   const alias = aliasOverride ?? (profile?.displayName?.trim() || 'StudyBuddy');
   const cloudRoomsReady = capabilities.roomsEnabled && capabilities.supabaseConfigured;
@@ -82,245 +119,74 @@ export default function RoomsLobbyPage() {
 
   const handleCreateRoom = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (creatingRoom) return;
+    setCreatingRoom(true);
     const roomTitle = title.trim() || 'Evening Focus Sprint';
     const userAlias = alias.trim() || 'Scholar';
 
-    if (cloudRoomsReady) {
-      const supa = createSupabaseBrowserClient();
-      const cloudUser = supa ? (await supa.auth.getUser().catch(() => null))?.data.user : null;
-      if (cloudUser) {
-        const res = await fetch('/api/rooms', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ title: roomTitle, alias: userAlias, durationMinutes }),
-        });
-        const json = (await res.json()) as {
-          ok: boolean;
-          data?: { room: { id: string }; inviteCode: string; localRoom?: LocalRoomRecord };
-          error?: { message: string };
-        };
-        if (json.ok && json.data) {
-          const roomObj: LocalRoomRecord = json.data.localRoom ?? {
-            id: json.data.room.id,
-            title: roomTitle,
-            inviteCode: json.data.inviteCode,
-            hostAlias: userAlias,
-            durationMinutes,
-            startAt: null,
-            expiresAt: new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString(),
-            members: [
-              {
-                id: cloudUser.id,
-                alias: userAlias,
-                ready: true,
-                verifiedXp: profile?.totalXp ?? 0,
-                isSelf: true,
-                status: 'ready',
-              },
-            ],
-            createdAt: new Date().toISOString(),
+    try {
+      if (cloudRoomsReady) {
+        const supa = createSupabaseBrowserClient();
+        const cloudUser = supa ? (await supa.auth.getUser().catch(() => null))?.data.user : null;
+        if (cloudUser) {
+          const res = await fetch('/api/rooms', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ title: roomTitle, alias: userAlias, durationMinutes }),
+          });
+          const json = (await res.json()) as {
+            ok: boolean;
+            data?: { room: { id: string }; inviteCode: string; localRoom?: LocalRoomRecord };
+            error?: { message: string };
           };
-          try {
-            window.localStorage.setItem(
-              `doit-ai:room-self:${roomObj.id}`,
-              JSON.stringify({ memberId: cloudUser.id, alias: userAlias })
-            );
-          } catch {
-            // ignore storage errors
-          }
-          await db.rooms.put(roomObj);
-          pushToast({ title: `Cloud room created! Code: ${json.data.inviteCode}`, variant: 'success' });
-          router.push(`/rooms/${json.data.room.id}`);
-          return;
-        }
-      }
-    }
-
-    // Real working local + multi-tab BroadcastChannel + cross-browser shared study room
-    const code = generateCode();
-    const roomId = createId('room');
-    const nowIso = new Date().toISOString();
-    const selfMemberId = getOrCreateBrowserMemberId(profile?.id);
-    try {
-      window.localStorage.setItem(
-        `doit-ai:room-self:${roomId}`,
-        JSON.stringify({ memberId: selfMemberId, alias: userAlias })
-      );
-    } catch {
-      // ignore storage errors
-    }
-
-    const record: LocalRoomRecord = {
-      id: roomId,
-      title: roomTitle,
-      inviteCode: code,
-      hostAlias: userAlias,
-      durationMinutes,
-      startAt: null,
-      expiresAt: new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString(),
-      members: [
-        {
-          id: selfMemberId,
-          alias: userAlias,
-          ready: true,
-          verifiedXp: profile?.totalXp ?? 0,
-          isSelf: true,
-          status: 'ready',
-        },
-      ],
-      messages: [
-        {
-          id: createId('msg'),
-          senderAlias: 'MIKO Room Bot',
-          content: `Welcome to ${roomTitle}! Upload your syllabus with an Exam Date & Time in #syllabus-timetable to auto-generate a shared countdown timetable, or start a synced sprint.`,
-          channel: 'lounge',
-          kind: 'system',
-          createdAt: nowIso,
-        },
-      ],
-      createdAt: nowIso,
-    };
-
-    await db.rooms.put(record);
-    // Register on shared server room registry so ANY browser/incognito/device can join by invite code!
-    await fetch('/api/rooms/shared', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ action: 'create', room: record }),
-    }).catch(() => undefined);
-
-    try {
-      const bc = new BroadcastChannel('doit-ai-rooms');
-      bc.postMessage({ type: 'ROOM_UPDATED', room: record });
-      bc.close();
-    } catch {
-      // ignore if BroadcastChannel unavailable
-    }
-
-    pushToast({ title: `Study room ready! Invite code: ${code}`, variant: 'success' });
-    router.push(`/rooms/${roomId}`);
-  };
-
-  const handleJoinRoom = async (e: React.FormEvent) => {
-    e.preventDefault();
-    const code = inviteCodeInput.trim().toUpperCase();
-    if (!code) {
-      pushToast({ title: 'Enter a 6-character room code first', variant: 'warning' });
-      return;
-    }
-
-    const userAlias = alias.trim() || 'Scholar';
-
-    if (cloudRoomsReady) {
-      const supa = createSupabaseBrowserClient();
-      const cloudUser = supa ? (await supa.auth.getUser().catch(() => null))?.data.user : null;
-      if (cloudUser) {
-        const res = await fetch('/api/rooms/join', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ inviteCode: code, alias: userAlias }),
-        });
-        const json = (await res.json()) as {
-          ok: boolean;
-          data?: { room: { id: string }; localRoom?: LocalRoomRecord; memberId?: string };
-          error?: { message: string };
-        };
-        if (json.ok && json.data) {
-          const selfId = json.data.memberId ?? cloudUser.id;
-          try {
-            window.localStorage.setItem(
-              `doit-ai:room-self:${json.data.room.id}`,
-              JSON.stringify({ memberId: selfId, alias: userAlias })
-            );
-          } catch {
-            // ignore storage errors
-          }
-          if (json.data.localRoom) {
-            const normalized: LocalRoomRecord = {
-              ...json.data.localRoom,
-              members: json.data.localRoom.members.map((m) => ({
-                ...m,
-                isSelf: m.id === selfId,
-              })),
+          if (json.ok && json.data) {
+            const roomObj: LocalRoomRecord = json.data.localRoom ?? {
+              id: json.data.room.id,
+              title: roomTitle,
+              inviteCode: json.data.inviteCode,
+              hostAlias: userAlias,
+              durationMinutes,
+              startAt: null,
+              expiresAt: new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString(),
+              members: [
+                {
+                  id: cloudUser.id,
+                  alias: userAlias,
+                  ready: true,
+                  verifiedXp: profile?.totalXp ?? 0,
+                  isSelf: true,
+                  status: 'ready',
+                },
+              ],
+              createdAt: new Date().toISOString(),
             };
-            await db.rooms.put(normalized);
+            saveRoomSelfIdentity(roomObj.id, cloudUser.id, userAlias);
+            await db.rooms.put(roomObj);
+            pushToast({ title: `Cloud room created! Code: ${json.data.inviteCode}`, variant: 'success' });
+            router.push(`/rooms/${json.data.room.id}`);
+            return;
           }
-          router.push(`/rooms/${json.data.room.id}`);
-          return;
         }
       }
-    }
 
-    const selfMemberId = getOrCreateBrowserMemberId(profile?.id);
+      // Real working local + multi-tab BroadcastChannel + cross-browser shared study room
+      const code = generateCode();
+      const roomId = createId('room');
+      const nowIso = new Date().toISOString();
+      const selfMemberId = getOrCreateMemberId(profile?.id);
+      saveRoomSelfIdentity(roomId, selfMemberId, userAlias);
 
-    // Look up across browsers/incognito/devices via shared server room store first
-    try {
-      const sharedRes = await fetch('/api/rooms/shared', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          action: 'join',
-          inviteCode: code,
-          alias: userAlias,
-          memberId: selfMemberId,
-        }),
-      });
-      const sharedJson = (await sharedRes.json()) as {
-        ok: boolean;
-        data?: { room: LocalRoomRecord };
-      };
-      if (sharedJson.ok && sharedJson.data?.room) {
-        const joinedSelf = sharedJson.data.room.members.find((m) => m.id === selfMemberId);
-        try {
-          window.localStorage.setItem(
-            `doit-ai:room-self:${sharedJson.data.room.id}`,
-            JSON.stringify({
-              memberId: selfMemberId,
-              alias: joinedSelf?.alias || userAlias,
-            })
-          );
-        } catch {
-          // ignore
-        }
-        const syncedRoom: LocalRoomRecord = {
-          ...sharedJson.data.room,
-          members: sharedJson.data.room.members.map((m) => ({
-            ...m,
-            isSelf: m.id === selfMemberId,
-          })),
-        };
-        await db.rooms.put(syncedRoom);
-        try {
-          const bc = new BroadcastChannel('doit-ai-rooms');
-          bc.postMessage({ type: 'ROOM_UPDATED', room: syncedRoom });
-          bc.close();
-        } catch {
-          // ignore
-        }
-        router.push(`/rooms/${syncedRoom.id}`);
-        return;
-      }
-    } catch {
-      // fall through to browser IndexedDB check
-    }
-
-    const found = await db.rooms.where('inviteCode').equals(code).first();
-    if (!found) {
-      pushToast({
-        title: `Room code "${code}" not found`,
-        description: 'Check the 6-character code or ask the host to share an active room.',
-        variant: 'warning',
-      });
-      return;
-    }
-    const exists = found.members.some((m) => m.alias.toLowerCase() === userAlias.toLowerCase());
-    if (!exists) {
-      const joinedRoom: LocalRoomRecord = {
-        ...found,
+      const record: LocalRoomRecord = {
+        id: roomId,
+        title: roomTitle,
+        inviteCode: code,
+        hostAlias: userAlias,
+        durationMinutes,
+        startAt: null,
+        expiresAt: new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString(),
         members: [
-          ...found.members.map((m) => ({ ...m, isSelf: false })),
           {
-            id: createId('member'),
+            id: selfMemberId,
             alias: userAlias,
             ready: true,
             verifiedXp: profile?.totalXp ?? 0,
@@ -329,27 +195,225 @@ export default function RoomsLobbyPage() {
           },
         ],
         messages: [
-          ...(found.messages ?? []),
           {
             id: createId('msg'),
             senderAlias: 'MIKO Room Bot',
-            content: `${userAlias} joined the study room!`,
+            content: `Welcome to ${roomTitle}! Upload your syllabus with an Exam Date & Time in #syllabus-timetable to auto-generate a shared countdown timetable, or start a synced sprint.`,
             channel: 'lounge',
             kind: 'system',
-            createdAt: new Date().toISOString(),
+            createdAt: nowIso,
           },
         ],
+        createdAt: nowIso,
       };
-      await db.rooms.put(joinedRoom);
+
+      await db.rooms.put(record);
+      // Register on shared server room registry so ANY browser/incognito/device can join by invite code!
+      let sharedSynced = false;
+      try {
+        const res = await fetch('/api/rooms/shared', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ action: 'create', room: record }),
+        });
+        sharedSynced = res.ok;
+      } catch {
+        sharedSynced = false;
+      }
+
       try {
         const bc = new BroadcastChannel('doit-ai-rooms');
-        bc.postMessage({ type: 'ROOM_UPDATED', room: joinedRoom });
+        bc.postMessage({ type: 'ROOM_UPDATED', room: record });
         bc.close();
       } catch {
         // ignore if BroadcastChannel unavailable
       }
+
+      pushToast({
+        title: `Study room ready! Invite code: ${code}`,
+        description: sharedSynced
+          ? 'Share this code with friends so they can join right away.'
+          : 'Created locally — could not reach room sync server yet.',
+        variant: sharedSynced ? 'success' : 'warning',
+      });
+      router.push(`/rooms/${roomId}`);
+    } finally {
+      setCreatingRoom(false);
     }
-    router.push(`/rooms/${found.id}`);
+  };
+
+  const handleJoinRoom = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (joiningRoom) return;
+    setJoinError(null);
+
+    const { code, directRoomId } = parseInviteInput(inviteCodeInput);
+    if (directRoomId) {
+      router.push(`/rooms/${encodeURIComponent(directRoomId)}`);
+      return;
+    }
+
+    if (!code || code.length < 4) {
+      const msg = 'Enter a valid 6-character room code (or paste the invite link).';
+      setJoinError(msg);
+      pushToast({ title: msg, variant: 'warning' });
+      return;
+    }
+
+    setJoiningRoom(true);
+    const userAlias = alias.trim() || 'Scholar';
+
+    try {
+      if (cloudRoomsReady) {
+        const supa = createSupabaseBrowserClient();
+        const cloudUser = supa ? (await supa.auth.getUser().catch(() => null))?.data.user : null;
+        if (cloudUser) {
+          const res = await fetch('/api/rooms/join', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ inviteCode: code, alias: userAlias }),
+          });
+          const json = (await res.json()) as {
+            ok: boolean;
+            data?: { room: { id: string }; localRoom?: LocalRoomRecord; memberId?: string };
+            error?: { message: string };
+          };
+          if (json.ok && json.data) {
+            const selfId = json.data.memberId ?? cloudUser.id;
+            saveRoomSelfIdentity(json.data.room.id, selfId, userAlias);
+            if (json.data.localRoom) {
+              const normalized: LocalRoomRecord = {
+                ...json.data.localRoom,
+                members: json.data.localRoom.members.map((m) => ({
+                  ...m,
+                  isSelf: m.id === selfId,
+                })),
+              };
+              await db.rooms.put(normalized);
+            }
+            router.push(`/rooms/${json.data.room.id}`);
+            return;
+          }
+        }
+      }
+
+      const selfMemberId = getOrCreateMemberId(profile?.id);
+
+      // Look up across browsers/incognito/devices via shared server room store first
+      try {
+        const sharedRes = await fetch('/api/rooms/shared', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            action: 'join',
+            inviteCode: code,
+            alias: userAlias,
+            memberId: selfMemberId,
+          }),
+        });
+        const sharedJson = (await sharedRes.json()) as {
+          ok: boolean;
+          data?: { room: LocalRoomRecord };
+          error?: { message?: string };
+        };
+        if (sharedRes.ok && sharedJson.ok && sharedJson.data?.room) {
+          const joinedSelf = sharedJson.data.room.members.find((m) => m.id === selfMemberId);
+          saveRoomSelfIdentity(
+            sharedJson.data.room.id,
+            selfMemberId,
+            joinedSelf?.alias || userAlias
+          );
+          const syncedRoom: LocalRoomRecord = {
+            ...sharedJson.data.room,
+            members: sharedJson.data.room.members.map((m) => ({
+              ...m,
+              isSelf: m.id === selfMemberId,
+            })),
+          };
+          await db.rooms.put(syncedRoom);
+          try {
+            const bc = new BroadcastChannel('doit-ai-rooms');
+            bc.postMessage({ type: 'ROOM_UPDATED', room: syncedRoom });
+            bc.close();
+          } catch {
+            // ignore
+          }
+          router.push(`/rooms/${syncedRoom.id}`);
+          return;
+        }
+      } catch {
+        // fall through to browser IndexedDB check
+      }
+
+      // Case-insensitive IndexedDB fallback (and sync back to server so other devices can join too)
+      const allLocal = await db.rooms.toArray().catch(() => [] as LocalRoomRecord[]);
+      const found = allLocal.find((r) => r.inviteCode.trim().toUpperCase() === code);
+      if (!found) {
+        const msg = `Room code "${code}" was not found or expired.`;
+        setJoinError(`${msg} Double-check the 6-character code or ask your friend to share an active room.`);
+        pushToast({
+          title: msg,
+          description: 'Check the 6-character code or ask the host to share an active room.',
+          variant: 'warning',
+        });
+        return;
+      }
+
+      const existingSelf = found.members.find((m) => m.id === selfMemberId);
+      let finalRoom = found;
+      if (!existingSelf) {
+        const duplicateAlias = found.members.some(
+          (m) => m.alias.toLowerCase() === userAlias.toLowerCase()
+        );
+        const resolvedAlias = duplicateAlias
+          ? `${userAlias} #${found.members.length + 1}`
+          : userAlias;
+        finalRoom = {
+          ...found,
+          members: [
+            ...found.members.map((m) => ({ ...m, isSelf: false })),
+            {
+              id: selfMemberId,
+              alias: resolvedAlias,
+              ready: true,
+              verifiedXp: profile?.totalXp ?? 0,
+              isSelf: true,
+              status: 'ready',
+            },
+          ],
+          messages: [
+            ...(found.messages ?? []),
+            {
+              id: createId('msg'),
+              senderAlias: 'MIKO Room Bot',
+              content: `${resolvedAlias} joined the study room!`,
+              channel: 'lounge',
+              kind: 'system',
+              createdAt: new Date().toISOString(),
+            },
+          ],
+        };
+        saveRoomSelfIdentity(finalRoom.id, selfMemberId, resolvedAlias);
+        await db.rooms.put(finalRoom);
+        void fetch('/api/rooms/shared', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ action: 'sync', room: finalRoom }),
+        }).catch(() => undefined);
+        try {
+          const bc = new BroadcastChannel('doit-ai-rooms');
+          bc.postMessage({ type: 'ROOM_UPDATED', room: finalRoom });
+          bc.close();
+        } catch {
+          // ignore if BroadcastChannel unavailable
+        }
+      } else {
+        saveRoomSelfIdentity(finalRoom.id, selfMemberId, existingSelf.alias);
+      }
+      router.push(`/rooms/${finalRoom.id}`);
+    } finally {
+      setJoiningRoom(false);
+    }
   };
 
   return (
@@ -421,8 +485,8 @@ export default function RoomsLobbyPage() {
               </label>
             </div>
 
-            <Button type="submit" variant="mint" className="w-full min-h-[44px]">
-              Create &amp; Enter Room
+            <Button type="submit" variant="mint" className="w-full min-h-[44px]" disabled={creatingRoom}>
+              {creatingRoom ? 'Creating Room...' : 'Create & Enter Room'}
             </Button>
           </form>
 
@@ -437,18 +501,27 @@ export default function RoomsLobbyPage() {
               </div>
 
               <label className="block text-xs font-medium text-[#F7F8F8]">
-                6-Character Invite Code
+                6-Character Invite Code (or paste link)
                 <input
                   value={inviteCodeInput}
-                  onChange={(e) => setInviteCodeInput(e.target.value.toUpperCase())}
+                  onChange={(e) => {
+                    setInviteCodeInput(e.target.value);
+                    if (joinError) setJoinError(null);
+                  }}
                   placeholder="e.g., A4B9C2"
-                  maxLength={8}
+                  maxLength={200}
                   autoCapitalize="characters"
                   autoCorrect="off"
                   spellCheck={false}
                   className="mt-1.5 w-full min-h-[44px] rounded-[8px] bg-[#08090A] border border-[#23252A] px-3 py-2 text-base sm:text-sm font-mono uppercase tracking-widest text-[#F7F8F8]"
                 />
               </label>
+
+              {joinError && (
+                <p role="alert" className="text-xs text-[#FF7B72] rounded-[8px] bg-[#FF7B72]/10 border border-[#FF7B72]/30 px-3 py-2">
+                  {joinError}
+                </p>
+              )}
 
               <div className="rounded-[8px] bg-[#141516] border border-[#23252A] p-3 flex items-start gap-2.5 text-xs text-[#8A8F98]">
                 <Shield className="w-4 h-4 text-[#27A644] shrink-0 mt-0.5" />
@@ -458,8 +531,8 @@ export default function RoomsLobbyPage() {
               </div>
             </div>
 
-            <Button type="submit" variant="secondary" className="w-full min-h-[44px]">
-              Join Room
+            <Button type="submit" variant="secondary" className="w-full min-h-[44px]" disabled={joiningRoom}>
+              {joiningRoom ? 'Joining Room...' : 'Join Room'}
             </Button>
           </form>
         </div>

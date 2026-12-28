@@ -84,16 +84,16 @@ export default function RoomDetailPage() {
     const resolveSelfMemberId = (): string => {
       if (typeof window === 'undefined') return '';
       try {
-        const perRoomRaw = window.localStorage.getItem(`doit-ai:room-self:${roomId}`);
-        if (perRoomRaw) {
-          const parsed = JSON.parse(perRoomRaw) as { memberId?: string };
+        const tabRoomRaw = window.sessionStorage.getItem(`doit-ai:room-self:${roomId}`);
+        if (tabRoomRaw) {
+          const parsed = JSON.parse(tabRoomRaw) as { memberId?: string };
           if (parsed.memberId) return parsed.memberId;
         }
-        const browserKey = 'doit-ai:browser-member-id';
-        const existingBrowserId = window.localStorage.getItem(browserKey);
-        if (existingBrowserId) return existingBrowserId;
+        const existingTabId = window.sessionStorage.getItem('doit-ai:tab-member-id');
+        if (existingTabId) return existingTabId;
+
         const created = createId('mbr');
-        window.localStorage.setItem(browserKey, created);
+        window.sessionStorage.setItem('doit-ai:tab-member-id', created);
         return created;
       } catch {
         return createId('mbr');
@@ -161,26 +161,50 @@ export default function RoomDetailPage() {
       .get(roomId)
       .then((r) => {
         if (r) {
-          // If this room was created locally on this browser before per-room selfMemberId existed, adopt local self id
-          const localSelf = r.members.find((m) => m.isSelf);
-          if (localSelf && !r.members.some((m) => m.id === selfMemberIdRef.current)) {
-            selfMemberIdRef.current = localSelf.id;
-            try {
-              window.localStorage.setItem(
-                `doit-ai:room-self:${roomId}`,
-                JSON.stringify({ memberId: localSelf.id, alias: localSelf.alias })
-              );
-            } catch {
-              // ignore
-            }
-          }
           hydrateRoomState(r);
-          // Also ensure server registry holds this room when visiting directly
-          void fetch('/api/rooms/shared', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ action: 'create', room: r }),
-          }).catch(() => undefined);
+          // Fetch authoritative server state first; only seed server if missing (never overwrite newer timer/chat!)
+          void fetch(`/api/rooms/shared?id=${encodeURIComponent(roomId)}`)
+            .then(async (res) => {
+              if (res.status === 404) {
+                await fetch('/api/rooms/shared', {
+                  method: 'POST',
+                  headers: { 'Content-Type': 'application/json' },
+                  body: JSON.stringify({ action: 'create', room: r }),
+                }).catch(() => undefined);
+                return;
+              }
+              if (!res.ok) return;
+              const json = (await res.json()) as { ok: boolean; data?: { room: LocalRoomRecord } };
+              if (json.ok && json.data?.room) {
+                const remoteRoom = json.data.room;
+                const alreadyIn = remoteRoom.members.some((m) => m.id === selfMemberIdRef.current);
+                if (!alreadyIn && !autoJoinedDirectRef.current) {
+                  autoJoinedDirectRef.current = true;
+                  const fallbackAlias = profile?.displayName?.trim() || 'Guest';
+                  const joinRes = await fetch('/api/rooms/shared', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({
+                      action: 'join',
+                      inviteCode: remoteRoom.inviteCode,
+                      alias: fallbackAlias,
+                      memberId: selfMemberIdRef.current,
+                    }),
+                  });
+                  const joinJson = (await joinRes.json()) as { ok: boolean; data?: { room: LocalRoomRecord } };
+                  if (joinJson.ok && joinJson.data?.room) {
+                    const normalized = applyLocalIdentity(joinJson.data.room);
+                    await db.rooms.put(normalized);
+                    hydrateRoomState(normalized);
+                    return;
+                  }
+                }
+                const normalized = applyLocalIdentity(remoteRoom);
+                await db.rooms.put(normalized);
+                hydrateRoomState(normalized);
+              }
+            })
+            .catch(() => undefined);
           return;
         }
         // If opened directly via URL in another browser, incognito, or friend's account, fetch & auto-register distinct self member

@@ -10,23 +10,46 @@ const STORE_FILE = path.join(os.tmpdir(), 'doit-ai-shared-rooms-v1.json');
 
 interface RoomStoreState {
   byId: Record<string, LocalRoomRecord>;
+  lastMtimeMs: number;
+}
+
+function readDiskStore(): { byId: Record<string, LocalRoomRecord>; mtimeMs: number } {
+  try {
+    if (fs.existsSync(STORE_FILE)) {
+      const stat = fs.statSync(STORE_FILE);
+      const raw = JSON.parse(fs.readFileSync(STORE_FILE, 'utf8')) as { byId?: Record<string, LocalRoomRecord> };
+      if (raw && typeof raw.byId === 'object' && raw.byId) {
+        return { byId: raw.byId, mtimeMs: stat.mtimeMs };
+      }
+    }
+  } catch {
+    // ignore corrupt/unreadable temp file
+  }
+  return { byId: {}, mtimeMs: 0 };
 }
 
 function getGlobalStore(): RoomStoreState {
   const g = globalThis as unknown as { __doitSharedRoomStore?: RoomStoreState };
   if (!g.__doitSharedRoomStore) {
-    let loaded: Record<string, LocalRoomRecord> = {};
+    const loaded = readDiskStore();
+    g.__doitSharedRoomStore = { byId: loaded.byId, lastMtimeMs: loaded.mtimeMs };
+  } else {
+    // Sync from disk if another route worker or restart updated the file
     try {
       if (fs.existsSync(STORE_FILE)) {
-        const raw = JSON.parse(fs.readFileSync(STORE_FILE, 'utf8')) as RoomStoreState;
-        if (raw && typeof raw.byId === 'object' && raw.byId) {
-          loaded = raw.byId;
+        const stat = fs.statSync(STORE_FILE);
+        if (stat.mtimeMs > (g.__doitSharedRoomStore.lastMtimeMs ?? 0)) {
+          const loaded = readDiskStore();
+          g.__doitSharedRoomStore.byId = {
+            ...g.__doitSharedRoomStore.byId,
+            ...loaded.byId,
+          };
+          g.__doitSharedRoomStore.lastMtimeMs = loaded.mtimeMs;
         }
       }
     } catch {
-      loaded = {};
+      // ignore stat errors
     }
-    g.__doitSharedRoomStore = { byId: loaded };
   }
   return g.__doitSharedRoomStore;
 }
@@ -40,7 +63,8 @@ function persistStore(state: RoomStoreState): void {
         delete state.byId[id];
       }
     }
-    fs.writeFileSync(STORE_FILE, JSON.stringify(state), 'utf8');
+    fs.writeFileSync(STORE_FILE, JSON.stringify({ byId: state.byId }), 'utf8');
+    state.lastMtimeMs = fs.statSync(STORE_FILE).mtimeMs;
   } catch {
     // Ignore disk write failure on read-only platforms cleanly
   }

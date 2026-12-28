@@ -408,14 +408,16 @@ export function RoomVideoStage({
             void sendOfferToPeer(remoteId);
           }
         }
-        sendSignal({
-          type: 'HELLO',
-          roomId,
-          from: peerIdRef.current,
-          alias: selfAlias,
-          hasVideo: false,
-          hasAudio: false,
-        });
+        if (peerIdRef.current) {
+          sendSignal({
+            type: 'HELLO',
+            roomId,
+            from: peerIdRef.current,
+            alias: selfAlias,
+            hasVideo: false,
+            hasAudio: false,
+          });
+        }
         setMediaNote('Opt-in Discord Stage: click Live Cam or Live Audio to stream across browsers & discuss with MIKO.');
         return;
       }
