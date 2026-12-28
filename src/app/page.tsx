@@ -787,6 +787,19 @@ export default function WelcomePage() {
                 <Upload className="w-4 h-4 text-[#9AA5F6]" />
                 Upload Syllabus
               </Link>
+
+              <Link
+                href="/rooms"
+                data-testid="hero-study-room-btn"
+                className="inline-flex items-center gap-2 px-4 py-2.5 rounded-[10px] bg-[#5865F2]/20 hover:bg-[#5865F2]/30 border border-[#5865F2]/60 hover:border-[#8B95FF] text-sm font-semibold text-[#F7F8F8] shadow-[0_0_18px_rgba(88,101,242,0.22)] transition"
+              >
+                <span className="relative flex h-2 w-2">
+                  <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-[#3FB950] opacity-75" />
+                  <span className="relative inline-flex rounded-full h-2 w-2 bg-[#3FB950]" />
+                </span>
+                <Users className="w-4 h-4 text-[#B4BCFA]" />
+                <span>Study Room</span>
+              </Link>
             </div>
 
             {navError && (
