@@ -21,7 +21,7 @@ export function MikoStudyOrbit() {
       {/* Rotating Doctor Strange-style arcane study geometry rings */}
       <svg
         viewBox="0 0 340 340"
-        className="w-[310px] h-[310px] sm:w-[348px] sm:h-[348px] opacity-40 miko-orbit-spin"
+        className="w-[310px] h-[310px] sm:w-[350px] sm:h-[350px] opacity-65 miko-orbit-spin"
         fill="none"
       >
         <circle
@@ -29,17 +29,17 @@ export function MikoStudyOrbit() {
           cy="170"
           r="150"
           stroke="url(#arcane-ring-grad)"
-          strokeWidth="1"
-          strokeDasharray="6 8"
+          strokeWidth="1.4"
+          strokeDasharray="7 8"
         />
         <circle
           cx="170"
           cy="170"
           r="130"
-          stroke="#5E6AD2"
-          strokeOpacity="0.35"
-          strokeWidth="0.9"
-          strokeDasharray="18 10 3 10"
+          stroke="#8B95FF"
+          strokeOpacity="0.5"
+          strokeWidth="1.1"
+          strokeDasharray="18 10 4 10"
         />
         {/* Inner rotated square runes */}
         <rect
@@ -48,8 +48,8 @@ export function MikoStudyOrbit() {
           width="184"
           height="184"
           stroke="#3FB950"
-          strokeOpacity="0.18"
-          strokeWidth="0.8"
+          strokeOpacity="0.32"
+          strokeWidth="1.1"
           transform="rotate(45 170 170)"
         />
         <rect
@@ -58,8 +58,8 @@ export function MikoStudyOrbit() {
           width="164"
           height="164"
           stroke="#E3B341"
-          strokeOpacity="0.14"
-          strokeWidth="0.8"
+          strokeOpacity="0.28"
+          strokeWidth="1.1"
           transform="rotate(15 170 170)"
         />
         <defs>
@@ -72,7 +72,7 @@ export function MikoStudyOrbit() {
       </svg>
 
       {/* Top-Left: Floating Open Book with Turning Pages */}
-      <div className="miko-artifact-float-a absolute -left-2 sm:-left-6 top-8 sm:top-6 flex items-center justify-center">
+      <div className="miko-artifact-float-a absolute -left-3 sm:-left-10 top-6 sm:top-4 z-20 flex items-center justify-center">
         <svg viewBox="0 0 64 46" className="w-12 h-9 sm:w-14 sm:h-10 drop-shadow-[0_4px_12px_rgba(63,185,80,0.28)]" fill="none">
           {/* Spine & cover */}
           <path d="M6 12 Q18 6 32 14 Q46 6 58 12 L58 38 Q46 32 32 40 Q18 32 6 38 Z" fill="#1E293B" stroke="#3FB950" strokeWidth="1.5" strokeOpacity="0.7" />
@@ -95,20 +95,39 @@ export function MikoStudyOrbit() {
         </svg>
       </div>
 
-      {/* Top-Right: Floating Warm Study Desk Lamp */}
-      <div className="miko-artifact-float-b absolute -right-1 sm:-right-5 top-6 sm:top-5 flex items-center justify-center">
-        <svg viewBox="0 0 58 64" className="w-11 h-12 sm:w-13 sm:h-14 drop-shadow-[0_0_16px_rgba(227,179,65,0.35)]" fill="none">
-          {/* Warm light cone */}
-          <path d="M22 25 L6 56 L42 56 Z" fill="url(#lamp-beam)" className="miko-lamp-glow" />
-          {/* Lamp arm */}
-          <path d="M40 50 L46 28 L30 14" stroke="#94A3B8" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round" />
-          <rect x="33" y="49" width="14" height="4" rx="2" fill="#475569" />
-          {/* Lamp shade */}
-          <path d="M16 24 L31 10 L39 19 L27 29 Z" fill="#1E293B" stroke="#E3B341" strokeWidth="1.6" strokeLinejoin="round" />
-          {/* Bulb */}
-          <circle cx="24" cy="25" r="3.2" fill="#FDE68A" />
+      {/* Top-Right: Floating Classic Table Lamp */}
+      <div className="miko-artifact-float-b absolute -right-2 sm:-right-9 top-4 sm:top-3 z-20 flex items-center justify-center">
+        <svg viewBox="0 0 60 68" className="w-11 h-12 sm:w-13 sm:h-14 drop-shadow-[0_0_16px_rgba(227,179,65,0.35)]" fill="none">
+          {/* Soft warm downward light cone */}
+          <path d="M16 30 L5 60 H55 L44 30 Z" fill="url(#lamp-beam)" className="miko-lamp-glow" />
+          {/* Classic stepped base */}
+          <ellipse cx="30" cy="59" rx="12" ry="3.5" fill="#9A7B3E" />
+          <path d="M21 57 C21 54 25 52.5 30 52.5 C35 52.5 39 54 39 57 V58.5 H21 Z" fill="#C9A255" stroke="#85652B" strokeWidth="0.8" />
+          {/* Straight brass stem */}
+          <rect x="28.2" y="30" width="3.6" height="23.5" rx="1.5" fill="#D4AF62" stroke="#85652B" strokeWidth="0.7" />
+          {/* Tiny pull-chain & bead */}
+          <line x1="36.5" y1="30" x2="36.5" y2="39" stroke="#E3C378" strokeWidth="1" strokeLinecap="round" />
+          <circle cx="36.5" cy="40.2" r="1.4" fill="#FDE68A" />
+          {/* Subtle warm bulb peeking beneath shade */}
+          <ellipse cx="30" cy="30.5" rx="4.2" ry="2.6" fill="#FEF3C7" />
+          {/* Classic flared lampshade */}
+          <path
+            d="M19 10 H41 L49 30 H11 Z"
+            fill="url(#classic-shade)"
+            stroke="#E3B341"
+            strokeWidth="1.4"
+            strokeLinejoin="round"
+          />
+          {/* Top & bottom shade trim */}
+          <path d="M19 10 H41" stroke="#FDE68A" strokeWidth="1.4" strokeLinecap="round" />
+          <path d="M11 30 H49" stroke="#D9A441" strokeWidth="1.6" strokeLinecap="round" />
           <defs>
-            <linearGradient id="lamp-beam" x1="24" y1="24" x2="24" y2="56" gradientUnits="userSpaceOnUse">
+            <linearGradient id="classic-shade" x1="30" y1="10" x2="30" y2="30" gradientUnits="userSpaceOnUse">
+              <stop offset="0%" stopColor="#FFF7DB" stopOpacity="0.95" />
+              <stop offset="65%" stopColor="#F5D07A" stopOpacity="0.92" />
+              <stop offset="100%" stopColor="#E3B341" stopOpacity="0.9" />
+            </linearGradient>
+            <linearGradient id="lamp-beam" x1="30" y1="30" x2="30" y2="60" gradientUnits="userSpaceOnUse">
               <stop offset="0%" stopColor="#FDE68A" stopOpacity="0.34" />
               <stop offset="100%" stopColor="#FDE68A" stopOpacity="0" />
             </linearGradient>
@@ -117,7 +136,7 @@ export function MikoStudyOrbit() {
       </div>
 
       {/* Bottom-Right: Mini Floating Laptop Typing */}
-      <div className="miko-artifact-float-c absolute -right-2 sm:-right-6 bottom-6 sm:bottom-8 flex items-center justify-center">
+      <div className="miko-artifact-float-c absolute -right-3 sm:-right-10 bottom-6 sm:bottom-8 z-20 flex items-center justify-center">
         <svg viewBox="0 0 64 46" className="w-12 h-9 sm:w-14 sm:h-10 drop-shadow-[0_4px_12px_rgba(94,106,210,0.3)]" fill="none">
           {/* Screen frame */}
           <rect x="10" y="6" width="44" height="27" rx="3.5" fill="#0F172A" stroke="#8B95FF" strokeWidth="1.5" strokeOpacity="0.75" />
@@ -133,7 +152,7 @@ export function MikoStudyOrbit() {
       </div>
 
       {/* Bottom-Left: Tiny Floating Stacked Books */}
-      <div className="miko-artifact-float-b absolute -left-1 sm:-left-4 bottom-8 sm:bottom-10 flex items-center justify-center">
+      <div className="miko-artifact-float-b absolute -left-2 sm:-left-8 bottom-8 sm:bottom-10 z-20 flex items-center justify-center">
         <svg viewBox="0 0 54 44" className="w-10 h-8 sm:w-11 sm:h-9 drop-shadow-[0_4px_10px_rgba(0,0,0,0.35)]" fill="none">
           <rect x="6" y="28" width="42" height="9" rx="2.5" fill="#238636" stroke="#3FB950" strokeWidth="1.1" />
           <path d="M12 31 H44" stroke="#E2E8F0" strokeOpacity="0.6" strokeWidth="1.4" strokeLinecap="round" />

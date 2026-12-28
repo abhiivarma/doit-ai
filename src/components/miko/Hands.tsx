@@ -35,9 +35,9 @@ export function MikoHands({
     let rz = 0.14;
 
     if (state === 'greeting' || (live && live.poke > 0.25)) {
-      rx = 0.82;
-      ry = 0.34 + (reducedMotion ? 0 : Math.sin(t * 11) * 0.16);
-      rz = 0.26;
+      rx = 0.78;
+      ry = 0.32 + (reducedMotion ? 0 : Math.sin(t * 11) * 0.15);
+      rz = 0.22;
     } else if (state === 'reading') {
       lx = -0.38;
       ly = -0.44;

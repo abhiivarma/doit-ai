@@ -101,7 +101,7 @@ export function MikoCanvas({
         <Suspense fallback={fallback}>
           <Canvas
             dpr={[1, 1.5]}
-            camera={{ position: [0, 0.1, 3.05], fov: 36 }}
+            camera={{ position: [0, 0.08, 3.75], fov: 36 }}
             gl={{ antialias: true, alpha: true, powerPreference: 'low-power' }}
             style={{ background: 'transparent' }}
             onCreated={({ gl }) => {
