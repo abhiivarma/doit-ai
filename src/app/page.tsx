@@ -36,6 +36,7 @@ import {
   type MikoInteractionState,
 } from '@/components/miko/InteractiveMiko';
 import { SprintDock } from '@/components/study/SprintDock';
+import { NormalFocusTimer } from '@/components/study/NormalFocusTimer';
 import { ConfettiCelebration } from '@/components/study/ConfettiCelebration';
 import {
   getStudyBuddyReaction,
@@ -876,6 +877,8 @@ export default function WelcomePage() {
                     : 'radial-gradient(circle, rgba(94,106,210,0.5), transparent 72%)',
               }}
             />
+
+            <NormalFocusTimer ownerId={sprintOwnerId} />
 
             <div className="relative z-10 flex flex-col items-center bg-transparent">
               <InteractiveMiko
