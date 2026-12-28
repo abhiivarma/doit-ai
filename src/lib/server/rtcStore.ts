@@ -1,6 +1,6 @@
 import 'server-only';
 
-export type RtcSignalType = 'HELLO' | 'BYE' | 'OFFER' | 'ANSWER' | 'ICE';
+export type RtcSignalType = 'HELLO' | 'BYE' | 'OFFER' | 'ANSWER' | 'ICE' | 'MODERATE';
 
 export interface RtcSignalInput {
   sigId?: string;
@@ -11,6 +11,7 @@ export interface RtcSignalInput {
   alias?: string;
   hasVideo?: boolean;
   hasAudio?: boolean;
+  targetKind?: 'video' | 'audio' | 'both';
   sdp?: unknown;
   candidate?: unknown;
 }

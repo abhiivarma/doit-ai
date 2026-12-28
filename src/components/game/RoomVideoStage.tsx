@@ -11,6 +11,7 @@ import {
   Radio,
   Sparkles,
   Volume2,
+  Shield,
 } from 'lucide-react';
 import { Button } from '@/components/ui/Button';
 import { StaticMiko } from '@/components/miko/StaticMiko';
@@ -18,7 +19,28 @@ import { detectWakePhrase } from '@/features/miko/wakeWord';
 import { toSpeechRecognitionLang } from '@/lib/i18n/languages';
 import { sfx } from '@/features/miko/sfx';
 import { speechQueue } from '@/features/miko/speechQueue';
+import { createSupabaseBrowserClient } from '@/lib/supabase/browser';
 import type { MikoAnimationState } from '@/lib/contracts/entities';
+
+function buildIceServers(): RTCIceServer[] {
+  const servers: RTCIceServer[] = [
+    { urls: 'stun:stun.l.google.com:19302' },
+    { urls: 'stun:stun1.l.google.com:19302' },
+    { urls: 'stun:stun2.l.google.com:19302' },
+    { urls: 'stun:global.stun.twilio.com:3478' },
+  ];
+  const turnUrl = process.env.NEXT_PUBLIC_TURN_URL?.trim();
+  const turnUser = process.env.NEXT_PUBLIC_TURN_USERNAME?.trim();
+  const turnCred = process.env.NEXT_PUBLIC_TURN_CREDENTIAL?.trim();
+  if (turnUrl) {
+    servers.push({
+      urls: turnUrl.split(',').map((u) => u.trim()).filter(Boolean),
+      ...(turnUser ? { username: turnUser } : {}),
+      ...(turnCred ? { credential: turnCred } : {}),
+    });
+  }
+  return servers;
+}
 
 export const SARVAM_ROOM_VOICES = [
   { id: 'priya', label: 'Priya • Warm EN (v3)' },
@@ -34,6 +56,7 @@ interface RemotePeerTile {
   stream: MediaStream | null;
   hasVideo: boolean;
   hasAudio: boolean;
+  connState?: RTCPeerConnectionState;
 }
 
 interface SpeechRecEventLike {
@@ -95,43 +118,144 @@ type RtcSignalPayload =
       from: string;
       to: string;
       candidate: RTCIceCandidateInit;
+    }
+  | {
+      sigId?: string;
+      type: 'MODERATE';
+      roomId: string;
+      from: string;
+      to: string;
+      targetKind: 'video' | 'audio' | 'both';
     };
 
-function RemoteVideoCard({ peer }: { peer: RemotePeerTile }) {
+function RemoteVideoCard({
+  peer,
+  isHost,
+  onModerate,
+}: {
+  peer: RemotePeerTile;
+  isHost: boolean;
+  onModerate: (peerId: string, alias: string, kind: 'video' | 'audio') => void;
+}) {
   const videoRef = useRef<HTMLVideoElement | null>(null);
+  const audioRef = useRef<HTMLAudioElement | null>(null);
+  const [liveVideoReady, setLiveVideoReady] = useState(false);
 
   useEffect(() => {
-    const el = videoRef.current;
-    if (!el) return;
-    if (peer.stream) {
-      el.srcObject = peer.stream;
-      el.play().catch(() => undefined);
-    } else {
-      el.srcObject = null;
+    const vEl = videoRef.current;
+    const aEl = audioRef.current;
+    const stream = peer.stream;
+
+    if (!stream) {
+      if (vEl) vEl.srcObject = null;
+      if (aEl) aEl.srcObject = null;
+      queueMicrotask(() => setLiveVideoReady(false));
+      return;
     }
+
+    // Separate video-only and audio-only streams so muted/hidden video never blocks remote audio!
+    const videoTracks = stream.getVideoTracks().filter((t) => t.readyState === 'live');
+    const audioTracks = stream.getAudioTracks().filter((t) => t.readyState === 'live');
+
+    if (vEl) {
+      vEl.srcObject = videoTracks.length > 0 ? new MediaStream(videoTracks) : null;
+      if (videoTracks.length > 0) {
+        vEl.play().catch(() => undefined);
+      }
+    }
+
+    if (aEl) {
+      aEl.srcObject = audioTracks.length > 0 ? new MediaStream(audioTracks) : null;
+      if (audioTracks.length > 0) {
+        aEl.muted = false;
+        aEl.volume = 1;
+        aEl.play().catch(() => undefined);
+      }
+    }
+
+    const checkVideo = () => {
+      const hasLive = videoTracks.some((t) => t.readyState === 'live' && !t.muted);
+      setLiveVideoReady(hasLive);
+    };
+    checkVideo();
+    videoTracks.forEach((t) => {
+      t.addEventListener('unmute', checkVideo);
+      t.addEventListener('mute', checkVideo);
+      t.addEventListener('ended', checkVideo);
+    });
+
+    return () => {
+      videoTracks.forEach((t) => {
+        t.removeEventListener('unmute', checkVideo);
+        t.removeEventListener('mute', checkVideo);
+        t.removeEventListener('ended', checkVideo);
+      });
+    };
   }, [peer.stream, peer.hasVideo, peer.hasAudio]);
 
-  const showVideo = Boolean(peer.stream && peer.stream.getVideoTracks().length > 0 && peer.hasVideo);
+  const showVideo = Boolean(peer.hasVideo && (liveVideoReady || (peer.stream?.getVideoTracks().some((t) => t.readyState === 'live') ?? false)));
 
   return (
-    <div className="relative rounded-[10px] bg-[#08090A] border border-[#23252A] overflow-hidden aspect-video flex items-center justify-center">
-      {peer.stream && (
-        <video
-          ref={videoRef}
-          autoPlay
-          playsInline
-          className={`w-full h-full object-cover scale-x-[-1] ${showVideo ? 'block' : 'hidden'}`}
-        />
-      )}
+    <div
+      className={`relative rounded-[10px] bg-[#08090A] border overflow-hidden aspect-video flex items-center justify-center ${
+        showVideo ? 'border-[#27A644]/45' : 'border-[#23252A]'
+      }`}
+    >
+      {/* Dedicated always-mounted audio element so remote mic ALWAYS plays cleanly */}
+      <audio ref={audioRef} autoPlay playsInline className="sr-only" />
+
+      <video
+        ref={videoRef}
+        muted
+        autoPlay
+        playsInline
+        className={`absolute inset-0 w-full h-full object-cover scale-x-[-1] transition-opacity duration-200 ${
+          showVideo ? 'opacity-100' : 'opacity-0 pointer-events-none'
+        }`}
+      />
+
       {!showVideo && (
-        <div className="flex flex-col items-center gap-1.5 text-xs text-[#8A8F98]">
+        <div className="relative z-10 flex flex-col items-center gap-1.5 text-xs text-[#8A8F98]">
           <div className="w-11 h-11 rounded-full bg-[#141516] border border-[#23252A] flex items-center justify-center text-base font-heading font-semibold text-[#D0D6E0]">
             {peer.alias.slice(0, 1).toUpperCase()}
           </div>
           <span>{peer.alias}</span>
+          {peer.connState === 'connecting' && (
+            <span className="text-[10px] text-[#E3B341]">Connecting…</span>
+          )}
+          {peer.connState === 'failed' && (
+            <span className="text-[10px] text-[#FF7B72]">Reconnecting…</span>
+          )}
         </div>
       )}
-      <div className="absolute bottom-2 left-2 right-2 flex items-center justify-between gap-2 pointer-events-none">
+
+      {/* Host Moderation Controls: Turn Off Friend's Cam / Mute Mic */}
+      {isHost && (peer.hasVideo || peer.hasAudio) && (
+        <div className="absolute top-2 right-2 z-20 flex items-center gap-1">
+          {peer.hasVideo && (
+            <button
+              type="button"
+              onClick={() => onModerate(peer.peerId, peer.alias, 'video')}
+              title={`Turn off ${peer.alias}'s camera`}
+              className="px-1.5 py-1 rounded bg-[#08090A]/85 hover:bg-[#FF7B72]/25 border border-[#23252A] hover:border-[#FF7B72]/60 text-[10px] text-[#F7F8F8] inline-flex items-center gap-1 cursor-pointer transition"
+            >
+              <VideoOff className="w-3 h-3 text-[#FF7B72]" />
+            </button>
+          )}
+          {peer.hasAudio && (
+            <button
+              type="button"
+              onClick={() => onModerate(peer.peerId, peer.alias, 'audio')}
+              title={`Mute ${peer.alias}'s microphone`}
+              className="px-1.5 py-1 rounded bg-[#08090A]/85 hover:bg-[#FF7B72]/25 border border-[#23252A] hover:border-[#FF7B72]/60 text-[10px] text-[#F7F8F8] inline-flex items-center gap-1 cursor-pointer transition"
+            >
+              <MicOff className="w-3 h-3 text-[#FF7B72]" />
+            </button>
+          )}
+        </div>
+      )}
+
+      <div className="absolute bottom-2 left-2 right-2 z-20 flex items-center justify-between gap-2 pointer-events-none">
         <span className="px-2 py-0.5 rounded bg-[#08090A]/80 border border-[#23252A] text-[11px] font-medium text-[#F7F8F8] truncate">
           {peer.alias}
         </span>
@@ -146,6 +270,8 @@ function RemoteVideoCard({ peer }: { peer: RemotePeerTile }) {
 export function RoomVideoStage({
   roomId,
   selfAlias,
+  isHost = false,
+  onModerationNotice,
   mikoName = 'MIKO',
   language = 'en-IN',
   mikoSpeaking,
@@ -159,6 +285,8 @@ export function RoomVideoStage({
 }: {
   roomId: string;
   selfAlias: string;
+  isHost?: boolean;
+  onModerationNotice?: (message: string) => void;
   mikoName?: string;
   language?: string;
   mikoSpeaking: boolean;
@@ -187,10 +315,12 @@ export function RoomVideoStage({
   const seenSignalIdsRef = useRef<Set<string>>(new Set());
   const sinceSeqRef = useRef<number>(0);
   const bcRef = useRef<BroadcastChannel | null>(null);
+  const supaChannelRef = useRef<{ send: (msg: { type: 'broadcast'; event: string; payload: RtcSignalPayload }) => Promise<unknown> } | null>(null);
   const camOnRef = useRef(camOn);
   const micOnRef = useRef(micOn);
   const selfAliasRef = useRef(selfAlias);
   const onUtteranceRef = useRef(onDiscussionUtterance);
+  const onModerationNoticeRef = useRef(onModerationNotice);
   const echoCooldownUntilRef = useRef<number>(0);
 
   useEffect(() => {
@@ -204,6 +334,10 @@ export function RoomVideoStage({
   }, [onDiscussionUtterance]);
 
   useEffect(() => {
+    onModerationNoticeRef.current = onModerationNotice;
+  }, [onModerationNotice]);
+
+  useEffect(() => {
     if (!mikoSpeaking) {
       // Brief acoustic cooldown after speaker playback ends so speakers don't self-trigger SpeechRecognition
       echoCooldownUntilRef.current = Date.now() + 650;
@@ -211,6 +345,7 @@ export function RoomVideoStage({
   }, [mikoSpeaking]);
 
   const sendSignal = useCallback((payload: RtcSignalPayload) => {
+    if (!payload.from) return;
     const full: RtcSignalPayload = {
       ...payload,
       sigId: payload.sigId ?? `sig-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
@@ -219,6 +354,17 @@ export function RoomVideoStage({
       bcRef.current?.postMessage(full);
     } catch {
       // ignore BroadcastChannel error
+    }
+    try {
+      if (supaChannelRef.current) {
+        void supaChannelRef.current.send({
+          type: 'broadcast',
+          event: 'rtc',
+          payload: full,
+        });
+      }
+    } catch {
+      // ignore Realtime error
     }
     void fetch('/api/rooms/rtc', {
       method: 'POST',
@@ -300,8 +446,23 @@ export function RoomVideoStage({
       remoteMetaRef.current.set(remoteId, { alias: remoteAlias, hasVideo, hasAudio });
 
       const pc = new RTCPeerConnection({
-        iceServers: [{ urls: 'stun:stun.l.google.com:19302' }],
+        iceServers: buildIceServers(),
+        iceCandidatePoolSize: 4,
       });
+
+      pc.onconnectionstatechange = () => {
+        const st = pc.connectionState;
+        setRemotePeers((prev) =>
+          prev.map((p) => (p.peerId === remoteId ? { ...p, connState: st } : p))
+        );
+        if (st === 'failed') {
+          try {
+            pc.restartIce();
+          } catch {
+            // ignore
+          }
+        }
+      };
 
       pc.onicecandidate = (ev) => {
         if (ev.candidate) {
@@ -482,8 +643,9 @@ export function RoomVideoStage({
     };
   }, [attachLocalTracksToPc, camOn, micOn, roomId, selfAlias, sendOfferToPeer, sendSignal, stopLocalMedia]);
 
-  // Dual WebRTC signaling: BroadcastChannel (same-browser instant) + /api/rooms/rtc (cross-browser / Incognito)
+  // Triple WebRTC signaling: BroadcastChannel (same-browser) + Supabase Realtime (cross-device Vercel) + /api/rooms/rtc (fallback)
   useEffect(() => {
+    sinceSeqRef.current = 0;
     if (!peerIdRef.current) {
       peerIdRef.current = `peer-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`;
     }
@@ -540,6 +702,27 @@ export function RoomVideoStage({
       }
 
       if (msg.to !== peerId) return;
+
+      if (msg.type === 'MODERATE') {
+        const turnOffCam = msg.targetKind === 'video' || msg.targetKind === 'both';
+        const turnOffMic = msg.targetKind === 'audio' || msg.targetKind === 'both';
+        if (turnOffCam && camOnRef.current) {
+          setCamOn(false);
+        }
+        if (turnOffMic && micOnRef.current) {
+          setMicOn(false);
+          setAiDiscussOn(false);
+        }
+        const notice =
+          msg.targetKind === 'video'
+            ? 'The room host turned off your camera.'
+            : msg.targetKind === 'audio'
+              ? 'The room host muted your microphone.'
+              : 'The room host turned off your camera and microphone.';
+        setMediaNote(notice);
+        onModerationNoticeRef.current?.(notice);
+        return;
+      }
 
       if (msg.type === 'OFFER') {
         const prevMeta = remoteMetaRef.current.get(msg.from);
@@ -631,6 +814,41 @@ export function RoomVideoStage({
       bc = null;
     }
 
+    // Supabase Realtime Broadcast: <150ms cross-device WebRTC signaling across all Vercel serverless instances!
+    const supa = createSupabaseBrowserClient();
+    const supaChannel = supa
+      ? supa.channel(`doit-ai-rtc:${roomId}`, {
+          config: { broadcast: { self: false } },
+        })
+      : null;
+
+    if (supaChannel) {
+      supaChannelRef.current = supaChannel;
+      supaChannel
+        .on('broadcast', { event: 'rtc' }, (ev) => {
+          if (ev?.payload) {
+            void handleSignal(ev.payload as RtcSignalPayload);
+          }
+        })
+        .subscribe((status) => {
+          if (status === 'SUBSCRIBED' && active) {
+            void supaChannel.send({
+              type: 'broadcast',
+              event: 'rtc',
+              payload: {
+                type: 'HELLO',
+                roomId,
+                from: peerId,
+                alias: selfAliasRef.current,
+                hasVideo: camOnRef.current,
+                hasAudio: micOnRef.current,
+                sigId: `hello-sub-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+              },
+            });
+          }
+        });
+    }
+
     // Announce presence immediately on both BroadcastChannel and HTTP relay
     sendSignal({
       type: 'HELLO',
@@ -702,6 +920,14 @@ export function RoomVideoStage({
         // ignore
       }
       bcRef.current = null;
+      if (supa && supaChannel) {
+        try {
+          void supa.removeChannel(supaChannel);
+        } catch {
+          // ignore
+        }
+      }
+      supaChannelRef.current = null;
       closeAllPcs();
       stopLocalMedia();
     };
@@ -805,6 +1031,37 @@ export function RoomVideoStage({
     (m) => !m.isSelf && !remotePeers.some((p) => p.alias.toLowerCase() === m.alias.toLowerCase())
   );
 
+  const handleModeratePeer = useCallback(
+    (targetPeerId: string, targetAlias: string, kind: 'video' | 'audio') => {
+      if (!isHost || !peerIdRef.current) return;
+      sfx.play('click');
+      sendSignal({
+        type: 'MODERATE',
+        roomId,
+        from: peerIdRef.current,
+        to: targetPeerId,
+        targetKind: kind,
+      });
+      setRemotePeers((prev) =>
+        prev.map((p) =>
+          p.peerId === targetPeerId
+            ? {
+                ...p,
+                hasVideo: kind === 'video' ? false : p.hasVideo,
+                hasAudio: kind === 'audio' ? false : p.hasAudio,
+              }
+            : p
+        )
+      );
+      setMediaNote(
+        kind === 'video'
+          ? `Turned off ${targetAlias}'s camera.`
+          : `Muted ${targetAlias}'s microphone.`
+      );
+    },
+    [isHost, roomId, sendSignal]
+  );
+
   return (
     <div className="rounded-[12px] bg-[#0F1011] border border-[#23252A] p-3.5 space-y-3">
       {/* Stage Header & Controls */}
@@ -812,6 +1069,12 @@ export function RoomVideoStage({
         <div className="flex items-center gap-2 text-xs">
           <Radio className={`w-3.5 h-3.5 ${camOn || micOn ? 'text-[#27A644] animate-pulse' : 'text-[#D0D6E0]'}`} />
           <span className="font-semibold text-[#F7F8F8]">Live Study Room Cams &amp; AI Voice Stage</span>
+          {isHost && (
+            <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-[#5865F2]/20 border border-[#5865F2]/40 text-[10px] text-[#B4BCFA]">
+              <Shield className="w-2.5 h-2.5" />
+              Host
+            </span>
+          )}
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
@@ -983,7 +1246,12 @@ export function RoomVideoStage({
 
         {/* 3. Connected Remote Peer Cams & Other Room Members */}
         {remotePeers.map((peer) => (
-          <RemoteVideoCard key={peer.peerId} peer={peer} />
+          <RemoteVideoCard
+            key={peer.peerId}
+            peer={peer}
+            isHost={isHost}
+            onModerate={handleModeratePeer}
+          />
         ))}
 
         {nonPeerMembers.map((m) => (

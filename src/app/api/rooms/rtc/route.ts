@@ -11,13 +11,14 @@ import { pollRtcSignals, postRtcSignal } from '@/lib/server/rtcStore';
 
 const SignalSchema = z.object({
   sigId: z.string().max(80).optional(),
-  type: z.enum(['HELLO', 'BYE', 'OFFER', 'ANSWER', 'ICE']),
+  type: z.enum(['HELLO', 'BYE', 'OFFER', 'ANSWER', 'ICE', 'MODERATE']),
   roomId: z.string().min(2).max(120),
   from: z.string().min(2).max(80),
   to: z.string().min(2).max(80).optional(),
   alias: z.string().max(80).optional(),
   hasVideo: z.boolean().optional(),
   hasAudio: z.boolean().optional(),
+  targetKind: z.enum(['video', 'audio', 'both']).optional(),
   sdp: z.any().optional(),
   candidate: z.any().optional(),
 });

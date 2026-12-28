@@ -1055,6 +1055,13 @@ export default function RoomDetailPage() {
             <RoomVideoStage
               roomId={room.id}
               selfAlias={selfAlias}
+              isHost={Boolean(
+                room.members.find((m) => m.isSelf)?.alias.toLowerCase() === room.hostAlias.toLowerCase() ||
+                  room.members[0]?.isSelf
+              )}
+              onModerationNotice={(msg) =>
+                pushToast({ title: msg, variant: 'warning' })
+              }
               mikoName={profile?.preferences.mikoName ?? 'MIKO'}
               language={profile?.language ?? 'en-IN'}
               mikoSpeaking={mikoSpeaking}
