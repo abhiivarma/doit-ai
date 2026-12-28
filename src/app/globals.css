@@ -274,3 +274,121 @@ html.lenis body {
 .reduced-motion .animate-star-orbit {
   animation: none !important;
 }
+
+/* Doctor Strange-style ambient study orbit around 3D MIKO (GPU-only) */
+@keyframes miko-orbit-rotate {
+  from { transform: rotate(0deg); }
+  to { transform: rotate(360deg); }
+}
+
+@keyframes miko-artifact-bob {
+  0%, 100% { transform: translate3d(0, 0, 0) rotate(-3deg); }
+  50% { transform: translate3d(0, -8px, 0) rotate(3deg); }
+}
+
+@keyframes miko-page-flip {
+  0%, 18% { transform: scaleX(1); opacity: 0.96; }
+  45% { transform: scaleX(0.08); opacity: 0.72; }
+  55% { transform: scaleX(-0.92); opacity: 0.92; }
+  82%, 100% { transform: scaleX(-1); opacity: 0.85; }
+}
+
+@keyframes miko-lamp-pulse {
+  0%, 100% { opacity: 0.82; }
+  50% { opacity: 1; }
+}
+
+@keyframes miko-type-bar {
+  0% { transform: scaleX(0.15); opacity: 0.55; }
+  40%, 80% { transform: scaleX(1); opacity: 1; }
+  100% { transform: scaleX(0.15); opacity: 0.55; }
+}
+
+@keyframes miko-cursor {
+  0%, 49% { opacity: 1; }
+  50%, 100% { opacity: 0; }
+}
+
+@keyframes miko-twinkle {
+  0%, 100% { opacity: 0.25; transform: scale(0.8); }
+  50% { opacity: 0.95; transform: scale(1.15); }
+}
+
+.miko-orbit-spin {
+  animation: miko-orbit-rotate 42s linear infinite;
+  will-change: transform;
+}
+
+.miko-artifact-float-a {
+  animation: miko-artifact-bob 4.4s ease-in-out infinite;
+  will-change: transform;
+}
+
+.miko-artifact-float-b {
+  animation: miko-artifact-bob 5.1s ease-in-out infinite;
+  animation-delay: -1.4s;
+  will-change: transform;
+}
+
+.miko-artifact-float-c {
+  animation: miko-artifact-bob 4.8s ease-in-out infinite;
+  animation-delay: -2.6s;
+  will-change: transform;
+}
+
+.miko-page-turn {
+  animation: miko-page-flip 3.6s ease-in-out infinite;
+}
+
+.miko-lamp-glow {
+  animation: miko-lamp-pulse 3.2s ease-in-out infinite;
+}
+
+.miko-type-line-1,
+.miko-type-line-2,
+.miko-type-line-3 {
+  transform-box: fill-box;
+  transform-origin: left center;
+}
+
+.miko-type-line-1 { animation: miko-type-bar 3.4s ease-in-out infinite; }
+.miko-type-line-2 { animation: miko-type-bar 3.4s ease-in-out infinite; animation-delay: 0.45s; }
+.miko-type-line-3 { animation: miko-type-bar 3.4s ease-in-out infinite; animation-delay: 0.9s; }
+
+.miko-cursor-blink {
+  animation: miko-cursor 0.9s step-end infinite;
+}
+
+.miko-sparkle-twinkle {
+  animation: miko-twinkle 2.6s ease-in-out infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .miko-orbit-spin,
+  .miko-artifact-float-a,
+  .miko-artifact-float-b,
+  .miko-artifact-float-c,
+  .miko-page-turn,
+  .miko-lamp-glow,
+  .miko-type-line-1,
+  .miko-type-line-2,
+  .miko-type-line-3,
+  .miko-cursor-blink,
+  .miko-sparkle-twinkle {
+    animation: none !important;
+  }
+}
+
+.reduced-motion .miko-orbit-spin,
+.reduced-motion .miko-artifact-float-a,
+.reduced-motion .miko-artifact-float-b,
+.reduced-motion .miko-artifact-float-c,
+.reduced-motion .miko-page-turn,
+.reduced-motion .miko-lamp-glow,
+.reduced-motion .miko-type-line-1,
+.reduced-motion .miko-type-line-2,
+.reduced-motion .miko-type-line-3,
+.reduced-motion .miko-cursor-blink,
+.reduced-motion .miko-sparkle-twinkle {
+  animation: none !important;
+}

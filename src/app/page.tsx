@@ -35,6 +35,7 @@ import {
   InteractiveMiko,
   type MikoInteractionState,
 } from '@/components/miko/InteractiveMiko';
+import { MikoStudyOrbit } from '@/components/miko/MikoStudyOrbit';
 import { SprintDock } from '@/components/study/SprintDock';
 import { NormalFocusTimer } from '@/components/study/NormalFocusTimer';
 import { ConfettiCelebration } from '@/components/study/ConfettiCelebration';
@@ -880,27 +881,30 @@ export default function WelcomePage() {
 
             <NormalFocusTimer ownerId={sprintOwnerId} />
 
-            <div className="relative z-10 flex flex-col items-center bg-transparent">
-              <InteractiveMiko
-                state={
-                  partyMode || sprint.phase === 'completed'
-                    ? 'celebrating'
-                    : buddyReaction?.mood === 'playful'
-                      ? 'smiling'
-                      : buddyReaction?.mood === 'determined'
-                        ? 'concerned'
-                        : (wizardMeta?.mikoState ?? activeHeroMode.state)
-                }
-                visorColor={profile?.preferences.mikoColor ?? '#5E6AD2'}
-                visorStyle={profile?.preferences.mikoVisorStyle ?? 'visor:mint-pulse'}
-                accessory={profile?.preferences.mikoAccessory ?? 'none'}
-                shellTheme={profile?.preferences.shellTheme}
-                lowPowerMode={profile?.preferences.lowPowerMode ?? false}
-                reducedMotion={profile?.preferences.reducedMotion ?? false}
-                partyMode={partyMode}
-                size={256}
-                onInteractionChange={setMikoInteraction}
-              />
+            <div className="relative z-10 flex items-center justify-center w-[280px] h-[270px] sm:w-[320px] sm:h-[280px] bg-transparent">
+              <MikoStudyOrbit />
+              <div className="relative z-10">
+                <InteractiveMiko
+                  state={
+                    partyMode || sprint.phase === 'completed'
+                      ? 'celebrating'
+                      : buddyReaction?.mood === 'playful'
+                        ? 'smiling'
+                        : buddyReaction?.mood === 'determined'
+                          ? 'concerned'
+                          : (wizardMeta?.mikoState ?? activeHeroMode.state)
+                  }
+                  visorColor={profile?.preferences.mikoColor ?? '#5E6AD2'}
+                  visorStyle={profile?.preferences.mikoVisorStyle ?? 'visor:mint-pulse'}
+                  accessory={profile?.preferences.mikoAccessory ?? 'none'}
+                  shellTheme={profile?.preferences.shellTheme}
+                  lowPowerMode={profile?.preferences.lowPowerMode ?? false}
+                  reducedMotion={profile?.preferences.reducedMotion ?? false}
+                  partyMode={partyMode}
+                  size={256}
+                  onInteractionChange={setMikoInteraction}
+                />
+              </div>
             </div>
 
             <div
