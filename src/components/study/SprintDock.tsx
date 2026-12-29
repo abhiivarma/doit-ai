@@ -45,7 +45,7 @@ interface SprintDockProps {
   onToggleAutoBreak: () => void;
   onMicroGoalChange: (value: string) => void;
   onStartNextBlock: () => void;
-  onResetDemo: () => void;
+  onResetTimer: () => void;
 }
 
 export function SprintDock({
@@ -67,7 +67,7 @@ export function SprintDock({
   onToggleAutoBreak,
   onMicroGoalChange,
   onStartNextBlock,
-  onResetDemo,
+  onResetTimer,
 }: SprintDockProps) {
   const {
     topic,
@@ -124,7 +124,7 @@ export function SprintDock({
       </div>
 
       <div className="p-4 sm:p-5 space-y-4">
-        {/* Top Row: Phase / State / XP / Streak / Reset Demo */}
+        {/* Top Row: Phase / State / XP / Streak / Reset Timer */}
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="flex flex-wrap items-center gap-2">
             <span
@@ -202,12 +202,12 @@ export function SprintDock({
             )}
             <button
               type="button"
-              onClick={onResetDemo}
+              onClick={onResetTimer}
               data-testid="reset-demo-btn"
               className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-[7px] text-[11px] font-medium text-[#8A8F98] hover:text-[#F7F8F8] bg-[#141516] hover:bg-[#191A1B] border border-[#23252A] transition cursor-pointer"
             >
               <RotateCcw className="w-3 h-3" />
-              Reset Demo
+              Reset Timer
             </button>
           </div>
         </div>
@@ -255,7 +255,7 @@ export function SprintDock({
               value={microGoal}
               onChange={(e) => onMicroGoalChange(e.target.value)}
               placeholder="Write 1 tiny concrete win for this block..."
-              className="w-full rounded-[8px] bg-[#08090A] border border-[#23252A] focus:border-[#5E6AD2] focus:outline-none px-3 py-2 text-xs sm:text-sm text-[#F7F8F8] placeholder:text-[#62666D]"
+              className="w-full rounded-[8px] bg-[#08090A] border border-[#23252A] focus:border-[#5E6AD2] focus:outline-none focus-visible:ring-2 focus-visible:ring-[#5E6AD2] px-3 py-2 text-xs sm:text-sm text-[#F7F8F8] placeholder:text-[#8594AA]"
             />
           </div>
 

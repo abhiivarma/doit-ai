@@ -60,17 +60,34 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   const [capabilities, setCapabilities] = useState<CapabilitiesState>(DEFAULT_CAPABILITIES);
   const [commandOpen, setCommandOpen] = useState(false);
   const [toasts, setToasts] = useState<ToastItem[]>([]);
+  const toastTimersRef = useRef<Map<string, ReturnType<typeof setTimeout>>>(new Map());
+  const syncingRef = useRef(false);
 
   const pushToast = useCallback((toast: Omit<ToastItem, 'id'>) => {
     const id = `t_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
     setToasts((prev) => [...prev.slice(-3), { ...toast, id }]);
-    setTimeout(() => {
+    const timer = setTimeout(() => {
+      toastTimersRef.current.delete(id);
       setToasts((prev) => prev.filter((item) => item.id !== id));
     }, 4500);
+    toastTimersRef.current.set(id, timer);
   }, []);
 
   const dismissToast = useCallback((id: string) => {
+    const timer = toastTimersRef.current.get(id);
+    if (timer) {
+      clearTimeout(timer);
+      toastTimersRef.current.delete(id);
+    }
     setToasts((prev) => prev.filter((t) => t.id !== id));
+  }, []);
+
+  useEffect(() => {
+    const timers = toastTimersRef.current;
+    return () => {
+      timers.forEach((timer) => clearTimeout(timer));
+      timers.clear();
+    };
   }, []);
 
   const refreshProfile = useCallback(async () => {
@@ -100,7 +117,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
           roomsEnabled: json.data.roomsEnabled,
           supabaseConfigured: json.data.supabaseConfigured,
           mode: json.data.mode,
-          remainingInr: json.data.budget?.remainingInr ?? 0,
+          remainingInr: json.data.budget?.remainingInr ?? json.data.remainingInr ?? 0,
         });
       }
     } catch {
@@ -110,6 +127,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
 
   const syncOutbox = useCallback(async () => {
     if (typeof navigator !== 'undefined' && !navigator.onLine) return;
+    if (syncingRef.current) return;
+    syncingRef.current = true;
     try {
       const pending = await db.outbox.where('status').equals('pending').toArray();
       if (pending.length === 0) {
@@ -176,6 +195,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       }
     } catch {
       // keep pending safely
+    } finally {
+      syncingRef.current = false;
     }
   }, [pushToast]);
 
@@ -264,7 +285,11 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       };
       profileRef.current = updated;
       setProfile(updated);
-      await db.profiles.put(updated);
+      try {
+        await db.profiles.put(updated);
+      } catch {
+        // ignore IndexedDB persistence errors in restricted frames
+      }
     },
     [profile]
   );
@@ -282,7 +307,11 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       };
       profileRef.current = updated;
       setProfile(updated);
-      await db.profiles.put(updated);
+      try {
+        await db.profiles.put(updated);
+      } catch {
+        // ignore IndexedDB persistence errors in restricted frames
+      }
     },
     [profile]
   );
@@ -290,7 +319,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   const setStudyEnvironment = useCallback(
     async (env: StudyEnvironmentId) => {
       await updatePreferences({ studyEnvironment: env });
-      pushToast({ title: 'Study environment updated', description: `Switched to ${env.replace('-', ' ')}`, variant: 'info' });
+      pushToast({ title: 'Study environment updated', description: `Switched to ${env.replaceAll('-', ' ')}`, variant: 'info' });
     },
     [pushToast, updatePreferences]
   );

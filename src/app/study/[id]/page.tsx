@@ -289,9 +289,18 @@ function buildLocalTeachFallback(params: {
   };
 }
 
+function safeDecodeRouteId(raw: string | undefined): string {
+  const val = raw || 'task-ck-02';
+  try {
+    return decodeURIComponent(val);
+  } catch {
+    return val;
+  }
+}
+
 export default function StudyRoomPage() {
   const params = useParams<{ id: string }>();
-  const taskIdParam = decodeURIComponent(params.id || 'task-ck-02');
+  const taskIdParam = safeDecodeRouteId(params?.id);
   const router = useRouter();
   const { profile, online, capabilities, pushToast, setStudyEnvironment, updatePreferences, updateProfile } = useApp();
 
@@ -331,6 +340,9 @@ export default function StudyRoomPage() {
       ? autoResumeTickState.tick
       : 3
     : null;
+
+  const citeSeqRef = useRef<number>(0);
+  const nextCiteKey = () => ++citeSeqRef.current;
 
   const mountedRef = useRef<boolean>(true);
   const tabIdRef = useRef<string>(createTabId());
@@ -693,12 +705,13 @@ export default function StudyRoomPage() {
         handleFullscreenRestored();
         return;
       }
+      const wasEntered = enteredFullscreenRef.current;
+      enteredFullscreenRef.current = false;
       const curState = sessionStateRef.current.state;
       if (
-        enteredFullscreenRef.current &&
+        wasEntered &&
         (curState === 'focusing' || curState === 'checking')
       ) {
-        enteredFullscreenRef.current = false;
         dispatch({
           type: 'STRICT_INTERRUPTION',
           payload: { nowMs: Date.now(), source: 'fullscreen' },
@@ -771,6 +784,9 @@ export default function StudyRoomPage() {
   // 3-second cancelable auto-resume countdown when presence returns after absence
   useEffect(() => {
     if (!sessionState.cancelableAutoResumeReady) {
+      queueMicrotask(() => {
+        if (mountedRef.current) setAutoResumeTickState(null);
+      });
       return;
     }
     const activeRevision = sessionState.revision;
@@ -1693,7 +1709,7 @@ export default function StudyRoomPage() {
                             key={`${c.sourceId}-${c.page}-${idx}`}
                             type="button"
                             onClick={() =>
-                              setActiveSourceCite({ code: c.sourceId, page: c.page, key: Date.now() })
+                              setActiveSourceCite({ code: c.sourceId, page: c.page, key: nextCiteKey() })
                             }
                             className="px-2 py-0.5 rounded bg-[#08090A] border border-[#23252A] text-[11px] text-[#27A644] hover:border-[#27A644]/50"
                           >
@@ -1768,6 +1784,7 @@ export default function StudyRoomPage() {
           visorColor={profile?.preferences.mikoColor}
           visorStyle={profile?.preferences.mikoVisorStyle}
           accessory={profile?.preferences.mikoAccessory}
+          shellTheme={profile?.preferences.shellTheme}
           gazeX={gaze.x}
           gazeY={gaze.y}
           lowPowerMode={profile?.preferences.lowPowerMode}
@@ -1879,7 +1896,7 @@ export default function StudyRoomPage() {
                       key={`${c.sourceId}-${c.page}-${idx}`}
                       type="button"
                       onClick={() => {
-                        setActiveSourceCite({ code: c.sourceId, page: c.page, key: Date.now() });
+                        setActiveSourceCite({ code: c.sourceId, page: c.page, key: nextCiteKey() });
                         setAskDialogOpen(false);
                         setActiveTab('source');
                       }}

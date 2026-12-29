@@ -360,6 +360,9 @@ export function InteractiveMiko({
       p.startledTimer = Math.max(0, p.startledTimer - dt * 1.0);
 
       // Sleepy idle detection (~9s without activity)
+      if (p.lastActivityTime === 0) {
+        p.lastActivityTime = Date.now();
+      }
       const idleMs = Date.now() - p.lastActivityTime;
       const shouldSleep = !p.dragging && idleMs > SLEEPY_TIMEOUT_MS && state !== 'speaking' && state !== 'listening';
       liveRef.current.sleepy += ((shouldSleep ? 1 : 0) - liveRef.current.sleepy) * Math.min(1, dt * 3);
@@ -595,7 +598,15 @@ export function InteractiveMiko({
             size={size}
           />
         ) : (
-          <StaticMiko state={effectiveState} visorColor={visorColor} size={size} />
+          <StaticMiko
+            state={effectiveState}
+            visorColor={visorColor}
+            visorStyle={visorStyle}
+            accessory={accessory}
+            shellTheme={shellTheme}
+            reducedMotion={reducedMotion}
+            size={size}
+          />
         )}
       </div>
     </div>

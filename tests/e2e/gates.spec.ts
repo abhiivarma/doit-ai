@@ -142,14 +142,14 @@ test.describe('Extended Quality Gates & Responsive Layout Checks', () => {
     await page.getByRole('button', { name: /Save Passage to Library/i }).click();
     await expect(page.getByText(/Electrochemistry Quick Note/i).first()).toBeVisible();
 
-    // 5. Settings: Demo thresholds checkbox & Reset Local Guest Data
+    // 5. Settings: Accelerated presence checks toggle & Reset Local Guest Data
     await page.goto('/settings', { waitUntil: 'domcontentloaded' });
-    const demoToggle = page.getByLabel('Enable accelerated demo presence thresholds');
-    await expect(demoToggle).toBeVisible({ timeout: 10_000 });
-    await demoToggle.check();
-    await expect(demoToggle).toBeChecked();
+    const presenceToggle = page.getByLabel('Enable accelerated presence checks');
+    await expect(presenceToggle).toBeVisible({ timeout: 10_000 });
+    await presenceToggle.check();
+    await expect(presenceToggle).toBeChecked();
     await page.getByRole('button', { name: /Reset Local Guest Data/i }).click();
-    await page.getByRole('button', { name: /Confirm Wipe & Reseed Demo/i }).click();
+    await page.getByRole('button', { name: /Confirm Reset Workspace/i }).click();
     await expect(page.getByText(/Local guest workspace reset/i)).toBeVisible();
 
     expect(errors).toEqual([]);

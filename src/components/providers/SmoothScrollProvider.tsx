@@ -18,6 +18,18 @@ const SmoothScrollContext = createContext<SmoothScrollContextValue>({
   scrollTo: () => undefined,
 });
 
+function resolveTargetElement(target: string): Element | null {
+  if (target.startsWith('#')) {
+    const byId = document.getElementById(target.slice(1));
+    if (byId) return byId;
+  }
+  try {
+    return document.querySelector(target);
+  } catch {
+    return null;
+  }
+}
+
 export function SmoothScrollProvider({ children }: { children: React.ReactNode }) {
   const { profile } = useApp();
   const userReducedMotion = profile?.preferences.reducedMotion ?? false;
@@ -35,7 +47,7 @@ export function SmoothScrollProvider({ children }: { children: React.ReactNode }
       if (!anchor) return;
       const href = anchor.getAttribute('href');
       if (!href || href === '#') return;
-      const dest = document.querySelector(href);
+      const dest = resolveTargetElement(href);
       if (!dest) return;
 
       event.preventDefault();
@@ -64,7 +76,7 @@ export function SmoothScrollProvider({ children }: { children: React.ReactNode }
         return;
       }
 
-      const el = typeof target === 'string' ? document.querySelector(target) : target;
+      const el = typeof target === 'string' ? resolveTargetElement(target) : target;
       if (!el) return;
       const top = el.getBoundingClientRect().top + window.scrollY + offset;
       window.scrollTo({ top: Math.max(0, top), behavior });

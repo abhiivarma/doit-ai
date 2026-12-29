@@ -65,27 +65,6 @@ export async function POST(req: Request) {
     return apiFailure('INVALID_INPUT', 'At least one non-empty source excerpt is required', requestId, 400);
   }
 
-  // Authored local fixture lookup FIRST (fast, exact authored viva/rubrics)
-  const fixtureQ = CHEMISTRY_QUESTIONS[cleanTaskId] ?? PYTHON_QUESTIONS[cleanTaskId];
-  if (fixtureQ) {
-    const sealedRubricToken = sealQuestionRubric(fixtureQ);
-    return apiSuccess(
-      {
-        mode: 'practice_demo' as const,
-        questionId: fixtureQ.id,
-        taskId: fixtureQ.taskId,
-        kind: fixtureQ.kind,
-        prompt: fixtureQ.prompt,
-        promptTe: fixtureQ.promptTe,
-        promptTeLatin: fixtureQ.promptTeLatin,
-        options: fixtureQ.options,
-        sourceReferences: fixtureQ.sourceReferences,
-        sealedRubricToken,
-      },
-      requestId
-    );
-  }
-
   const snap = budgetGuard.getSnapshot();
   if (snap.aiEnabled && snap.hasKey && snap.remainingInr > 0.05) {
     try {
@@ -117,7 +96,14 @@ export async function POST(req: Request) {
         let correctOptionIndex: number | undefined;
         if (questionType === 'mcq' && Array.isArray(generated.options)) {
           const cleanedOpts = generated.options
-            .map((o) => String(o).trim())
+            .map((o) => {
+              if (typeof o === 'string') return o.trim();
+              if (o && typeof o === 'object') {
+                const rec = o as Record<string, unknown>;
+                return String(rec.text ?? rec.label ?? rec.value ?? '').trim();
+              }
+              return String(o).trim();
+            })
             .filter((o) => o.length > 0)
             .slice(0, 6);
           if (cleanedOpts.length >= 2) {
@@ -130,19 +116,28 @@ export async function POST(req: Request) {
           }
         }
 
+        const rawPromptTe =
+          isTelugu &&
+          typeof generated.promptTe === 'string' &&
+          generated.promptTe.trim() &&
+          !/[\u0900-\u097F]/.test(generated.promptTe)
+            ? generated.promptTe.trim()
+            : undefined;
+        const rawPromptTeLatin =
+          isTelugu &&
+          typeof generated.promptTeLatin === 'string' &&
+          generated.promptTeLatin.trim() &&
+          !/[\u0900-\u097F]/.test(generated.promptTeLatin)
+            ? generated.promptTeLatin.trim()
+            : undefined;
+
         const question: StudyQuestion = {
           id: `LIVE-${Date.now().toString(36)}`,
           taskId: cleanTaskId,
           kind: questionType,
           prompt: generatedPrompt,
-          promptTe:
-            isTelugu && typeof generated.promptTe === 'string' && generated.promptTe.trim()
-              ? generated.promptTe.trim()
-              : undefined,
-          promptTeLatin:
-            isTelugu && typeof generated.promptTeLatin === 'string' && generated.promptTeLatin.trim()
-              ? generated.promptTeLatin.trim()
-              : undefined,
+          promptTe: rawPromptTe,
+          promptTeLatin: rawPromptTeLatin,
           options: mcqOptions,
           correctOptionIndex,
           rubric: generated.rubric.slice(0, 4).map((r, i) => ({
@@ -160,7 +155,7 @@ export async function POST(req: Request) {
               ? generated.followUpHint.trim()
               : undefined,
           sampleAnswer: typeof generated.sampleAnswer === 'string' ? generated.sampleAnswer.trim() : '',
-          sourceReferences: safeChunks.map((c) => c.sourceId),
+          sourceReferences: [...new Set(safeChunks.map((c) => c.sourceId))],
         };
 
         const sealedRubricToken = sealQuestionRubric(question);
@@ -181,8 +176,29 @@ export async function POST(req: Request) {
         );
       }
     } catch {
-      // Fall back cleanly to chunk question
+      // Fall back cleanly to offline authored or chunk-grounded question
     }
+  }
+
+  // Offline / fallback: use authored rubric for starter tasks, or synthesize a chunk-grounded prompt
+  const fixtureQ = CHEMISTRY_QUESTIONS[cleanTaskId] ?? PYTHON_QUESTIONS[cleanTaskId];
+  if (fixtureQ) {
+    const sealedRubricToken = sealQuestionRubric(fixtureQ);
+    return apiSuccess(
+      {
+        mode: 'practice_demo' as const,
+        questionId: fixtureQ.id,
+        taskId: fixtureQ.taskId,
+        kind: fixtureQ.kind,
+        prompt: fixtureQ.prompt,
+        promptTe: fixtureQ.promptTe,
+        promptTeLatin: fixtureQ.promptTeLatin,
+        options: fixtureQ.options,
+        sourceReferences: fixtureQ.sourceReferences,
+        sealedRubricToken,
+      },
+      requestId
+    );
   }
 
   const chunk = safeChunks[0];

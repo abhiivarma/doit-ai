@@ -216,7 +216,7 @@ class MikoSpeechCoordinator {
       this.activeUtterance.onerror = null;
       this.activeUtterance = null;
     }
-    if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
+    if (typeof window !== 'undefined' && window.speechSynthesis && typeof window.speechSynthesis.cancel === 'function') {
       window.speechSynthesis.cancel();
     }
   }
@@ -384,6 +384,8 @@ class MikoSpeechCoordinator {
           await audio.play();
           return;
         } catch {
+          audio.onended = null;
+          audio.onerror = null;
           this.revokeActiveAudioUrl();
           if (this.activeAudio === audio) this.activeAudio = null;
           // Fall through to browser speechSynthesis fallback
@@ -409,7 +411,7 @@ class MikoSpeechCoordinator {
 
     if (
       typeof window !== 'undefined' &&
-      'speechSynthesis' in window &&
+      Boolean(window.speechSynthesis && typeof window.speechSynthesis.speak === 'function') &&
       !this.isRecordingUser &&
       item.priority <= 4
     ) {

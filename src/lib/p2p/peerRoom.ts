@@ -1,4 +1,4 @@
-import type { RoomChatMessage } from '@/lib/local/db';
+import type { LocalRoomRecord, RoomChatMessage } from '@/lib/local/db';
 
 export type PeerSyncPacket =
   | {
@@ -13,6 +13,11 @@ export type PeerSyncPacket =
       kind: 'CHAT_MSG';
       roomId: string;
       message: RoomChatMessage;
+    }
+  | {
+      kind: 'ROOM_STATE';
+      roomId: string;
+      room: LocalRoomRecord;
     }
   | {
       kind: 'MEDIA_STATE';

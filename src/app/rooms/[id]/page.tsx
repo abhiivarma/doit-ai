@@ -37,11 +37,13 @@ import { chunkExtractedPages } from '@/features/learning/chunk';
 import { buildDatedExamTimetable } from '@/features/learning/planner';
 import type { SeparatedQuestionItem } from '@/features/learning/questionSplit';
 import { detectConversationalCheck } from '@/features/miko/wakeWord';
+import { buildFallbackRoomFromQuery, buildRoomInviteLink } from '@/features/rooms/inviteLink';
 import { getStudyLanguageMeta } from '@/lib/i18n/languages';
 import { sfx } from '@/features/miko/sfx';
 import { speechQueue } from '@/features/miko/speechQueue';
 import { db, GUEST_OWNER_ID, type LocalRoomRecord, type RoomChatMessage } from '@/lib/local/db';
 import type { PeerSyncPacket } from '@/lib/p2p/peerRoom';
+import { createSupabaseBrowserClient } from '@/lib/supabase/browser';
 import { createId } from '@/lib/utils';
 import type { Topic, StudyTask } from '@/lib/contracts/entities';
 
@@ -70,6 +72,9 @@ export default function RoomDetailPage() {
   const [myPeerJsId, setMyPeerJsId] = useState<string | null>(null);
   const [hostPeerHint, setHostPeerHint] = useState<string | null>(null);
   const peerBroadcastRef = useRef<((packet: PeerSyncPacket) => void) | null>(null);
+  const supaRoomChannelRef = useRef<{
+    send: (msg: { type: 'broadcast'; event: string; payload: unknown }) => Promise<unknown>;
+  } | null>(null);
 
   // Discord Lounge Chat & Live In-Room AI Co-Study Companion
   const [chatInput, setChatInput] = useState('');
@@ -260,6 +265,11 @@ export default function RoomDetailPage() {
           const parsed = JSON.parse(tabRoomRaw) as { memberId?: string };
           if (parsed.memberId) return parsed.memberId;
         }
+        const localRoomRaw = window.localStorage.getItem(`doit-ai:room-self:${roomId}`);
+        if (localRoomRaw) {
+          const parsed = JSON.parse(localRoomRaw) as { memberId?: string };
+          if (parsed.memberId) return parsed.memberId;
+        }
         const existingTabId = window.sessionStorage.getItem('doit-ai:tab-member-id');
         if (existingTabId) return existingTabId;
 
@@ -333,20 +343,47 @@ export default function RoomDetailPage() {
     };
 
     const fetchAndMaybeAutoJoinRemote = async (localFallback?: LocalRoomRecord) => {
+      const seedFromFallbackOrQuery = async () => {
+        if (localFallback) {
+          await fetch('/api/rooms/shared', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ action: 'create', room: localFallback }),
+          }).catch(() => undefined);
+          return;
+        }
+        const search = typeof window !== 'undefined' ? new URLSearchParams(window.location.search) : null;
+        if (search) {
+          const storedProfile =
+            profileRef.current ??
+            (await db.profiles.get(GUEST_OWNER_ID).catch(() => undefined)) ??
+            (await db.profiles.toArray().catch(() => []))[0];
+          const queryAlias = storedProfile?.displayName?.trim() || 'Guest';
+          const fallbackFromLink = buildFallbackRoomFromQuery(
+            roomId,
+            search,
+            selfMemberIdRef.current,
+            queryAlias
+          );
+          if (fallbackFromLink) {
+            await db.rooms.put(fallbackFromLink).catch(() => undefined);
+            await fetch('/api/rooms/shared', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ action: 'create', room: fallbackFromLink }),
+            }).catch(() => undefined);
+            if (active) hydrateRoomState(fallbackFromLink);
+            return;
+          }
+        }
+        if (active) setLoadingRoom(false);
+      };
+
       try {
         const res = await fetch(`/api/rooms/shared?id=${encodeURIComponent(roomId)}`);
         if (!active) return;
         if (res.status === 404) {
-          if (localFallback) {
-            // Seed server store only when server actually returned 404
-            await fetch('/api/rooms/shared', {
-              method: 'POST',
-              headers: { 'Content-Type': 'application/json' },
-              body: JSON.stringify({ action: 'create', room: localFallback }),
-            }).catch(() => undefined);
-          } else {
-            setLoadingRoom(false);
-          }
+          await seedFromFallbackOrQuery();
           return;
         }
         const json = (await res.json()) as { ok: boolean; data?: { room: LocalRoomRecord } };
@@ -377,11 +414,13 @@ export default function RoomDetailPage() {
             if (active && joinJson.ok && joinJson.data?.room) {
               const normalized = applyLocalIdentity(joinJson.data.room);
               const selfM = normalized.members.find((m) => m.isSelf);
+              const selfPayload = JSON.stringify({
+                memberId: selfMemberIdRef.current,
+                alias: selfM?.alias || resolvedAlias,
+              });
               try {
-                window.localStorage.setItem(
-                  `doit-ai:room-self:${roomId}`,
-                  JSON.stringify({ memberId: selfMemberIdRef.current, alias: selfM?.alias || resolvedAlias })
-                );
+                window.sessionStorage.setItem(`doit-ai:room-self:${roomId}`, selfPayload);
+                window.localStorage.setItem(`doit-ai:room-self:${roomId}`, selfPayload);
               } catch {
                 // ignore
               }
@@ -394,10 +433,10 @@ export default function RoomDetailPage() {
           await db.rooms.put(normalized);
           hydrateRoomState(normalized);
         } else {
-          setLoadingRoom(false);
+          await seedFromFallbackOrQuery();
         }
       } catch {
-        if (active) setLoadingRoom(false);
+        await seedFromFallbackOrQuery();
       }
     };
 
@@ -495,10 +534,88 @@ export default function RoomDetailPage() {
       bc = null;
     }
 
+    // Supabase Realtime room sync + invite-code registry listener (cross-instance Vercel sync)
+    const supa = createSupabaseBrowserClient();
+    const roomSyncChannel = supa
+      ? supa.channel(`doit-ai-room-sync:${roomId}`, { config: { broadcast: { self: false } } })
+      : null;
+    const registryChannel = supa
+      ? supa.channel('doit-ai-room-registry', { config: { broadcast: { self: false } } })
+      : null;
+
+    if (roomSyncChannel) {
+      supaRoomChannelRef.current = roomSyncChannel;
+      roomSyncChannel
+        .on('broadcast', { event: 'room-sync' }, (ev) => {
+          const payload = ev?.payload as { room?: LocalRoomRecord; eventType?: string } | undefined;
+          if (!active || !payload?.room || payload.room.id !== roomId) return;
+          const normalized = applyLocalIdentity(payload.room);
+          syncSharedTimerFromRoom(normalized);
+          setRoom((prev) => {
+            if (!prev) return normalized;
+            // Merge messages & members by ID so concurrent updates never drop items
+            const msgMap = new Map<string, RoomChatMessage>();
+            for (const m of prev.messages ?? []) msgMap.set(m.id, m);
+            for (const m of normalized.messages ?? []) msgMap.set(m.id, m);
+            const memberMap = new Map(prev.members.map((m) => [m.id, m]));
+            for (const m of normalized.members) memberMap.set(m.id, m);
+            const merged: LocalRoomRecord = {
+              ...prev,
+              ...normalized,
+              members: Array.from(memberMap.values()).map((m) => ({
+                ...m,
+                isSelf: m.id === selfMemberIdRef.current,
+              })),
+              messages: Array.from(msgMap.values())
+                .sort((a, b) => a.createdAt.localeCompare(b.createdAt))
+                .slice(-80),
+            };
+            roomRef.current = merged;
+            void db.rooms.put(merged).catch(() => undefined);
+            void materializeRoomCourseLocally(merged);
+            return merged;
+          });
+          if (payload.eventType === 'ROOM_CHAT') {
+            sfx.play('chat');
+          }
+        })
+        .subscribe();
+    }
+
+    if (registryChannel) {
+      registryChannel
+        .on('broadcast', { event: 'find-code' }, (ev) => {
+          const payload = ev?.payload as { code?: string; replyId?: string } | undefined;
+          const cur = roomRef.current;
+          if (
+            !active ||
+            !cur ||
+            !payload?.code ||
+            !payload?.replyId ||
+            cur.inviteCode.trim().toUpperCase() !== payload.code.trim().toUpperCase()
+          ) {
+            return;
+          }
+          void registryChannel.send({
+            type: 'broadcast',
+            event: 'room-reply',
+            payload: { replyId: payload.replyId, room: cur },
+          });
+        })
+        .subscribe();
+    }
+
     return () => {
       active = false;
       if (pollId) clearInterval(pollId);
       bc?.close();
+      supaRoomChannelRef.current = null;
+      if (supa && roomSyncChannel) {
+        void supa.removeChannel(roomSyncChannel).catch(() => undefined);
+      }
+      if (supa && registryChannel) {
+        void supa.removeChannel(registryChannel).catch(() => undefined);
+      }
     };
   }, [materializeRoomCourseLocally, roomId]);
 
@@ -583,6 +700,21 @@ export default function RoomDetailPage() {
           message: lastMsg,
         });
       }
+    } else {
+      peerBroadcastRef.current?.({
+        kind: 'ROOM_STATE',
+        roomId: updated.id,
+        room: updated,
+      });
+    }
+    if (supaRoomChannelRef.current) {
+      void supaRoomChannelRef.current
+        .send({
+          type: 'broadcast',
+          event: 'room-sync',
+          payload: { room: updated, eventType },
+        })
+        .catch(() => undefined);
     }
     void fetch('/api/rooms/shared', {
       method: 'POST',
@@ -594,6 +726,81 @@ export default function RoomDetailPage() {
   const handlePeerDataReady = useCallback((fn: (packet: PeerSyncPacket) => void) => {
     peerBroadcastRef.current = fn;
   }, []);
+
+  const handlePeerConnected = useCallback(() => {
+    const cur = roomRef.current;
+    if (!cur) return;
+    peerBroadcastRef.current?.({
+      kind: 'ROOM_STATE',
+      roomId: cur.id,
+      room: cur,
+    });
+    if (timerAnchorRef.current.updatedAtMs > 0) {
+      const myName =
+        cur.members.find((m) => m.isSelf)?.alias ||
+        profileRef.current?.displayName ||
+        cur.hostAlias ||
+        'Scholar';
+      peerBroadcastRef.current?.({
+        kind: 'TIMER_SYNC',
+        roomId: cur.id,
+        running: timerAnchorRef.current.running,
+        secondsLeft: computeAnchoredSeconds(),
+        updatedAtMs: Date.now(),
+        senderAlias: myName,
+      });
+    }
+  }, [computeAnchoredSeconds]);
+
+  const handlePeerRoomState = useCallback(
+    (incomingRoom: LocalRoomRecord) => {
+      const cur = roomRef.current;
+      if (!cur || incomingRoom.id !== cur.id) return;
+      const msgMap = new Map<string, RoomChatMessage>();
+      for (const m of cur.messages ?? []) msgMap.set(m.id, m);
+      for (const m of incomingRoom.messages ?? []) msgMap.set(m.id, m);
+
+      const memberMap = new Map(cur.members.map((m) => [m.id, m]));
+      for (const m of incomingRoom.members) memberMap.set(m.id, m);
+
+      const keepCurTimetable = Boolean(
+        cur.timetable?.generatedAt &&
+          (!incomingRoom.timetable?.generatedAt ||
+            incomingRoom.timetable.generatedAt < cur.timetable.generatedAt)
+      );
+
+      const merged: LocalRoomRecord = {
+        ...cur,
+        ...incomingRoom,
+        ...(keepCurTimetable
+          ? {
+              courseId: cur.courseId,
+              syllabusTitle: cur.syllabusTitle,
+              syllabusRaw: cur.syllabusRaw,
+              examDate: cur.examDate,
+              examTime: cur.examTime,
+              preferredStartTime: cur.preferredStartTime,
+              dailyStudyMinutes: cur.dailyStudyMinutes,
+              timetable: cur.timetable,
+              separatedQuestions: cur.separatedQuestions,
+            }
+          : {}),
+        members: Array.from(memberMap.values()).map((m) => ({
+          ...m,
+          isSelf: m.id === selfMemberIdRef.current,
+        })),
+        messages: Array.from(msgMap.values())
+          .sort((a, b) => a.createdAt.localeCompare(b.createdAt))
+          .slice(-80),
+      };
+
+      roomRef.current = merged;
+      setRoom(merged);
+      void db.rooms.put(merged).catch(() => undefined);
+      void materializeRoomCourseLocally(merged);
+    },
+    [materializeRoomCourseLocally]
+  );
 
   const handlePeerTimerSync = useCallback(
     (sync: { running: boolean; secondsLeft: number; updatedAtMs: number; senderAlias: string }) => {
@@ -1211,8 +1418,7 @@ export default function RoomDetailPage() {
     const latest = roomRef.current ?? room;
     if (!latest || typeof window === 'undefined') return;
     sfx.play('click');
-    const url = new URL(`${window.location.origin}/rooms/${latest.id}`);
-    if (latest.inviteCode) url.searchParams.set('code', latest.inviteCode);
+    const url = new URL(buildRoomInviteLink(latest, window.location.origin));
     if (myPeerJsId) url.searchParams.set('hostPeer', myPeerJsId);
     navigator.clipboard?.writeText(url.toString()).catch(() => undefined);
     setCopiedLink(true);
@@ -1577,8 +1783,10 @@ export default function RoomDetailPage() {
               hostPeerHint={hostPeerHint}
               onPeerOpen={setMyPeerJsId}
               onPeerDataReady={handlePeerDataReady}
+              onPeerConnected={handlePeerConnected}
               onPeerTimerSync={handlePeerTimerSync}
               onPeerChatMessage={handlePeerChatMessage}
+              onPeerRoomState={handlePeerRoomState}
               onLeaveRoom={() => router.push('/rooms')}
               onModerationNotice={(msg) =>
                 pushToast({ title: msg, variant: 'warning' })

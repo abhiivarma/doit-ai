@@ -19,7 +19,7 @@ export default function GlobalError({
     <div className="min-h-screen bg-[#08090A] text-[#F7F8F8] flex items-center justify-center p-6">
       <div className="max-w-md w-full rounded-[14px] bg-[#0F1011] border border-[#23252A] p-6 space-y-4">
         <div className="flex items-center gap-3 text-[#F0B45C]">
-          <AlertTriangle className="w-5 h-5 shrink-0" />
+          <AlertTriangle aria-hidden="true" className="w-5 h-5 shrink-0" />
           <h1 className="font-heading text-lg font-semibold text-[#F7F8F8]">
             Something paused unexpectedly
           </h1>
@@ -31,16 +31,16 @@ export default function GlobalError({
           <button
             type="button"
             onClick={reset}
-            className="inline-flex items-center gap-2 rounded-[8px] bg-[#F7F8F8] text-[#08090A] border border-white/80 font-medium px-4 min-h-[40px] text-sm hover:bg-[#FFFFFF] transition"
+            className="inline-flex items-center gap-2 rounded-[8px] bg-[#F7F8F8] text-[#08090A] border border-white/80 font-medium px-4 min-h-[40px] text-sm hover:bg-[#FFFFFF] transition cursor-pointer"
           >
-            <RotateCcw className="w-4 h-4" />
+            <RotateCcw aria-hidden="true" className="w-4 h-4" />
             Recover view
           </button>
           <Link
             href="/"
             className="inline-flex items-center gap-2 rounded-[8px] bg-[#141516] border border-[#23252A] text-[#F7F8F8] font-medium px-4 min-h-[40px] text-sm hover:bg-[#191A1B] transition"
           >
-            <Home className="w-4 h-4" />
+            <Home aria-hidden="true" className="w-4 h-4" />
             Go home
           </Link>
         </div>

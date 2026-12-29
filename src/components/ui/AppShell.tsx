@@ -127,7 +127,7 @@ export function AppShell({
           Skip to main content
         </a>
         <OfflineBanner />
-        <main id="main-content" className="flex-1 flex flex-col">{children}</main>
+        <main id="main-content" tabIndex={-1} className="flex-1 flex flex-col focus:outline-none">{children}</main>
         <CommandPalette />
         <ToastViewport />
       </div>
@@ -161,7 +161,7 @@ export function AppShell({
                 : 'bg-[#141516] text-[#8A8F98] border-[#23252A]'
             }`}
           >
-            {capabilities.liveSarvamReady ? 'Live Sarvam' : 'Practice Demo'}
+            {capabilities.liveSarvamReady ? 'Live Sarvam' : 'Local Mode'}
           </span>
         </div>
 
@@ -171,7 +171,7 @@ export function AppShell({
             const isActive =
               item.href === '/'
                 ? pathname === '/'
-                : pathname === item.href || pathname.startsWith(`${item.href}/`);
+                : pathname === item.href || pathname?.startsWith(`${item.href}/`);
             return (
               <Link
                 key={item.href}
@@ -184,7 +184,7 @@ export function AppShell({
                     : 'text-[#8A8F98] hover:text-[#F7F8F8] hover:bg-[#141516] border border-transparent'
                 }`}
               >
-                <Icon className={`w-4 h-4 shrink-0 ${isActive ? 'text-[#F7F8F8]' : 'text-[#8594AA]'}`} />
+                <Icon aria-hidden="true" className={`w-4 h-4 shrink-0 ${isActive ? 'text-[#F7F8F8]' : 'text-[#8594AA]'}`} />
                 <span className="truncate">{item.label}</span>
               </Link>
             );
@@ -211,7 +211,7 @@ export function AppShell({
               />
             </div>
             <p className="text-[11px] text-[#8A8F98] mt-2 truncate">
-              {profile?.displayName ? profile.displayName : 'Local Guest'} • {profile?.preferences.mikoName ?? 'MIKO'}
+              {profile?.displayName ? profile.displayName : 'Local Guest'} • {profile?.preferences?.mikoName ?? 'MIKO'}
             </p>
           </Link>
         </div>
@@ -232,7 +232,7 @@ export function AppShell({
               aria-expanded={mobileDrawerOpen}
               className="md:hidden rounded-[8px] p-2 bg-[#141516] border border-[#23252A] min-h-[40px] min-w-[40px] flex items-center justify-center shrink-0"
             >
-              <Menu className="w-4 h-4" />
+              <Menu aria-hidden="true" className="w-4 h-4" />
             </button>
             {todayLabel && (
               <span className="text-xs font-medium text-[#8A8F98] hidden sm:inline truncate">{todayLabel}</span>
@@ -243,7 +243,7 @@ export function AppShell({
               aria-label="Open quick actions"
               className="inline-flex items-center gap-2 rounded-[8px] bg-[#0F1011] border border-[#23252A] px-2.5 sm:px-3 py-1.5 text-xs text-[#8A8F98] hover:text-[#F7F8F8] hover:border-[#34343A] transition min-h-[34px] shrink-0"
             >
-              <Search className="w-3.5 h-3.5" />
+              <Search aria-hidden="true" className="w-3.5 h-3.5" />
               <span className="hidden sm:inline">Quick actions</span>
               <kbd className="hidden sm:inline font-mono text-[10px] px-1.5 py-0.5 rounded bg-[#08090A] border border-[#23252A] text-[#8A8F98]">
                 Ctrl+K
@@ -258,7 +258,7 @@ export function AppShell({
               title="Daily study streak"
               className="inline-flex items-center gap-1 px-2 sm:px-2.5 py-1 rounded-[7px] bg-[#141516] border border-[#23252A] hover:border-[#34343A] text-xs font-timer font-medium text-[#D0D6E0] whitespace-nowrap shrink-0"
             >
-              <Flame className="w-3.5 h-3.5 text-[#E3B341]" />
+              <Flame aria-hidden="true" className="w-3.5 h-3.5 text-[#E3B341]" />
               {streak}d
             </Link>
             <Link
@@ -267,7 +267,7 @@ export function AppShell({
               title="Total Experience Points"
               className="inline-flex items-center gap-1 px-2 sm:px-2.5 py-1 rounded-[7px] bg-[#141516] border border-[#23252A] hover:border-[#34343A] text-xs font-timer font-medium text-[#D0D6E0] whitespace-nowrap shrink-0"
             >
-              <Sparkles className="w-3.5 h-3.5 text-[#5E6AD2]" />
+              <Sparkles aria-hidden="true" className="w-3.5 h-3.5 text-[#5E6AD2]" />
               {xp} XP
             </Link>
             <Link
@@ -276,7 +276,7 @@ export function AppShell({
               title="Study Coins"
               className="hidden sm:inline-flex items-center gap-1.5 px-2.5 py-1 rounded-[7px] bg-[#141516] border border-[#23252A] hover:border-[#34343A] text-xs font-timer font-medium text-[#D0D6E0] whitespace-nowrap shrink-0"
             >
-              <Coins className="w-3.5 h-3.5 text-[#8A8F98]" />
+              <Coins aria-hidden="true" className="w-3.5 h-3.5 text-[#8A8F98]" />
               {coins}
             </Link>
             <Link
@@ -290,7 +290,7 @@ export function AppShell({
           </div>
         </header>
 
-        <main id="main-content" className="flex-1 w-full max-w-[1240px] mx-auto px-4 md:px-6 py-6">{children}</main>
+        <main id="main-content" tabIndex={-1} className="flex-1 w-full max-w-[1240px] mx-auto px-4 md:px-6 py-6 focus:outline-none">{children}</main>
       </div>
 
       {/* Mobile Bottom Navigation */}
@@ -306,7 +306,7 @@ export function AppShell({
           { href: '/progress', label: 'Progress', icon: BarChart3 },
         ].map((item) => {
           const Icon = item.icon;
-          const active = pathname === item.href || pathname.startsWith(`${item.href}/`);
+          const active = pathname === item.href || pathname?.startsWith(`${item.href}/`);
           return (
             <Link
               key={item.href}
@@ -317,7 +317,7 @@ export function AppShell({
                 active ? 'text-[#F7F8F8]' : 'text-[#8A8F98]'
               }`}
             >
-              <Icon className="w-4 h-4 mb-0.5" />
+              <Icon aria-hidden="true" className="w-4 h-4 mb-0.5" />
               <span>{item.label}</span>
             </Link>
           );
@@ -348,7 +348,7 @@ export function AppShell({
                 aria-label="Close navigation menu"
                 className="p-2 text-[#8A8F98] hover:text-[#F7F8F8] rounded-[6px]"
               >
-                <X className="w-4 h-4" />
+                <X aria-hidden="true" className="w-4 h-4" />
               </button>
             </div>
             <div data-lenis-prevent className="flex-1 overflow-y-auto space-y-1">
@@ -357,7 +357,7 @@ export function AppShell({
                 const isActive =
                   item.href === '/'
                     ? pathname === '/'
-                    : pathname === item.href || pathname.startsWith(`${item.href}/`);
+                    : pathname === item.href || pathname?.startsWith(`${item.href}/`);
                 return (
                   <Link
                     key={item.href}
@@ -371,7 +371,7 @@ export function AppShell({
                         : 'text-[#F7F8F8] hover:bg-[#141516] border border-transparent'
                     }`}
                   >
-                    <Icon className="w-4 h-4 text-[#D0D6E0]" />
+                    <Icon aria-hidden="true" className="w-4 h-4 text-[#D0D6E0]" />
                     <span>{item.label}</span>
                   </Link>
                 );

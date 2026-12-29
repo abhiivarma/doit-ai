@@ -11,6 +11,9 @@ test.describe('Glassmorphic 5-Step Setup Wizard & Chapter Selector', () => {
     await page.goto('/');
     await page.waitForLoadState('networkidle');
 
+    // Expand collapsible Setup Wizard on /
+    await page.getByTestId('toggle-wizard-btn').click();
+
     // Step 1: Which class are you studying?
     await expect(page.getByRole('heading', { name: /Which class are you studying\?/i })).toBeVisible();
     await page.getByRole('button', { name: 'Class 10 Board' }).click();
@@ -82,6 +85,9 @@ test.describe('Glassmorphic 5-Step Setup Wizard & Chapter Selector', () => {
 
     await page.goto('/');
     await page.waitForLoadState('networkidle');
+
+    // Expand collapsible Setup Wizard on /
+    await page.getByTestId('toggle-wizard-btn').click();
 
     // Step 1 -> Step 2 -> Step 3
     await page.getByRole('button', { name: 'B.Tech / Undergraduate' }).click();

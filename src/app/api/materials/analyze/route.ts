@@ -154,14 +154,18 @@ export async function POST(req: Request) {
           typeof structured?.classExplanation === 'string' && structured.classExplanation.trim().length > 12
             ? cleanPaperArtifacts(structured.classExplanation)
             : '';
+        const rawSummary =
+          typeof structured?.summary === 'string' && structured.summary.trim()
+            ? cleanPaperArtifacts(structured.summary)
+            : '';
         const classExplanation =
           rawClassExplanation.length > 12
             ? rawClassExplanation
-            : `Today we are covering ${safeTitle}. ${cleanPaperArtifacts(String(structured?.summary || ''))} Let us step through ${finalQuestions[0]?.topic ?? safeTitle} first and check your understanding.`;
+            : `Today we are covering ${safeTitle}. ${rawSummary} Let us step through ${finalQuestions[0]?.topic ?? safeTitle} first and check your understanding.`;
         return apiSuccess(
           {
             mode: 'live_sarvam' as const,
-            summary: cleanPaperArtifacts(String(structured?.summary || `Analyzed ${safeTitle} with Sarvam AI.`)),
+            summary: rawSummary || `Analyzed ${safeTitle} with Sarvam AI.`,
             classExplanation,
             separatedQuestions: finalQuestions,
             tasks:
@@ -211,7 +215,7 @@ export async function POST(req: Request) {
         }));
 
   const languagePrefix =
-    parsed.data.language !== 'en-IN' ? `[${langMeta.nativeLabel} — Practice Demo] ` : '';
+    parsed.data.language !== 'en-IN' ? `[${langMeta.nativeLabel} — Offline] ` : '';
 
   return apiSuccess(
     {

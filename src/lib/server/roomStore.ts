@@ -154,14 +154,17 @@ export function findSharedRoomByCode(code: string): LocalRoomRecord | null {
   if (!cleanCode) return null;
   const store = getGlobalStore();
   const now = Date.now();
+  let newestMatch: LocalRoomRecord | null = null;
   for (const room of Object.values(store.byId)) {
     if (room.inviteCode.trim().toUpperCase() === cleanCode) {
       if (!room.expiresAt || new Date(room.expiresAt).getTime() > now) {
-        return room;
+        if (!newestMatch || (room.createdAt || '').localeCompare(newestMatch.createdAt || '') >= 0) {
+          newestMatch = room;
+        }
       }
     }
   }
-  return null;
+  return newestMatch;
 }
 
 export function joinSharedRoomByCode(code: string, alias: string, memberId?: string): LocalRoomRecord | null {

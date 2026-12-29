@@ -477,7 +477,7 @@ export default function LibraryPage() {
       const isPracticeFallback = trJson.data.mode === 'practice_demo';
       if (isPracticeFallback) {
         pushToast({
-          title: 'Practice Demo translation preview',
+          title: 'Offline Translation',
           description: 'Live Sarvam Mayura translation requires a live Sarvam API key; keeping original English audio.',
           variant: 'info',
         });
@@ -812,7 +812,7 @@ export default function LibraryPage() {
                         <div className="flex flex-wrap items-center justify-between gap-2 text-[#9AA5F6]">
                           <span className="font-semibold">
                             {translatedBrief.mode === 'practice_demo'
-                              ? `Practice Demo Preview • ${translatedBrief.languageLabel}`
+                              ? `Offline Preview • ${translatedBrief.languageLabel}`
                               : `Sarvam Mayura v1 • ${translatedBrief.languageLabel}`}
                           </span>
                           {translatedBrief.detectedSourceLanguage && (

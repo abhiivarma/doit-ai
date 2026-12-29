@@ -51,7 +51,7 @@ function CommandPaletteModal({
       router.push(href);
     };
     const switchEnv = (env: StudyEnvironmentId) => {
-      void setStudyEnvironment(env);
+      setStudyEnvironment(env).catch(() => undefined);
       setCommandOpen(false);
     };
 
@@ -263,7 +263,7 @@ function CommandPaletteModal({
         setActiveIndex((i) => (filtered.length > 0 ? (i - 1 + filtered.length) % filtered.length : 0));
       } else if (
         e.key === 'Enter' &&
-        document.activeElement !== closeBtnRef.current &&
+        document.activeElement === inputRef.current &&
         filtered[safeActiveIndex]
       ) {
         e.preventDefault();
@@ -336,6 +336,8 @@ function CommandPaletteModal({
                 aria-selected={idx === safeActiveIndex}
                 type="button"
                 onClick={item.run}
+                onMouseEnter={() => setActiveIndex(idx)}
+                onFocus={() => setActiveIndex(idx)}
                 className={`w-full flex items-center justify-between gap-3 px-3 py-2.5 rounded-[8px] text-left text-sm transition ${
                   idx === safeActiveIndex
                     ? 'bg-[#18191B] text-[#F7F8F8] border border-[#23252A]'

@@ -12,6 +12,7 @@ export interface RtcSignalInput {
   alias?: string;
   hasVideo?: boolean;
   hasAudio?: boolean;
+  isScreenSharing?: boolean;
   targetKind?: 'video' | 'audio' | 'both';
   sdp?: unknown;
   candidate?: unknown;

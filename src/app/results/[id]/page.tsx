@@ -67,7 +67,10 @@ export default function ResultsPage() {
         if (active) setLoadingAttempt(false);
       }
     }
-    load();
+    queueMicrotask(() => {
+      if (active) setLoadingAttempt(true);
+      void load();
+    });
     return () => {
       active = false;
     };

@@ -76,7 +76,7 @@ export async function POST(req: Request) {
   if (!snap.aiEnabled || !snap.hasKey) {
     return apiFailure(
       'NO_CREDITS',
-      'Live Sarvam speech recognition requires AI_ENABLED=true and a server SARVAM_API_KEY. Use the editable transcript box or browser mic in Practice Demo.',
+      'Live Sarvam speech recognition is unavailable in Offline mode. Please use the editable transcript box or browser mic.',
       requestId,
       503,
       false

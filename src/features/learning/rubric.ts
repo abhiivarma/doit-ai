@@ -107,7 +107,7 @@ export function normalizeRecallEvaluation(params: {
 }
 
 /**
- * Deterministic local Practice Demo evaluator supporting MCQ, Half-Life multi-turn viva,
+ * Deterministic local offline evaluator supporting MCQ, Half-Life multi-turn viva,
  * Chemistry derivation/units/ligands, and Python code prediction.
  */
 export function evaluatePracticeDemoAnswer(params: {

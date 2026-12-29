@@ -73,7 +73,6 @@ async function runSingleChatAttempt(params: {
     throw new Error(`BUDGET_${reservation.reason}`);
   }
 
-  const apiKey = getSarvamApiKey();
   const model = process.env.SARVAM_CHAT_MODEL?.trim() || 'sarvam-105b';
   let settled = false;
   const settleRelease = () => {
@@ -90,6 +89,7 @@ async function runSingleChatAttempt(params: {
   };
 
   try {
+    const apiKey = getSarvamApiKey();
     const res = await fetchSarvamWithRetry(
       `${SARVAM_BASE}/v2/chat/completions`,
       {
@@ -220,7 +220,6 @@ export async function callSarvamStt(params: {
     throw new Error(`BUDGET_${reservation.reason}`);
   }
 
-  const apiKey = getSarvamApiKey();
   const model = process.env.SARVAM_STT_MODEL?.trim() || 'saaras:v4';
   let settled = false;
   const settleRelease = () => {
@@ -231,6 +230,7 @@ export async function callSarvamStt(params: {
   };
 
   try {
+    const apiKey = getSarvamApiKey();
     const res = await fetchSarvamWithRetry(
       `${SARVAM_BASE}/speech-to-text`,
       () => {
@@ -339,7 +339,6 @@ export async function callSarvamTts(params: {
     throw new Error(`BUDGET_${reservation.reason}`);
   }
 
-  const apiKey = getSarvamApiKey();
   const configuredModel = process.env.SARVAM_TTS_MODEL?.trim() || 'bulbul:v3';
   const langMeta = getStudyLanguageMeta(params.languageCode);
   const defaultSpeaker =
@@ -361,31 +360,6 @@ export async function callSarvamTts(params: {
       ? langMeta.defaultSpeaker
       : requestedSpeaker;
 
-  const attemptTts = async (ttsModel: string, ttsSpeaker: string) => {
-    return fetchSarvamWithRetry(
-      `${SARVAM_BASE}/text-to-speech`,
-      {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          'api-subscription-key': apiKey,
-        },
-        body: JSON.stringify({
-          text: cleanText.slice(0, 2400),
-          language_code: params.languageCode,
-          model: ttsModel,
-          speaker: ttsSpeaker,
-          pace: params.pace ?? 0.95,
-          temperature: 0.55,
-          speech_sample_rate: 24000,
-          enable_preprocessing: true,
-        }),
-      },
-      2,
-      12_000
-    );
-  };
-
   let settled = false;
   const settleRelease = () => {
     if (!settled) {
@@ -395,6 +369,31 @@ export async function callSarvamTts(params: {
   };
 
   try {
+    const apiKey = getSarvamApiKey();
+    const attemptTts = async (ttsModel: string, ttsSpeaker: string) => {
+      return fetchSarvamWithRetry(
+        `${SARVAM_BASE}/text-to-speech`,
+        {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'api-subscription-key': apiKey,
+          },
+          body: JSON.stringify({
+            text: cleanText.slice(0, 2400),
+            language_code: params.languageCode,
+            model: ttsModel,
+            speaker: ttsSpeaker,
+            pace: params.pace ?? 0.95,
+            temperature: 0.55,
+            speech_sample_rate: 24000,
+            enable_preprocessing: true,
+          }),
+        },
+        2,
+        12_000
+      );
+    };
     let res = await attemptTts(resolvedModel, resolvedSpeaker);
     if (!res.ok && (res.status === 400 || res.status === 404 || res.status === 422)) {
       // Automatic fallback to verified flagship Bulbul v3 voices
@@ -445,7 +444,6 @@ export async function callSarvamTransliterate(params: {
     throw new Error(`BUDGET_${reservation.reason}`);
   }
 
-  const apiKey = getSarvamApiKey();
   let settled = false;
   const settleRelease = () => {
     if (!settled) {
@@ -455,6 +453,7 @@ export async function callSarvamTransliterate(params: {
   };
 
   try {
+    const apiKey = getSarvamApiKey();
     const res = await fetchSarvamWithRetry(
       `${SARVAM_BASE}/transliterate`,
       {
@@ -503,7 +502,6 @@ export async function callSarvamTextLid(params: {
     throw new Error(`BUDGET_${reservation.reason}`);
   }
 
-  const apiKey = getSarvamApiKey();
   let settled = false;
   const settleRelease = () => {
     if (!settled) {
@@ -513,6 +511,7 @@ export async function callSarvamTextLid(params: {
   };
 
   try {
+    const apiKey = getSarvamApiKey();
     const res = await fetchSarvamWithRetry(
       `${SARVAM_BASE}/text-lid`,
       {
@@ -625,7 +624,6 @@ export async function callSarvamTranslate(params: {
     throw new Error(`BUDGET_${reservation.reason}`);
   }
 
-  const apiKey = getSarvamApiKey();
   const chunks = splitTranslateChunks(cleanInput, 950);
   let settled = false;
   const settleRelease = () => {
@@ -636,6 +634,7 @@ export async function callSarvamTranslate(params: {
   };
 
   try {
+    const apiKey = getSarvamApiKey();
     const translatedParts: string[] = [];
     for (const chunk of chunks) {
       const res = await fetchSarvamWithRetry(

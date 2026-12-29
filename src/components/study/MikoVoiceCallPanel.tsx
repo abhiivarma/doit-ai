@@ -70,6 +70,7 @@ export function MikoVoiceCallPanel({
   const onSpokenTurnRef = useRef(onSpokenTurn);
   const onToggleCallRef = useRef(onToggleCall);
   const mikoSpeakingRef = useRef(mikoSpeaking);
+  const wasMikoSpeakingRef = useRef(mikoSpeaking);
   const mutedMicRef = useRef(mutedMic);
   const echoCooldownUntilRef = useRef(0);
   const lastCommittedRef = useRef<{ text: string; at: number }>({ text: '', at: 0 });
@@ -83,9 +84,10 @@ export function MikoVoiceCallPanel({
   }, [onSpokenTurn, onToggleCall, mikoSpeaking, mutedMic]);
 
   useEffect(() => {
-    if (!mikoSpeaking) {
+    if (wasMikoSpeakingRef.current && !mikoSpeaking) {
       echoCooldownUntilRef.current = Date.now() + 1100;
     }
+    wasMikoSpeakingRef.current = mikoSpeaking;
   }, [mikoSpeaking]);
 
   useEffect(() => {

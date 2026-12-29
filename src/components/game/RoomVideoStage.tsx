@@ -50,6 +50,24 @@ function buildIceServers(): RTCIceServer[] {
   return servers;
 }
 
+async function fetchIceServersFromApi(): Promise<RTCIceServer[]> {
+  const fallback = buildIceServers();
+  try {
+    const res = await fetch('/api/rooms/ice', { signal: AbortSignal.timeout(2500) });
+    if (!res.ok) return fallback;
+    const json = (await res.json()) as {
+      ok?: boolean;
+      data?: { iceServers?: RTCIceServer[] };
+    };
+    if (json.ok && Array.isArray(json.data?.iceServers) && json.data.iceServers.length > 0) {
+      return json.data.iceServers;
+    }
+  } catch {
+    // Fall back cleanly to static STUN/TURN list
+  }
+  return fallback;
+}
+
 export const SARVAM_ROOM_VOICES = [
   { id: 'priya', label: 'Priya • Warm EN (v3)' },
   { id: 'simran', label: 'Simran • Tutor (v3)' },
@@ -169,25 +187,39 @@ function RemoteVideoCard({
       vEl.play().catch(() => undefined);
     }
 
-    const videoTracks = stream.getVideoTracks().filter((t) => t.readyState === 'live');
     const checkVideo = () => {
-      const hasLive = videoTracks.some((t) => t.readyState === 'live' && !t.muted);
+      const tracks = stream.getVideoTracks().filter((t) => t.readyState === 'live');
+      const hasLive = tracks.some((t) => t.readyState === 'live' && !t.muted);
       setLiveVideoReady(hasLive);
     };
     checkVideo();
 
-    videoTracks.forEach((t) => {
+    const bindTrack = (t: MediaStreamTrack) => {
       t.addEventListener('unmute', checkVideo);
       t.addEventListener('mute', checkVideo);
       t.addEventListener('ended', checkVideo);
-    });
+    };
+    const unbindTrack = (t: MediaStreamTrack) => {
+      t.removeEventListener('unmute', checkVideo);
+      t.removeEventListener('mute', checkVideo);
+      t.removeEventListener('ended', checkVideo);
+    };
+
+    const videoTracks = stream.getVideoTracks();
+    videoTracks.forEach(bindTrack);
+
+    const onAddTrack = (ev: MediaStreamTrackEvent) => {
+      if (ev.track.kind === 'video') {
+        bindTrack(ev.track);
+        checkVideo();
+        if (vEl) vEl.play().catch(() => undefined);
+      }
+    };
+    stream.addEventListener('addtrack', onAddTrack);
 
     return () => {
-      videoTracks.forEach((t) => {
-        t.removeEventListener('unmute', checkVideo);
-        t.removeEventListener('mute', checkVideo);
-        t.removeEventListener('ended', checkVideo);
-      });
+      stream.removeEventListener('addtrack', onAddTrack);
+      videoTracks.forEach(unbindTrack);
     };
   }, [peer.stream, peer.hasVideo, peer.hasAudio]);
 
@@ -273,8 +305,10 @@ export function RoomVideoStage({
   hostPeerHint = null,
   onPeerOpen,
   onPeerDataReady,
+  onPeerConnected,
   onPeerTimerSync,
   onPeerChatMessage,
+  onPeerRoomState,
   onLeaveRoom,
   onModerationNotice,
   mikoName = 'MIKO',
@@ -294,6 +328,7 @@ export function RoomVideoStage({
   hostPeerHint?: string | null;
   onPeerOpen?: (peerjsId: string) => void;
   onPeerDataReady?: (broadcastFn: (packet: PeerSyncPacket) => void) => void;
+  onPeerConnected?: () => void;
   onPeerTimerSync?: (sync: {
     running: boolean;
     secondsLeft: number;
@@ -301,6 +336,7 @@ export function RoomVideoStage({
     senderAlias: string;
   }) => void;
   onPeerChatMessage?: (message: RoomChatMessage) => void;
+  onPeerRoomState?: (room: import('@/lib/local/db').LocalRoomRecord) => void;
   onLeaveRoom?: () => void;
   onModerationNotice?: (message: string) => void;
   mikoName?: string;
@@ -337,6 +373,10 @@ export function RoomVideoStage({
   const peerMediaCallsRef = useRef<Map<string, MediaConnection>>(new Map());
   const peerDataConnsRef = useRef<Map<string, DataConnection>>(new Map());
   const peerJsToLocalIdRef = useRef<Map<string, string>>(new Map());
+  const senderCacheRef = useRef<WeakMap<RTCPeerConnection, { video?: RTCRtpSender; audio?: RTCRtpSender }>>(
+    new WeakMap()
+  );
+  const iceServersRef = useRef<RTCIceServer[]>(buildIceServers());
   const pcsRef = useRef<Map<string, RTCPeerConnection>>(new Map());
   const remoteMetaRef = useRef<
     Map<string, { alias: string; hasVideo: boolean; hasAudio: boolean; peerjsId?: string; screenSharing?: boolean }>
@@ -360,8 +400,10 @@ export function RoomVideoStage({
   const onUtteranceRef = useRef(onDiscussionUtterance);
   const onModerationNoticeRef = useRef(onModerationNotice);
   const onPeerOpenRef = useRef(onPeerOpen);
+  const onPeerConnectedRef = useRef(onPeerConnected);
   const onPeerTimerSyncRef = useRef(onPeerTimerSync);
   const onPeerChatMessageRef = useRef(onPeerChatMessage);
+  const onPeerRoomStateRef = useRef(onPeerRoomState);
   const echoCooldownUntilRef = useRef<number>(0);
 
   useEffect(() => {
@@ -383,9 +425,11 @@ export function RoomVideoStage({
 
   useEffect(() => {
     onPeerOpenRef.current = onPeerOpen;
+    onPeerConnectedRef.current = onPeerConnected;
     onPeerTimerSyncRef.current = onPeerTimerSync;
     onPeerChatMessageRef.current = onPeerChatMessage;
-  }, [onPeerOpen, onPeerTimerSync, onPeerChatMessage]);
+    onPeerRoomStateRef.current = onPeerRoomState;
+  }, [onPeerOpen, onPeerConnected, onPeerTimerSync, onPeerChatMessage, onPeerRoomState]);
 
   useEffect(() => {
     if (!mikoSpeaking) {
@@ -494,10 +538,14 @@ export function RoomVideoStage({
       for (const call of peerMediaCallsRef.current.values()) {
         const pc = call.peerConnection;
         if (!pc) continue;
-        const sender = pc
-          .getSenders()
-          .find((s) => s.track?.kind === kind) ?? pc.getTransceivers().find((t) => t.receiver.track?.kind === kind)?.sender;
+        const cached = senderCacheRef.current.get(pc) ?? {};
+        const sender =
+          pc.getSenders().find((s) => s.track?.kind === kind) ??
+          pc.getTransceivers().find((t) => t.receiver.track?.kind === kind || t.sender.track?.kind === kind)?.sender ??
+          cached[kind];
         if (sender) {
+          cached[kind] = sender;
+          senderCacheRef.current.set(pc, cached);
           await sender.replaceTrack(nextTrack).catch(() => undefined);
         }
       }
@@ -540,6 +588,13 @@ export function RoomVideoStage({
         });
         if (!call) return;
         peerMediaCallsRef.current.set(remotePeerJsId, call);
+        const pc = call.peerConnection;
+        if (pc) {
+          senderCacheRef.current.set(pc, {
+            video: pc.getSenders().find((s) => s.track?.kind === 'video'),
+            audio: pc.getSenders().find((s) => s.track?.kind === 'audio'),
+          });
+        }
 
         call.on('stream', (remoteStream) => {
           const meta = remoteMetaRef.current.get(resolvedId);
@@ -593,6 +648,7 @@ export function RoomVideoStage({
 
       const handleOpen = () => {
         setPeerDataCount(peerDataConnsRef.current.size);
+        onPeerConnectedRef.current?.();
         try {
           conn.send({
             kind: 'MEDIA_STATE',
@@ -656,6 +712,8 @@ export function RoomVideoStage({
           });
         } else if (pkt.kind === 'CHAT_MSG') {
           onPeerChatMessageRef.current?.(pkt.message);
+        } else if (pkt.kind === 'ROOM_STATE') {
+          onPeerRoomStateRef.current?.(pkt.room);
         } else if (pkt.kind === 'MEDIA_STATE') {
           peerJsToLocalIdRef.current.set(pkt.peerjsId, pkt.peerId);
           remoteMetaRef.current.set(pkt.peerId, {
@@ -847,7 +905,7 @@ export function RoomVideoStage({
       remoteMetaRef.current.set(remoteId, { alias: remoteAlias, hasVideo, hasAudio });
 
       const pc = new RTCPeerConnection({
-        iceServers: buildIceServers(),
+        iceServers: iceServersRef.current,
         iceCandidatePoolSize: 4,
       });
 
@@ -1006,13 +1064,17 @@ export function RoomVideoStage({
 
     async function initPeerJs() {
       try {
-        const { default: PeerCtor } = await import('peerjs');
+        const [iceServers, { default: PeerCtor }] = await Promise.all([
+          fetchIceServersFromApi(),
+          import('peerjs'),
+        ]);
         if (!active) return;
+        iceServersRef.current = iceServers;
 
         // Default free PeerJS Cloud server (0.peerjs.com) — zero API keys
         const peer = new PeerCtor(myPeerJsId, {
           debug: 0,
-          config: { iceServers: buildIceServers() },
+          config: { iceServers },
         });
         peerInstanceRef.current = peer;
 
@@ -1076,6 +1138,13 @@ export function RoomVideoStage({
           try {
             // Two-way simultaneous video/audio stream response
             call.answer(localStreamRef.current ?? undefined);
+            const pc = call.peerConnection;
+            if (pc) {
+              senderCacheRef.current.set(pc, {
+                video: pc.getSenders().find((s) => s.track?.kind === 'video'),
+                audio: pc.getSenders().find((s) => s.track?.kind === 'audio'),
+              });
+            }
           } catch {
             // ignore answer failure
           }
@@ -2188,7 +2257,7 @@ export function RoomVideoStage({
                 {selfAlias.slice(0, 1).toUpperCase()}
               </div>
               <span>{selfAlias} (You)</span>
-              <span className="text-[10px] text-[#62666D]">Click &ldquo;Cam Off&rdquo; or &ldquo;Share Screen&rdquo; to turn video on</span>
+              <span className="text-[10px] text-[#62666D]">Click &ldquo;Turn Live Cam On&rdquo; or &ldquo;Share Screen&rdquo; to turn video on</span>
             </div>
           )}
           <div className="absolute bottom-2 left-2 right-2 flex items-center justify-between gap-2 pointer-events-none">

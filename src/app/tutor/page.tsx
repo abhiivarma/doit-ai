@@ -32,6 +32,21 @@ import { retrieveGroundedChunks } from '@/features/learning/retrieve';
 import { createId } from '@/lib/utils';
 import type { Course, MaterialChunk, StudyLanguage, StudyTask, WhiteboardOp } from '@/lib/contracts/entities';
 
+function formatTutorModeLabel(mode: string): string {
+  switch (mode) {
+    case 'live_sarvam':
+      return 'Live Sarvam AI';
+    case 'live_sarvam_doc_class':
+      return 'Sarvam Document Class';
+    case 'live_voice_check':
+      return 'Voice Check';
+    case 'practice_demo':
+      return 'Offline Mode';
+    default:
+      return mode.replace(/_/g, ' ');
+  }
+}
+
 export default function TutorPage() {
   const { profile, capabilities, pushToast, updateProfile, updatePreferences } = useApp();
   const [courses, setCourses] = useState<Course[]>([]);
@@ -465,7 +480,14 @@ export default function TutorPage() {
           }),
         });
         const ct = res.headers.get('content-type') || '';
-        if (!res.ok || !ct.includes('application/json')) return;
+        if (!res.ok || !ct.includes('application/json')) {
+          pushToast({
+            title: 'Voice call response unavailable',
+            description: `Tutor service returned HTTP ${res.status}.`,
+            variant: 'warning',
+          });
+          return;
+        }
         const json = (await res.json()) as {
           ok: boolean;
           data?: NonNullable<typeof response>;
@@ -730,7 +752,7 @@ export default function TutorPage() {
             <div>
               <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#D0D6E0]">
                 <Sparkles className="w-3.5 h-3.5" />
-                Grounded Voice Explanations + Interactive Discussion + White Whiteboard
+                Grounded Voice Explanations + Interactive Discussion + Interactive Whiteboard
               </span>
               <h1 className="font-heading text-2xl font-bold text-[#F7F8F8] mt-1">
                 MIKO AI Tutor &amp; Teaching Whiteboard
@@ -867,22 +889,28 @@ export default function TutorPage() {
             />
           )}
 
-          <div className="flex flex-col sm:flex-row gap-2">
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              void askTutor();
+            }}
+            className="flex flex-col sm:flex-row gap-2"
+          >
             <input
               value={question}
               onChange={(e) => setQuestion(e.target.value)}
               placeholder="Ask a doubt grounded in your study notes..."
               className="flex-1 rounded-[8px] bg-[#08090A] border border-[#23252A] px-3.5 py-2 text-sm text-[#F7F8F8] placeholder:text-[#8594AA]"
             />
-            <Button variant="mint" onClick={() => askTutor()} disabled={loading}>
+            <Button type="submit" variant="mint" disabled={loading}>
               <Send className="w-4 h-4" />
               {loading ? 'Explaining...' : 'Explain & Speak'}
             </Button>
-            <Button variant="secondary" onClick={() => askTutor('te-IN')} disabled={loading}>
+            <Button type="button" variant="secondary" onClick={() => askTutor('te-IN')} disabled={loading}>
               <Languages className="w-4 h-4" />
               Explain in Telugu
             </Button>
-          </div>
+          </form>
 
           {/* Direct Document Upload with Sarvam Document Reader */}
           <div className="pt-2 border-t border-[#23252A] flex flex-wrap items-center justify-between gap-2 text-xs">
@@ -947,7 +975,9 @@ export default function TutorPage() {
           <div className="rounded-[12px] bg-[#0F1011] border border-[#23252A] p-5 space-y-4">
             <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-[#8A8F98]">
               <div className="flex items-center gap-2">
-                <span className="font-semibold text-[#F7F8F8]">MIKO Explanation ({response.mode})</span>
+                <span className="font-semibold text-[#F7F8F8]">
+                  MIKO Explanation ({formatTutorModeLabel(response.mode)})
+                </span>
                 <button
                   type="button"
                   onClick={() => {
@@ -1059,8 +1089,8 @@ export default function TutorPage() {
                     setTranslatedResult(trJson.data);
                     if (trJson.data.mode === 'practice_demo') {
                       pushToast({
-                        title: 'Practice Demo translation preview',
-                        description: 'Live Sarvam Mayura translation requires a live API key; keeping English audio.',
+                        title: 'Offline Translation',
+                        description: 'Live Sarvam Mayura translation requires an active API key; keeping English audio.',
                         variant: 'info',
                       });
                     } else {
@@ -1096,7 +1126,7 @@ export default function TutorPage() {
                 <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-[#9AA5F6]">
                   <span>
                     {translatedResult.mode === 'practice_demo'
-                      ? `Practice Demo Preview • ${translatedResult.languageLabel}`
+                      ? `Offline Preview • ${translatedResult.languageLabel}`
                       : `Sarvam Mayura v1 • ${translatedResult.languageLabel}`}
                   </span>
                   {translatedResult.detectedSourceLanguage && (

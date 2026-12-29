@@ -51,12 +51,17 @@ function drawFourPointStar(
 
 export function ConfettiCelebration({ active, onComplete }: ConfettiCelebrationProps) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
+  const onCompleteRef = useRef(onComplete);
+
+  useEffect(() => {
+    onCompleteRef.current = onComplete;
+  }, [onComplete]);
 
   useEffect(() => {
     if (!active || typeof window === 'undefined') return;
     const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
     if (reducedMotion) {
-      const t = window.setTimeout(() => onComplete?.(), 3500);
+      const t = window.setTimeout(() => onCompleteRef.current?.(), 3500);
       return () => window.clearTimeout(t);
     }
 
@@ -152,7 +157,7 @@ export function ConfettiCelebration({ active, onComplete }: ConfettiCelebrationP
         rafId = window.requestAnimationFrame(frame);
       } else {
         ctx.clearRect(0, 0, width, height);
-        onComplete?.();
+        onCompleteRef.current?.();
       }
     };
 
@@ -164,7 +169,7 @@ export function ConfettiCelebration({ active, onComplete }: ConfettiCelebrationP
       window.removeEventListener('resize', resize);
       ctx.clearRect(0, 0, width, height);
     };
-  }, [active, onComplete]);
+  }, [active]);
 
   if (!active) return null;
 

@@ -100,7 +100,7 @@ export function InventoryShop({
 
         const canAfford = coins >= item.coinCost;
         const isUnlocking = unlockingKey === item.key;
-        const levelBlocked = Boolean(item.unlockLevel && level < item.unlockLevel && item.coinCost === 0);
+        const levelBlocked = Boolean(item.unlockLevel && level < item.unlockLevel);
         const tierLabel = item.coinCost >= 50 ? 'Epic' : item.coinCost >= 25 ? 'Rare' : 'Core';
 
         return (
@@ -147,7 +147,9 @@ export function InventoryShop({
               ) : levelBlocked ? (
                 <span className="inline-flex items-center gap-1.5 text-xs text-[#8A8F98] py-1">
                   <Lock className="w-3.5 h-3.5" />
-                  Unlocks automatically at Level {item.unlockLevel}
+                  {item.coinCost === 0
+                    ? `Unlocks automatically at Level ${item.unlockLevel}`
+                    : `Requires Level ${item.unlockLevel} • ${item.coinCost} coins`}
                 </span>
               ) : (
                 <Button

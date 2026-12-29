@@ -18,10 +18,10 @@ export function buildStudyHeatmap(params: {
   const anchor = params.now ?? new Date();
   const cells: ActivityDayCell[] = [];
 
-  const focusMap = new Map<string, number>();
+  const focusSecondsMap = new Map<string, number>();
   for (const s of params.sessions) {
     const day = (s.endedAt ?? s.startedAt).slice(0, 10);
-    focusMap.set(day, (focusMap.get(day) ?? 0) + Math.round(s.activeSeconds / 60));
+    focusSecondsMap.set(day, (focusSecondsMap.get(day) ?? 0) + Math.max(0, s.activeSeconds));
   }
 
   const masteryMap = new Map<string, number>();
@@ -39,7 +39,7 @@ export function buildStudyHeatmap(params: {
   for (let i = days - 1; i >= 0; i -= 1) {
     const d = new Date(anchor.getTime() - i * 24 * 60 * 60 * 1000);
     const key = d.toISOString().slice(0, 10);
-    const mins = focusMap.get(key) ?? 0;
+    const mins = Math.round((focusSecondsMap.get(key) ?? 0) / 60);
     const verified = masteryMap.get(key) ?? 0;
     const tasks = taskMap.get(key) ?? 0;
     let intensity: 0 | 1 | 2 | 3 | 4 = 0;
@@ -75,9 +75,10 @@ export function getDailyChallengeProgress(params: {
   completed: boolean;
 }> {
   const today = params.todayDateKey ?? new Date().toISOString().slice(0, 10);
-  const todayFocusMins = params.sessions
+  const todayFocusSeconds = params.sessions
     .filter((s) => (s.endedAt ?? s.startedAt).startsWith(today))
-    .reduce((acc, s) => acc + Math.round(s.activeSeconds / 60), 0);
+    .reduce((acc, s) => acc + Math.max(0, s.activeSeconds), 0);
+  const todayFocusMins = Math.round(todayFocusSeconds / 60);
 
   const todayMasteries = params.rewards.filter(
     (r) => r.createdAt.startsWith(today) && r.rewardKey.endsWith(':mastery')

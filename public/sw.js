@@ -3,7 +3,7 @@
 // - Never cache /api/* responses, RSC flight requests (?_rsc), signed URLs, auth callbacks, or user audio/media.
 // - Never cache personal learner content in shared HTTP caches (stored in Dexie IndexedDB instead).
 
-const CACHE_NAME = 'doit-ai-shell-v6';
+const CACHE_NAME = 'doit-ai-shell-v7';
 const SHELL_PRECACHE = ['/', '/today', '/progress'];
 
 self.addEventListener('install', (event) => {
@@ -68,7 +68,13 @@ self.addEventListener('fetch', (event) => {
         .catch(() =>
           caches
             .match(request)
-            .then((cached) => cached || (url.pathname === '/' ? caches.match('/') : Response.error()))
+            .then(
+              (cached) =>
+                cached ||
+                (url.pathname === '/'
+                  ? caches.match('/').then((home) => home || Response.error())
+                  : Response.error())
+            )
         )
     );
     return;
@@ -80,13 +86,15 @@ self.addEventListener('fetch', (event) => {
       caches.match(request).then(
         (cached) =>
           cached ||
-          fetch(request).then((response) => {
-            if (response.ok && response.type === 'basic') {
-              const copy = response.clone();
-              caches.open(CACHE_NAME).then((cache) => cache.put(request, copy)).catch(() => undefined);
-            }
-            return response;
-          })
+          fetch(request)
+            .then((response) => {
+              if (response.ok && response.type === 'basic') {
+                const copy = response.clone();
+                caches.open(CACHE_NAME).then((cache) => cache.put(request, copy)).catch(() => undefined);
+              }
+              return response;
+            })
+            .catch(() => Response.error())
       )
     );
     return;

@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState } from 'react';
 import { ImagePlus, Check, X, ScanText, Loader2 } from 'lucide-react';
+import { toSarvamTtsLanguage } from '@/lib/i18n/languages';
 import { Button } from '@/components/ui/Button';
 
 const MAX_PHOTO_BYTES = 12 * 1024 * 1024;
@@ -122,7 +123,7 @@ export function AnswerPhotoCrop({
       const fd = new FormData();
       fd.append('file', new File([croppedBlob], 'handwritten-crop.png', { type: 'image/png' }));
       fd.append('confirmCloudOcr', 'true');
-      fd.append('language', language);
+      fd.append('language', toSarvamTtsLanguage(language));
       const res = await fetch('/api/materials/extract', { method: 'POST', body: fd });
       const contentType = res.headers.get('content-type') || '';
       if (!res.ok || !contentType.includes('application/json')) {
@@ -232,7 +233,7 @@ export function AnswerPhotoCrop({
                 {scanningOcr ? 'Reading Crop...' : 'Extract Text (Cloud OCR)'}
               </Button>
             )}
-            <Button size="sm" variant="mint" onClick={handleConfirm}>
+            <Button size="sm" variant="mint" disabled={scanningOcr} onClick={handleConfirm}>
               <Check className="w-3.5 h-3.5" />
               Confirm &amp; Attach to Answer
             </Button>

@@ -193,6 +193,6 @@ export async function extractTranscriptFromMediaFile(
     ok: false,
     text: '',
     sourceKind: 'fallback',
-    note: 'Video uploaded! Automated cloud transcription requires Live Sarvam mode or clear spoken/visible text.',
+    note: `${file.type.startsWith('audio/') ? 'Audio' : 'Video'} uploaded! Automated cloud transcription requires Live Sarvam mode or clear spoken/visible text.`,
   };
 }

@@ -197,7 +197,7 @@ export function VoiceRecorder({
             setNote('Captured via browser speech!');
           } else {
             updateState('idle');
-            setNote('Practice Demo mode — type your response or set SARVAM_API_KEY for Sarvam Saaras STT.');
+            setNote('Offline mode — type your response or configure SARVAM_API_KEY for Sarvam Saaras STT.');
           }
           return;
         }
@@ -236,6 +236,18 @@ export function VoiceRecorder({
           fd.append('language', language);
           const res = await fetch('/api/speech/stt', { method: 'POST', body: fd });
           if (unmountedRef.current) return;
+          const ct = res.headers.get('content-type') || '';
+          if (!res.ok || !ct.includes('application/json')) {
+            if (fallbackText) {
+              onTranscriptRef.current(fallbackText);
+              updateState('idle');
+              setNote('Transcribed via browser mic fallback.');
+            } else {
+              updateState('idle');
+              setNote(`Speech service returned HTTP ${res.status} — try again or type below.`);
+            }
+            return;
+          }
           const json = (await res.json()) as {
             ok: boolean;
             data?: { transcript: string; romanizedTranscript?: string };

@@ -404,7 +404,7 @@ export async function POST(req: Request) {
         }
 
         if (pages.length > 0) {
-          const actualPages = Math.max(1, statusJson.usage?.pages_processed ?? pages.length);
+          const actualPages = Math.max(1, Number(statusJson.usage?.pages_processed) || pages.length);
           budgetGuard.reconcile(
             requestId,
             budgetGuard.estimateUpperBoundInr('doc_ai', { pages: actualPages })

@@ -13,7 +13,7 @@ export async function GET() {
     {
       aiEnabled: snap.aiEnabled,
       liveSarvamReady: snap.aiEnabled && snap.hasKey && snap.remainingInr > 0.01,
-      cloudOcrEnabled: process.env.ENABLE_CLOUD_OCR === 'true' && snap.aiEnabled && snap.hasKey,
+      cloudOcrEnabled: process.env.ENABLE_CLOUD_OCR === 'true' && snap.aiEnabled && snap.hasKey && snap.remainingInr > 0.01,
       roomsEnabled: process.env.ENABLE_ROOMS === 'true',
       supabaseConfigured: isSupabaseServerConfigured(),
       mode: snap.aiEnabled && snap.hasKey && snap.remainingInr > 0.01 ? 'live_sarvam' : 'practice_demo',

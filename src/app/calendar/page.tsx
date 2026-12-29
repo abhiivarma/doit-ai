@@ -74,10 +74,10 @@ export default function CalendarPage() {
         const primary = resolveActiveCourse(c);
         if (primary) {
           setSelectedCourseId(primary.id);
-          if (primary.deadline?.includes('T')) {
+          if (primary.deadline) {
             const parsedDate = primary.deadline.slice(0, 10);
             setExamDate(/^\d{4}-\d{2}-\d{2}$/.test(parsedDate) ? parsedDate : defaultExam);
-            setExamTime(primary.deadline.slice(11, 16) || '09:00');
+            setExamTime(primary.deadline.includes('T') ? primary.deadline.slice(11, 16) || '09:00' : '09:00');
           } else {
             setExamDate(defaultExam);
           }
@@ -113,12 +113,12 @@ export default function CalendarPage() {
     setSavedActiveCourseId(nextId);
     setDayDrafts({});
     const nextCourse = courses.find((c) => c.id === nextId);
-    if (nextCourse?.deadline?.includes('T')) {
+    if (nextCourse?.deadline) {
       const parsedDate = nextCourse.deadline.slice(0, 10);
       if (/^\d{4}-\d{2}-\d{2}$/.test(parsedDate)) {
         setExamDate(parsedDate);
       }
-      setExamTime(nextCourse.deadline.slice(11, 16) || '09:00');
+      setExamTime(nextCourse.deadline.includes('T') ? nextCourse.deadline.slice(11, 16) || '09:00' : '09:00');
     } else {
       setExamDate(formatLocalDateIso(new Date(Date.now() + 6 * 86_400_000)));
       setExamTime('09:00');
@@ -169,7 +169,11 @@ export default function CalendarPage() {
     setExamDate(nextDate);
     setExamTime(nextTime);
     if (!course || !/^\d{4}-\d{2}-\d{2}$/.test(nextDate)) return;
-    const safeTime = /^\d{1,2}:\d{2}$/.test(nextTime) ? nextTime : '09:00';
+    let safeTime = '09:00';
+    if (/^\d{1,2}:\d{2}$/.test(nextTime)) {
+      const [h, m] = nextTime.split(':');
+      safeTime = `${h.padStart(2, '0')}:${m}`;
+    }
     const nextDeadline = `${nextDate}T${safeTime}:00`;
     const updatedAt = new Date().toISOString();
     try {
@@ -218,6 +222,7 @@ export default function CalendarPage() {
       examDate: safeExamDate,
       examTime,
       dailyStudyMinutes: weeklyAverageMinutes,
+      weekdayAvailability: course?.availability,
       preferredStartTime: dailyStartTime,
       startDate: todayIso,
       tasks: list.map((t) => ({
@@ -410,7 +415,7 @@ export default function CalendarPage() {
                     type="number"
                     min={10}
                     max={600}
-                    value={dayDrafts[d.key] ?? String(course.availability[d.key])}
+                    value={dayDrafts[d.key] ?? String(course.availability?.[d.key] ?? 60)}
                     onChange={(e) => updateDayMinutes(d.key, e.target.value)}
                     onBlur={() => commitDayMinutesBlur(d.key)}
                     className="w-full rounded-[6px] bg-[#08090A] border border-[#23252A] px-2 py-1.5 font-timer text-sm text-[#F7F8F8]"

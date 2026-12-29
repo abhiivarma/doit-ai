@@ -12,7 +12,7 @@ export const CHEMISTRY_COURSE_ID = 'course-ap-chem-demo';
 export const CHEMISTRY_COURSE_TEMPLATE: Omit<Course, 'ownerId' | 'createdAt' | 'updatedAt'> = {
   id: CHEMISTRY_COURSE_ID,
   title: 'AP Intermediate Chemistry practice',
-  goal: 'Master Chemical Kinetics & Coordination Compounds with verified recall (Practice Demo)',
+  goal: 'Master Chemical Kinetics & Coordination Compounds with verified recall',
   category: 'exam',
   deadline: null,
   availability: {

@@ -92,7 +92,7 @@ export default function CoursesIndexPage() {
     try {
       await seedPythonTemplate();
       await load();
-      pushToast({ title: 'Python Skill Sample ready', variant: 'success' });
+      pushToast({ title: 'Python Starter Course ready', variant: 'success' });
     } catch (err) {
       pushToast({
         title: 'Could not add Python template',
@@ -463,7 +463,7 @@ export default function CoursesIndexPage() {
           <div className="flex flex-wrap gap-2">
             <Button variant="secondary" onClick={addPythonCourse}>
               <Plus className="w-4 h-4" />
-              Add Python Skill Sample
+              Add Python Starter Course
             </Button>
             <Link href="/onboarding">
               <Button variant="secondary">
@@ -613,7 +613,7 @@ export default function CoursesIndexPage() {
                     </span>
                     {course.isDemoFixture && (
                       <span className="text-[11px] px-2 py-0.5 rounded-full bg-[#141516] border border-[#23252A] text-[#8A8F98]">
-                        Editable Demo
+                        Starter Course
                       </span>
                     )}
                   </div>

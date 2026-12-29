@@ -81,8 +81,13 @@ export function useWakeWordListener({
         }
         recognitionRef.current = null;
       }
-      queueMicrotask(() => setStatus('off'));
-      return;
+      let inactiveCleaned = false;
+      queueMicrotask(() => {
+        if (!inactiveCleaned) setStatus('off');
+      });
+      return () => {
+        inactiveCleaned = true;
+      };
     }
 
     const SpeechCtor =
@@ -146,7 +151,8 @@ export function useWakeWordListener({
             setLastHeard(transcript);
 
             // Automated Hands-Free mode: respond naturally to any spoken utterance after brief pause or final
-            if (directListenRef.current && now >= cooldownUntilRef.current) {
+            if (directListenRef.current) {
+              if (now < cooldownUntilRef.current) continue;
               pendingDirectText = transcript;
               if (silenceTimer) clearTimeout(silenceTimer);
               if (res.isFinal) {

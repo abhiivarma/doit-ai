@@ -53,6 +53,7 @@ export function Whiteboard({
 }) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const historyRef = useRef<ImageData[]>([]);
+  const lastPointRef = useRef<{ x: number; y: number } | null>(null);
   const [tool, setTool] = useState<'pen' | 'highlighter' | 'eraser'>('pen');
   const [penColor, setPenColor] = useState('#0F172A');
   const [strokeSize, setStrokeSize] = useState<number>(3);
@@ -107,8 +108,10 @@ export function Whiteboard({
     pushSnapshot();
     const x = ((e.clientX - rect.left) / rect.width) * canvas.width;
     const y = ((e.clientY - rect.top) / rect.height) * canvas.height;
-    ctx.beginPath();
-    ctx.moveTo(x, y);
+    lastPointRef.current = { x, y };
+    if (tool === 'eraser') {
+      ctx.clearRect(x - 14, y - 14, 28, 28);
+    }
     setDrawing(true);
   };
 
@@ -121,6 +124,7 @@ export function Whiteboard({
     if (!rect.width || !rect.height) return;
     const x = ((e.clientX - rect.left) / rect.width) * canvas.width;
     const y = ((e.clientY - rect.top) / rect.height) * canvas.height;
+    const prev = lastPointRef.current ?? { x, y };
 
     if (tool === 'eraser') {
       ctx.clearRect(x - 14, y - 14, 28, 28);
@@ -131,6 +135,8 @@ export function Whiteboard({
       ctx.lineWidth = 14;
       ctx.lineCap = 'round';
       ctx.lineJoin = 'round';
+      ctx.beginPath();
+      ctx.moveTo(prev.x, prev.y);
       ctx.lineTo(x, y);
       ctx.stroke();
       ctx.restore();
@@ -139,12 +145,16 @@ export function Whiteboard({
       ctx.lineWidth = strokeSize;
       ctx.lineCap = 'round';
       ctx.lineJoin = 'round';
+      ctx.beginPath();
+      ctx.moveTo(prev.x, prev.y);
       ctx.lineTo(x, y);
       ctx.stroke();
     }
+    lastPointRef.current = { x, y };
   };
 
   const endDraw = () => {
+    lastPointRef.current = null;
     setDrawing(false);
   };
 

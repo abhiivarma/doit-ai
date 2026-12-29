@@ -67,8 +67,8 @@ export default function ChallengesPage() {
         }
         const [c, r, s, t, ch] = await Promise.all([
           db.courses.toArray(),
-          db.rewardLedger.toArray(),
-          db.sessions.toArray(),
+          db.rewardLedger.where('ownerId').equals(ownerId).toArray(),
+          db.sessions.where('ownerId').equals(ownerId).toArray(),
           db.tasks.orderBy('orderIndex').toArray(),
           db.chunks.toArray(),
         ]);
@@ -172,6 +172,7 @@ export default function ChallengesPage() {
 
   const safeIdx = cardIdx % cards.length;
   const currentCard = cards[safeIdx];
+  const recalledInDeckCount = cards.filter((c) => masteredIds.has(c.id)).length;
   const scopedTasksForCourse = activeCourse
     ? allTasks.filter((t) => t.courseId === activeCourse.id)
     : allTasks;
@@ -188,14 +189,14 @@ export default function ChallengesPage() {
       priorBossTasks.some((t) => t.status !== 'completed')
   );
 
+  const ownerId = profile?.id || GUEST_OWNER_ID;
+  const effectiveDateKey = todayDateKey || '1970-01-01';
   const challenges = getDailyChallengeProgress({
     profile,
     rewards,
     sessions,
-    todayDateKey: todayDateKey || undefined,
+    todayDateKey: effectiveDateKey,
   });
-  const ownerId = profile?.id || GUEST_OWNER_ID;
-  const effectiveDateKey = todayDateKey || new Date().toISOString().slice(0, 10);
   const claimedKeySet = useMemo(() => new Set(rewards.map((r) => r.rewardKey)), [rewards]);
   const hasUnclaimedCompleted = challenges.some(
     (c) => c.completed && !claimedKeySet.has(buildRewardKey(ownerId, c.id, 'challenge', effectiveDateKey))
@@ -206,7 +207,7 @@ export default function ChallengesPage() {
     setClaimingCoins(true);
     try {
       const res = await claimCompletedDailyChallenges(ownerId, effectiveDateKey);
-      const updatedRewards = await db.rewardLedger.toArray();
+      const updatedRewards = await db.rewardLedger.where('ownerId').equals(ownerId).toArray();
       setRewards(updatedRewards);
       await refreshProfile();
       if (res.coinsAwarded > 0) {
@@ -216,6 +217,12 @@ export default function ChallengesPage() {
           variant: 'xp',
         });
       }
+    } catch (err) {
+      pushToast({
+        title: 'Could not claim quest coins',
+        description: err instanceof Error ? err.message : 'Claim failed.',
+        variant: 'warning',
+      });
     } finally {
       setClaimingCoins(false);
     }
@@ -273,7 +280,7 @@ export default function ChallengesPage() {
               </select>
             )}
             <span className="text-xs px-3 py-1 rounded-full bg-[#141516] border border-[#23252A] text-[#27A644] font-timer">
-              {masteredIds.size}/{cards.length} recalled this round
+              {recalledInDeckCount}/{cards.length} recalled this round
             </span>
           </div>
         </header>
@@ -415,7 +422,9 @@ export default function ChallengesPage() {
               </Link>
             ) : (
               <Link href={`/recall/${bossTask.id}`}>
-                <Button variant="gold">Enter Boss Recall</Button>
+                <Button variant="gold">
+                  {bossTask.status === 'completed' ? 'Review Boss Recall' : 'Enter Boss Recall'}
+                </Button>
               </Link>
             )}
           </section>

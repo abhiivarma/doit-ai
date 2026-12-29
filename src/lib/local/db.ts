@@ -206,7 +206,19 @@ export async function ensureGuestProfile(): Promise<LearnerProfile> {
 export async function seedChemistryDemo(): Promise<void> {
   await ensureGuestProfile();
   const existingCourse = await db.courses.get(CHEMISTRY_COURSE_ID);
-  if (existingCourse) return;
+  if (existingCourse) {
+    if (
+      /\b(?:practice\s+)?demo\b/i.test(existingCourse.goal) ||
+      /\b(?:practice\s+)?demo\b/i.test(existingCourse.title)
+    ) {
+      await db.courses.update(CHEMISTRY_COURSE_ID, {
+        title: CHEMISTRY_COURSE_TEMPLATE.title,
+        goal: CHEMISTRY_COURSE_TEMPLATE.goal,
+        updatedAt: new Date().toISOString(),
+      });
+    }
+    return;
+  }
 
   const now = new Date().toISOString();
   await db.transaction(
@@ -238,7 +250,19 @@ export async function seedChemistryDemo(): Promise<void> {
 export async function seedPythonTemplate(): Promise<void> {
   await ensureGuestProfile();
   const existingCourse = await db.courses.get(PYTHON_COURSE_ID);
-  if (existingCourse) return;
+  if (existingCourse) {
+    if (
+      /\b(?:practice\s+)?demo\b/i.test(existingCourse.goal) ||
+      /\b(?:practice\s+)?demo\b/i.test(existingCourse.title)
+    ) {
+      await db.courses.update(PYTHON_COURSE_ID, {
+        title: PYTHON_COURSE_TEMPLATE.title,
+        goal: PYTHON_COURSE_TEMPLATE.goal,
+        updatedAt: new Date().toISOString(),
+      });
+    }
+    return;
+  }
 
   const now = new Date().toISOString();
   await db.transaction(

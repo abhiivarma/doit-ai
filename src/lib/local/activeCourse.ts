@@ -23,8 +23,8 @@ export function setSavedActiveCourseId(courseId: string): void {
 /**
  * Resolves the user's currently active course cleanly:
  * 1) Explicit saved selection (`doit-ai:active-course`) if still present in IndexedDB
- * 2) Most recently created custom (non-demo) uploaded/planned course
- * 3) First available course fallback
+ * 2) Most recently created custom (user-uploaded/planned) course
+ * 3) First available starter course fallback (sorted deterministically)
  */
 export function resolveActiveCourse(courses: Course[]): Course | null {
   if (courses.length === 0) return null;
@@ -36,5 +36,7 @@ export function resolveActiveCourse(courses: Course[]): Course | null {
   const latestCustom = courses
     .filter((c) => !c.isDemoFixture)
     .sort((a, b) => b.createdAt.localeCompare(a.createdAt))[0];
-  return latestCustom ?? courses[0] ?? null;
+  if (latestCustom) return latestCustom;
+  const sortedFallback = [...courses].sort((a, b) => a.id.localeCompare(b.id));
+  return sortedFallback[0] ?? null;
 }

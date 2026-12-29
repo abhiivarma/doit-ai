@@ -41,7 +41,7 @@ export async function POST(req: Request) {
 
   const snap = budgetGuard.getSnapshot();
   if (!snap.aiEnabled || !snap.hasKey) {
-    return apiFailure('NO_CREDITS', 'Live Sarvam TTS not enabled (Practice Demo mode).', requestId, 503, false);
+    return apiFailure('NO_CREDITS', 'Live Sarvam TTS is not enabled in Offline mode.', requestId, 503, false);
   }
 
   const targetLang = toSarvamTtsLanguage(language);

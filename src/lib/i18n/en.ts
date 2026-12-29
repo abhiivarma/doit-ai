@@ -4,10 +4,10 @@ export const EN_STRINGS = {
   welcomeHeading: 'What will you finish today?',
   welcomeSubhead:
     'Turn an overwhelming syllabus into one clear study block, stay present with MIKO, and prove what you actually learned.',
-  ctaTryChemistry: 'Try Chemistry',
+  ctaTryChemistry: 'Start Chemistry',
   ctaCreatePlan: 'Create my plan',
   ctaResume: 'Resume session',
-  modePractice: 'Practice demo',
+  modePractice: 'Offline Local',
   modeLive: 'Live Sarvam',
   startStudying: 'Start Studying',
   finishTopic: 'Finish Topic',

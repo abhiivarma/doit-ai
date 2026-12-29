@@ -17,7 +17,7 @@ export function OfflineBanner() {
         <WifiOff aria-hidden="true" className="w-3.5 h-3.5 shrink-0" />
         {!online ? (
           <span>
-            Offline mode active — timer, local notes, Practice Demo recall, and IndexedDB progress keep working safely.
+            Offline mode active — timer, local notes, Local Mode recall, and IndexedDB progress keep working safely.
           </span>
         ) : (
           <span>

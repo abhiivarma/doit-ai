@@ -7,7 +7,11 @@ function getFocusableElements(container: HTMLElement): HTMLElement[] {
   const nodes = container.querySelectorAll<HTMLElement>(
     'a[href], button:not([disabled]), textarea:not([disabled]), input:not([disabled]), select:not([disabled]), [tabindex]:not([tabindex="-1"])'
   );
-  return Array.from(nodes).filter((el) => el.offsetParent !== null || el === document.activeElement);
+  return Array.from(nodes).filter((el) => {
+    if (el.closest('[hidden]')) return false;
+    const style = window.getComputedStyle(el);
+    return style.display !== 'none' && style.visibility !== 'hidden';
+  });
 }
 
 function DialogContent({
@@ -26,6 +30,11 @@ function DialogContent({
   const titleId = useId();
   const descId = useId();
   const panelRef = useRef<HTMLDivElement>(null);
+  const onCloseRef = useRef(onClose);
+
+  useEffect(() => {
+    onCloseRef.current = onClose;
+  }, [onClose]);
 
   useEffect(() => {
     const previousFocus = document.activeElement as HTMLElement | null;
@@ -38,7 +47,7 @@ function DialogContent({
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
         e.preventDefault();
-        onClose();
+        onCloseRef.current();
         return;
       }
       if (e.key === 'Tab' && panel) {
@@ -68,7 +77,7 @@ function DialogContent({
         previousFocus.focus();
       }
     };
-  }, [onClose]);
+  }, []);
 
   return (
     <div

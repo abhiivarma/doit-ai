@@ -6,11 +6,13 @@ import { Lock, Map, Swords } from 'lucide-react';
 import { AppShell } from '@/components/ui/AppShell';
 import { Button } from '@/components/ui/Button';
 import { ChapterRoadmap } from '@/components/game/ChapterRoadmap';
+import { useApp } from '@/components/providers/AppProvider';
 import { resolveActiveCourse, setSavedActiveCourseId } from '@/lib/local/activeCourse';
 import { db, seedChemistryDemo } from '@/lib/local/db';
 import type { Course, StudyTask } from '@/lib/contracts/entities';
 
 export default function RoadmapPage() {
+  const { pushToast } = useApp();
   const [courses, setCourses] = useState<Course[]>([]);
   const [tasks, setTasks] = useState<StudyTask[]>([]);
   const [selectedCourseId, setSelectedCourseId] = useState<string>('');
@@ -27,6 +29,13 @@ export default function RoadmapPage() {
         setTasks(t);
         const preferred = resolveActiveCourse(c);
         if (preferred) setSelectedCourseId(preferred.id);
+      } catch (err) {
+        if (!active) return;
+        pushToast({
+          title: 'Could not load chapter roadmap',
+          description: err instanceof Error ? err.message : 'Local database read failed.',
+          variant: 'warning',
+        });
       } finally {
         if (active) setLoaded(true);
       }
@@ -35,7 +44,7 @@ export default function RoadmapPage() {
     return () => {
       active = false;
     };
-  }, []);
+  }, [pushToast]);
 
   const activeCourse = courses.find((c) => c.id === selectedCourseId) ?? resolveActiveCourse(courses);
   const visibleTasks = activeCourse

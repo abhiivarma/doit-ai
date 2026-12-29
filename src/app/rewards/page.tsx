@@ -52,11 +52,14 @@ export default function RewardsPage() {
 
   useEffect(() => {
     let active = true;
-    Promise.all([
-      db.inventory.where('ownerId').equals(ownerId).toArray(),
-      db.rewardLedger.where('ownerId').equals(ownerId).toArray(),
-      db.attempts.where('ownerId').equals(ownerId).toArray(),
-    ])
+    ensureGuestProfile()
+      .then(() =>
+        Promise.all([
+          db.inventory.where('ownerId').equals(ownerId).toArray(),
+          db.rewardLedger.where('ownerId').equals(ownerId).toArray(),
+          db.attempts.where('ownerId').equals(ownerId).toArray(),
+        ])
+      )
       .then(([items, ledger, attempts]) => {
         if (!active) return;
         setOwnedKeys(new Set(items.map((i) => i.itemKey)));
@@ -68,11 +71,18 @@ export default function RewardsPage() {
         ).length;
         setVerifiedMasteryCount(Math.max(masteryFromLedger, verifiedAttempts));
       })
-      .catch(() => undefined);
+      .catch((err) => {
+        if (!active) return;
+        pushToast({
+          title: 'Could not load armory inventory',
+          description: err instanceof Error ? err.message : 'IndexedDB read failed.',
+          variant: 'warning',
+        });
+      });
     return () => {
       active = false;
     };
-  }, [ownerId]);
+  }, [ownerId, pushToast]);
 
   const xp = profile?.totalXp ?? 0;
   const coins = profile?.coins ?? 0;
@@ -246,7 +256,7 @@ export default function RewardsPage() {
             </div>
 
             <h1 className="font-heading text-2xl font-semibold text-[#F7F8F8]">
-              {profile?.preferences.mikoName ?? 'MIKO'} Armory &amp; Progression
+              {profile?.preferences.mikoName || 'MIKO'} Armory &amp; Progression
             </h1>
             <p className="text-xs text-[#8A8F98] max-w-xl">
               Preview visors, accessories, and rooms directly on your companion. Coins are earned strictly through verified recall and focus blocks — zero real-money purchases.

@@ -1,22 +1,41 @@
 'use client';
 
 import { useEffect, useState } from 'react';
-import { Clock, CheckCircle2, Target, AlertTriangle, BarChart3 } from 'lucide-react';
+import { Clock, CheckCircle2, Target, AlertTriangle, BarChart3, ShieldCheck } from 'lucide-react';
 import { AppShell } from '@/components/ui/AppShell';
 import { StudyHeatmap } from '@/components/game/StudyHeatmap';
 import { AnalyticsCharts, type TopicAccuracyDatum } from '@/components/game/AnalyticsCharts';
+import { useApp } from '@/components/providers/AppProvider';
 import { buildStudyHeatmap } from '@/features/game/streaks';
 import { resolveActiveCourse, setSavedActiveCourseId } from '@/lib/local/activeCourse';
-import { db, seedChemistryDemo } from '@/lib/local/db';
+import { db, GUEST_OWNER_ID, seedChemistryDemo } from '@/lib/local/db';
 import type {
   AttemptRecord,
   Course,
   RewardLedgerEntry,
   StudySessionRecord,
   StudyTask,
+  VerificationMode,
 } from '@/lib/contracts/entities';
 
+function formatVerificationLabel(mode?: VerificationMode): string {
+  switch (mode) {
+    case 'live_sarvam':
+      return 'AI Verified (Sarvam)';
+    case 'practice_demo':
+      return 'Local Rubric Verified';
+    case 'assisted':
+      return 'Hint-Assisted';
+    case 'self_reported':
+      return 'Self-Reported';
+    default:
+      return 'Pending Check';
+  }
+}
+
 export default function ProgressPage() {
+  const { profile, pushToast } = useApp();
+  const ownerId = profile?.id || GUEST_OWNER_ID;
   const [courses, setCourses] = useState<Course[]>([]);
   const [selectedCourseId, setSelectedCourseId] = useState<string>('');
   const [tasks, setTasks] = useState<StudyTask[]>([]);
@@ -28,29 +47,38 @@ export default function ProgressPage() {
   useEffect(() => {
     let active = true;
     async function load() {
-      await seedChemistryDemo();
-      const [c, t, s, a, r] = await Promise.all([
-        db.courses.toArray(),
-        db.tasks.orderBy('orderIndex').toArray(),
-        db.sessions.toArray(),
-        db.attempts.toArray(),
-        db.rewardLedger.toArray(),
-      ]);
-      if (!active) return;
-      setCourses(c);
-      const preferred = resolveActiveCourse(c);
-      if (preferred) setSelectedCourseId(preferred.id);
-      setTasks(t);
-      setSessions(s);
-      setAttempts(a);
-      setRewards(r);
-      setHeatmapAnchor(new Date());
+      try {
+        await seedChemistryDemo();
+        const [c, t, s, a, r] = await Promise.all([
+          db.courses.toArray(),
+          db.tasks.orderBy('orderIndex').toArray(),
+          db.sessions.where('ownerId').equals(ownerId).toArray(),
+          db.attempts.where('ownerId').equals(ownerId).toArray(),
+          db.rewardLedger.where('ownerId').equals(ownerId).toArray(),
+        ]);
+        if (!active) return;
+        setCourses(c);
+        const preferred = resolveActiveCourse(c);
+        if (preferred) setSelectedCourseId(preferred.id);
+        setTasks(t);
+        setSessions(s);
+        setAttempts(a);
+        setRewards(r);
+        setHeatmapAnchor(new Date());
+      } catch (err) {
+        if (!active) return;
+        pushToast({
+          title: 'Could not load study analytics',
+          description: err instanceof Error ? err.message : 'IndexedDB read error.',
+          variant: 'warning',
+        });
+      }
     }
-    load();
+    void load();
     return () => {
       active = false;
     };
-  }, []);
+  }, [ownerId, pushToast]);
 
   const activeCourse = courses.find((c) => c.id === selectedCourseId) ?? resolveActiveCourse(courses);
   const scopedTasks = activeCourse ? tasks.filter((t) => t.courseId === activeCourse.id) : tasks;
@@ -87,12 +115,34 @@ export default function ProgressPage() {
         .filter((s) => s.taskId === t.id)
         .reduce((sum, s) => sum + s.activeSeconds, 0) / 60
     );
+    const verifiedTaskAttempts = scopedAttempts
+      .filter(
+        (a) =>
+          a.taskId === t.id &&
+          (a.verification === 'live_sarvam' || a.verification === 'practice_demo')
+      )
+      .sort((a, b) => a.createdAt.localeCompare(b.createdAt));
+    const latestVerifiedAccuracy =
+      verifiedTaskAttempts.length > 0
+        ? verifiedTaskAttempts[verifiedTaskAttempts.length - 1].feedback.accuracyPercent
+        : undefined;
+    const taskVerifiedAccuracy =
+      t.lastVerificationMode === 'live_sarvam' || t.lastVerificationMode === 'practice_demo'
+        ? t.lastRecallAccuracy
+        : undefined;
     return {
       name: `${idx + 1}. ${t.chapterTitle.slice(0, 11)}`,
-      accuracy: t.lastRecallAccuracy ?? 0,
+      accuracy: taskVerifiedAccuracy ?? latestVerifiedAccuracy ?? 0,
       minutes: taskMins,
     };
   });
+
+  const verificationCounts = {
+    aiVerified: scopedAttempts.filter((a) => a.verification === 'live_sarvam').length,
+    localVerified: scopedAttempts.filter((a) => a.verification === 'practice_demo').length,
+    assisted: scopedAttempts.filter((a) => a.verification === 'assisted').length,
+    selfReported: scopedAttempts.filter((a) => a.verification === 'self_reported').length,
+  };
 
   return (
     <AppShell>
@@ -176,6 +226,46 @@ export default function ProgressPage() {
 
         <StudyHeatmap cells={heatmapCells} />
         <AnalyticsCharts data={chartData} />
+
+        {/* Verification Integrity Summary */}
+        <section className="rounded-[12px] bg-[#0F1011] border border-[#23252A] p-5 space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h2 className="font-heading text-sm font-semibold text-[#F7F8F8] flex items-center gap-2">
+              <ShieldCheck className="w-4 h-4 text-[#27A644]" />
+              Verification Breakdown
+            </h2>
+            <span className="text-xs text-[#8A8F98]">
+              {scopedAttempts.length} recorded check{scopedAttempts.length === 1 ? '' : 's'}
+            </span>
+          </div>
+
+          <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs">
+            <div className="rounded-[8px] bg-[#141516] border border-[#23252A] p-3">
+              <span className="text-[#8A8F98] block">{formatVerificationLabel('live_sarvam')}</span>
+              <span className="font-timer text-lg font-semibold text-[#27A644] tabular-nums">
+                {verificationCounts.aiVerified}
+              </span>
+            </div>
+            <div className="rounded-[8px] bg-[#141516] border border-[#23252A] p-3">
+              <span className="text-[#8A8F98] block">{formatVerificationLabel('practice_demo')}</span>
+              <span className="font-timer text-lg font-semibold text-[#9AA5F6] tabular-nums">
+                {verificationCounts.localVerified}
+              </span>
+            </div>
+            <div className="rounded-[8px] bg-[#141516] border border-[#23252A] p-3">
+              <span className="text-[#8A8F98] block">{formatVerificationLabel('assisted')}</span>
+              <span className="font-timer text-lg font-semibold text-[#D0D6E0] tabular-nums">
+                {verificationCounts.assisted}
+              </span>
+            </div>
+            <div className="rounded-[8px] bg-[#141516] border border-[#23252A] p-3">
+              <span className="text-[#8A8F98] block">{formatVerificationLabel('self_reported')}</span>
+              <span className="font-timer text-lg font-semibold text-[#F0B45C] tabular-nums">
+                {verificationCounts.selfReported}
+              </span>
+            </div>
+          </div>
+        </section>
       </div>
     </AppShell>
   );

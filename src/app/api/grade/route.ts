@@ -134,13 +134,8 @@ export async function POST(req: Request) {
       })
     : null;
 
-  // Deterministic Practice Demo grading when offline/zero-credit, on full fixture match, or on authored CK-01-Q1 viva flow
-  if (
-    !liveReady ||
-    (demoCheck &&
-      (demoCheck.totalEarned === demoCheck.totalMax ||
-        (question.id === 'CK-01-Q1' && demoCheck.totalEarned > 0)))
-  ) {
+  // Offline/zero-credit fallback only — when liveReady is true, ALWAYS grade via Sarvam sarvam-105b
+  if (!liveReady) {
     const demoFeedback =
       demoCheck ??
       evaluatePracticeDemoAnswer({
@@ -197,7 +192,10 @@ export async function POST(req: Request) {
         const normalizedCriteria: CriterionEvaluation[] = question.rubric.map((spec) => {
           const hit = byId.get(spec.id);
           const demoHit = demoById.get(spec.id);
-          const liveEarned = hit ? Math.max(0, Math.min(spec.maxPoints, Number(hit.earned) || 0)) : 0;
+          const parsedEarned = hit ? Number(hit.earned) : NaN;
+          const liveEarned = Number.isFinite(parsedEarned)
+            ? Math.max(0, Math.min(spec.maxPoints, parsedEarned))
+            : 0;
           const flooredEarned = demoHit ? Math.max(liveEarned, demoHit.earned) : liveEarned;
           const candidateSource = hit?.sourceId ? String(hit.sourceId) : '';
           const resolvedSourceId = validChunkCodes.has(candidateSource)
@@ -222,8 +220,16 @@ export async function POST(req: Request) {
           chunks: effectiveChunks,
           rawAnswer: safeAnswer,
         });
-        if (!question.followUpHint && graded.followUp && feedback.status === 'needs_follow_up') {
-          feedback.followUp = String(graded.followUp).slice(0, 240);
+        if (
+          !question.followUpHint &&
+          typeof graded.followUp === 'string' &&
+          graded.followUp.trim() &&
+          feedback.totalEarned > 0 &&
+          feedback.totalEarned < feedback.totalMax
+        ) {
+          feedback.status = 'needs_follow_up';
+          feedback.recommendedAction = 'quick_review';
+          feedback.followUp = graded.followUp.trim().slice(0, 240);
         }
 
         return apiSuccess(
@@ -236,7 +242,7 @@ export async function POST(req: Request) {
       }
     }
   } catch {
-    // Fallback cleanly to deterministic Practice Demo evaluation
+    // Fallback cleanly to deterministic offline evaluation
   }
 
   const demoFeedback =

@@ -104,8 +104,8 @@ const HERO_MODES: Array<{
 const SARVAM_ENDPOINTS = [
   {
     name: 'sarvam-105b',
-    role: 'Plan, Teach, Quiz & Citation Grading',
-    route: '/api/plan, /api/teach, /api/quiz, /api/grade',
+    role: 'Plan, Teach, Quiz, Analyze & Citation Grading',
+    route: '/api/plan, /api/teach, /api/quiz, /api/grade, /api/materials/analyze',
   },
   {
     name: 'saaras:v4',
@@ -118,14 +118,24 @@ const SARVAM_ENDPOINTS = [
     route: '/api/speech/tts',
   },
   {
-    name: '/transliterate',
-    role: 'Romanized Telugu Captions',
-    route: 'Server adapter (sarvam.ts)',
-  },
-  {
-    name: '/doc-ai/v1',
+    name: 'doc-ai:v1',
     role: 'Explicit-Consent Syllabus OCR & ZIP Parser',
     route: '/api/materials/extract',
+  },
+  {
+    name: 'mayura:v1',
+    role: '12-Language & Tenglish Study Translation',
+    route: '/api/translate, /api/teach',
+  },
+  {
+    name: 'transliterate',
+    role: 'Romanized Indic Phonetic Captions',
+    route: '/api/teach, /api/translate, /api/speech/*',
+  },
+  {
+    name: 'text-lid',
+    role: 'Automatic Indian Script Language Detection',
+    route: '/api/translate, /api/teach',
   },
 ] as const;
 
@@ -177,6 +187,14 @@ export default function WelcomePage() {
   const prevXpRef = useRef<number>(0);
   const wasHydratedRef = useRef(false);
   const skipBreakToastRef = useRef(false);
+
+  useEffect(() => {
+    return () => {
+      if (partyTimeoutRef.current) {
+        window.clearTimeout(partyTimeoutRef.current);
+      }
+    };
+  }, []);
 
   // Resolve an individual owner ID: Supabase account ID -> non-guest profile ID -> null (device-isolated ID)
   const sprintOwnerId =
@@ -624,7 +642,7 @@ export default function WelcomePage() {
     });
   };
 
-  const handleResetDemo = () => {
+  const handleResetTimer = () => {
     sfx.unlock();
     sfx.play('click');
     setConfettiActive(false);
@@ -663,7 +681,7 @@ export default function WelcomePage() {
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Could not open Study Room';
       setNavError(msg);
-      pushToast({ title: 'Could not load Chemistry sample', description: msg, variant: 'warning' });
+      pushToast({ title: 'Could not load Chemistry course', description: msg, variant: 'warning' });
     } finally {
       setStartingChem(false);
     }
@@ -677,15 +695,15 @@ export default function WelcomePage() {
       await seedPythonTemplate();
       setSavedActiveCourseId(PYTHON_COURSE_ID);
       pushToast({
-        title: 'Python Functions template added',
+        title: 'Python Functions track added',
         description: 'Predict return values & test your explanation safely.',
         variant: 'success',
       });
       router.push('/today');
     } catch (err) {
-      const msg = err instanceof Error ? err.message : 'Could not open Python template';
+      const msg = err instanceof Error ? err.message : 'Could not open Python track';
       setNavError(msg);
-      pushToast({ title: 'Could not load Python sample', description: msg, variant: 'warning' });
+      pushToast({ title: 'Could not load Python track', description: msg, variant: 'warning' });
     }
   };
 
@@ -784,7 +802,7 @@ export default function WelcomePage() {
                   capabilities.liveSarvamReady ? 'bg-[#3FB950]' : 'bg-[#E3B341]'
                 }`}
               />
-              <span className="hidden sm:inline">Sarvam AI · 5 APIs</span>
+              <span className="hidden sm:inline">Sarvam AI · 7 APIs</span>
               <span className="sm:hidden">Sarvam</span>
               <span className="text-[#3FB950] font-semibold">₹1000</span>
             </button>
@@ -800,7 +818,7 @@ export default function WelcomePage() {
               <span className="sm:hidden">Menu</span>
             </button>
 
-            <Button variant="secondary" size="sm" onClick={() => setAuthDialogOpen(true)}>
+            <Button variant="secondary" size="sm" onClick={() => setAuthDialogOpen(true)} aria-label="Account and cloud sync">
               <UserCheck className="w-3.5 h-3.5" />
               <span className="hidden sm:inline">
                 {cloudUserEmail
@@ -845,7 +863,7 @@ export default function WelcomePage() {
                 data-testid="try-chemistry-btn"
               >
                 <Play className="w-4 h-4 fill-current" />
-                {startingChem ? 'Launching Study Room...' : 'Try Chemistry Demo'}
+                {startingChem ? 'Launching Study Room...' : 'Start Chemistry'}
               </Button>
 
               <Link
@@ -999,7 +1017,7 @@ export default function WelcomePage() {
               </div>
 
               <p className="text-xs sm:text-[13px] text-[#E2E8F0] leading-relaxed">
-                {buddyReaction?.message ?? mikoInteraction.line ?? wizardMeta?.tip ?? "Click Try Chemistry Demo and let's lock in bro — I'll watch the clock and quiz you after! 🔥"}
+                {buddyReaction?.message ?? mikoInteraction.line ?? wizardMeta?.tip ?? "Click Start Chemistry and let's lock in bro — I'll watch the clock and quiz you after! 🔥"}
               </p>
             </div>
           </div>
@@ -1025,7 +1043,7 @@ export default function WelcomePage() {
                 onClick={handleTryPython}
                 className="hover:text-[#F7F8F8] transition cursor-pointer"
               >
-                Python Demo →
+                Start Python →
               </button>
               <Link href="/rooms" prefetch={false} className="hover:text-[#F7F8F8] transition">
                 Study Rooms
@@ -1193,7 +1211,7 @@ export default function WelcomePage() {
               }
               onMicroGoalChange={(value) => setSprint((prev) => ({ ...prev, microGoal: value }))}
               onStartNextBlock={handleStartNextBlock}
-              onResetDemo={handleResetDemo}
+              onResetTimer={handleResetTimer}
             />
           </div>
         </ScrollReveal>
@@ -1290,13 +1308,13 @@ export default function WelcomePage() {
         open={sarvamModalOpen}
         onClose={() => setSarvamModalOpen(false)}
         title="Sarvam AI Stack & ₹1000 Budget Guardrail"
-        description="5 live Sarvam endpoints wired server-side with automatic Practice Demo fallback."
+        description="7 live Sarvam endpoints wired server-side with automatic Offline Local fallback."
       >
         <div className="space-y-3">
           <div className="rounded-[10px] bg-[#141516] border border-[#23252A] p-3 flex items-center justify-between text-xs">
             <span className="text-[#8A8F98]">Current Mode</span>
             <span className="font-mono font-semibold text-[#3FB950]">
-              {capabilities.liveSarvamReady ? 'live_sarvam' : 'practice_demo'} · Budget Guard ₹1000 (Remaining: ₹{capabilities.remainingInr})
+              {capabilities.liveSarvamReady ? 'Live Sarvam' : 'Offline Local'} · Budget Guard ₹1000 (Remaining: ₹{Number.isFinite(capabilities.remainingInr) ? Number(capabilities.remainingInr.toFixed(2)) : 0})
             </span>
           </div>
 

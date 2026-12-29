@@ -60,7 +60,11 @@ export async function POST(req: Request) {
       let sourceCode: string =
         parsed.data.sourceLanguage === 'auto'
           ? 'auto'
-          : toSarvamTtsLanguage(parsed.data.sourceLanguage);
+          : parsed.data.sourceLanguage === 'mixed-te-en'
+            ? /[\u0C00-\u0C7F]/.test(cleanText)
+              ? 'te-IN'
+              : 'auto'
+            : toSarvamTtsLanguage(parsed.data.sourceLanguage);
 
       if (parsed.data.sourceLanguage === 'auto') {
         try {
@@ -85,6 +89,9 @@ export async function POST(req: Request) {
 
       let translatedText = cleanText;
       const wantsMixedTeEn = parsed.data.targetLanguage === 'mixed-te-en';
+      if (!wantsMixedTeEn && sourceCode === targetCode && targetCode !== 'en-IN' && !/[\u0900-\u0D7F]/.test(cleanText)) {
+        sourceCode = 'auto';
+      }
 
       if (sourceCode === targetCode && wantsMixedTeEn) {
         // mayura:v1 rejects same-language (te-IN -> te-IN); rewrite cleanly into Tenglish via chat or English pivot
@@ -155,7 +162,7 @@ export async function POST(req: Request) {
         requestId
       );
     } catch {
-      // Fall through cleanly to offline practice demo note
+      // Fall through cleanly to offline fallback
     }
   }
 

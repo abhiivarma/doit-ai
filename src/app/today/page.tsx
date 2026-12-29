@@ -39,6 +39,19 @@ import type {
 
 const EMPTY_SUBSCRIBE = () => () => {};
 const WEEKDAY_KEYS = ['sun', 'mon', 'tue', 'wed', 'thu', 'fri', 'sat'] as const;
+
+function formatLocalDateIso(d: Date): string {
+  const y = d.getFullYear();
+  const m = String(d.getMonth() + 1).padStart(2, '0');
+  const day = String(d.getDate()).padStart(2, '0');
+  return `${y}-${m}-${day}`;
+}
+
+function formatVerificationLabel(mode?: StudyTask['lastVerificationMode']): string {
+  if (mode === 'live_sarvam') return 'Live Sarvam AI';
+  if (mode === 'self_reported') return 'Self-reported';
+  return 'Local Rubric';
+}
 const SKIP_REASON_PRESETS = [
   'Reschedule to tomorrow',
   'Need prerequisite review first',
@@ -68,7 +81,7 @@ export default function TodayPage() {
     EMPTY_SUBSCRIBE,
     () => {
       const now = new Date();
-      return `${WEEKDAY_KEYS[now.getDay()]}|${now.toISOString().slice(0, 10)}`;
+      return `${WEEKDAY_KEYS[now.getDay()]}|${formatLocalDateIso(now)}`;
     },
     () => 'mon|'
   );
@@ -87,8 +100,9 @@ export default function TodayPage() {
         db.sessions.toArray(),
       ]);
       setCourses(c);
-      const preferred = resolveActiveCourse(c);
-      setSelectedCourseId(preferred?.id ?? null);
+      setSelectedCourseId((prev) =>
+        prev && c.some((item) => item.id === prev) ? prev : resolveActiveCourse(c)?.id ?? null
+      );
       setTopics(top);
       setTasks(t);
       setReviews(rev);
@@ -196,7 +210,7 @@ export default function TodayPage() {
     profile,
     rewards,
     sessions,
-    todayDateKey: todayDateKey || undefined,
+    todayDateKey: todayDateKey || '1970-01-01',
   });
 
   const moveTask = async (task: StudyTask, direction: -1 | 1) => {
@@ -221,12 +235,17 @@ export default function TodayPage() {
             updatedAt: nowIso,
           };
           if (item.id === task.id) {
-            patch.lockedByUser = direction === -1 ? true : other.lockedByUser;
+            patch.lockedByUser = direction === -1;
             if (task.dueAt !== other.dueAt) {
               patch.dueAt = other.dueAt;
             }
-          } else if (item.id === other.id && task.dueAt !== other.dueAt) {
-            patch.dueAt = task.dueAt;
+          } else if (item.id === other.id) {
+            if (direction === 1) {
+              patch.lockedByUser = true;
+            }
+            if (task.dueAt !== other.dueAt) {
+              patch.dueAt = task.dueAt;
+            }
           }
           await db.tasks.update(item.id, patch);
         }
@@ -311,7 +330,7 @@ export default function TodayPage() {
               {profile?.displayName ? `Ready, ${profile.displayName}?` : "Today's Study Focus"}
             </h1>
             <p className="text-sm text-[#8A8F98] mt-1">
-              {activeCourse?.title ?? 'AP Intermediate Chemistry practice'} • Available today:{' '}
+              {activeCourse?.title ?? 'Active Study Plan'} • Available today:{' '}
               <span className="font-timer text-[#F7F8F8] font-medium">{todayBudget} min</span>
             </p>
           </div>
@@ -527,7 +546,7 @@ export default function TodayPage() {
                           </div>
                           <p className="text-xs text-[#8A8F98] truncate pl-4">
                             {isDone
-                              ? `Verified (${task.lastRecallAccuracy ?? 100}% • ${task.lastVerificationMode ?? 'demo'})`
+                              ? `Verified (${task.lastRecallAccuracy ?? 100}% • ${formatVerificationLabel(task.lastVerificationMode)})`
                               : isSkipped
                                 ? `Skipped: ${task.skipReason}`
                                 : rationale

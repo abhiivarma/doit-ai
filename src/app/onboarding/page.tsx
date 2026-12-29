@@ -15,11 +15,11 @@ import { seedChemistryDemo, seedPythonTemplate } from '@/lib/local/db';
 export default function OnboardingPage() {
   const router = useRouter();
   const { pushToast } = useApp();
-  const [loadingSample, setLoadingSample] = useState<'chem' | 'py' | null>(null);
+  const [loadingCourse, setLoadingCourse] = useState<'chem' | 'py' | null>(null);
 
-  const loadSample = async (kind: 'chem' | 'py') => {
-    if (loadingSample) return;
-    setLoadingSample(kind);
+  const loadStarterCourse = async (kind: 'chem' | 'py') => {
+    if (loadingCourse) return;
+    setLoadingCourse(kind);
     try {
       if (kind === 'chem') {
         await seedChemistryDemo();
@@ -31,12 +31,12 @@ export default function OnboardingPage() {
       router.push('/today');
     } catch (err) {
       pushToast({
-        title: 'Could not load sample course',
+        title: 'Could not load starter course',
         description: err instanceof Error ? err.message : 'Local workspace error.',
         variant: 'warning',
       });
     } finally {
-      setLoadingSample(null);
+      setLoadingCourse(null);
     }
   };
 
@@ -61,19 +61,19 @@ export default function OnboardingPage() {
             <Button
               size="sm"
               variant="secondary"
-              disabled={loadingSample !== null}
-              onClick={() => void loadSample('chem')}
+              disabled={loadingCourse !== null}
+              onClick={() => void loadStarterCourse('chem')}
             >
               <Play aria-hidden="true" className="w-3.5 h-3.5" />
-              {loadingSample === 'chem' ? 'Loading...' : 'Load Chemistry Sample'}
+              {loadingCourse === 'chem' ? 'Loading...' : 'Start Chemistry'}
             </Button>
             <Button
               size="sm"
               variant="ghost"
-              disabled={loadingSample !== null}
-              onClick={() => void loadSample('py')}
+              disabled={loadingCourse !== null}
+              onClick={() => void loadStarterCourse('py')}
             >
-              {loadingSample === 'py' ? 'Loading...' : 'Load Python Sample'}
+              {loadingCourse === 'py' ? 'Loading...' : 'Start Python'}
             </Button>
             <Button
               size="sm"

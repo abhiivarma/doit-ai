@@ -68,6 +68,8 @@ export default function RecallRoomPage() {
   const [translatingPrompt, setTranslatingPrompt] = useState(false);
   const [attachedPhotoNote, setAttachedPhotoNote] = useState(false);
 
+  const activeProfileLang = profile?.language ?? 'en-IN';
+
   useEffect(() => {
     let active = true;
     async function init() {
@@ -75,6 +77,9 @@ export default function RecallRoomPage() {
       setLoadError(null);
       setBossLocked(false);
       setTranslatedPrompt(null);
+      setShowTeluguPrompt(false);
+      setAssistedMode(false);
+      setAssistedHint(null);
       try {
         await seedChemistryDemo();
         const [allCourses, allTasks] = await Promise.all([
@@ -90,7 +95,7 @@ export default function RecallRoomPage() {
           t = scoped.find((x) => x.status !== 'completed') ?? scoped[0] ?? allTasks[0];
         }
         if (!t) {
-          setLoadError('No study tasks found. Create a course or load a sample first.');
+          setLoadError('No study tasks found. Create a course or upload study materials first.');
           return;
         }
         setTask(t);
@@ -131,7 +136,7 @@ export default function RecallRoomPage() {
             taskId: t.id,
             objective: t.objective || t.title,
             questionType: effectiveType,
-            language: profile?.language ?? 'en-IN',
+            language: activeProfileLang,
             chunks: grounded.map((c) => ({
               sourceId: c.sourceCode,
               page: c.page,
@@ -166,7 +171,7 @@ export default function RecallRoomPage() {
     return () => {
       active = false;
     };
-  }, [profile?.language, questionType, taskIdParam]);
+  }, [activeProfileLang, questionType, taskIdParam]);
 
   const handleSubmit = async (selfReported = false) => {
     if (!task || !question || submitting) return;
@@ -310,7 +315,18 @@ export default function RecallRoomPage() {
             text: json.data.translatedText,
             romanized: json.data.romanizedCaption,
           });
+          if (json.data.mode === 'practice_demo') {
+            pushToast({
+              title: 'Offline Translation',
+              description: 'Live Sarvam translation requires an active API key.',
+              variant: 'info',
+            });
+          }
+        } else {
+          pushToast({ title: 'Could not translate prompt right now', variant: 'warning' });
         }
+      } else {
+        pushToast({ title: 'Could not translate prompt right now', variant: 'warning' });
       }
     } catch {
       pushToast({ title: 'Could not translate prompt right now', variant: 'warning' });
@@ -350,7 +366,6 @@ export default function RecallRoomPage() {
     );
   }
 
-  const activeProfileLang = profile?.language ?? 'en-IN';
   const showRegionalTranslateToggle =
     !question?.promptTe && activeProfileLang !== 'en-IN';
 
@@ -367,7 +382,7 @@ export default function RecallRoomPage() {
             </h1>
           </div>
           <div className="flex flex-wrap items-center gap-2">
-            {task && task.id !== 'task-py-01' && (
+            {task && task.id !== 'task-py-01' && !task.questionGroup.toLowerCase().includes('code') && (
               <div className="inline-flex rounded-[8px] bg-[#0F1011] border border-[#23252A] p-0.5 text-xs">
                 {(
                   [
@@ -395,7 +410,7 @@ export default function RecallRoomPage() {
               </div>
             )}
             <span className="text-xs px-3 py-1 rounded-full bg-[#0F1011] border border-[#23252A] text-[#8A8F98]">
-              {capabilities.liveSarvamReady ? 'Live Sarvam Grader' : 'Practice Demo Grader'}
+              {capabilities.liveSarvamReady ? 'Live Sarvam Grader' : 'Offline Grader'}
             </span>
           </div>
         </div>

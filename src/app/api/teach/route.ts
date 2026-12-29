@@ -157,8 +157,18 @@ export async function POST(req: Request) {
         whiteboardOps?: unknown[];
       }>(res.content);
 
+      const rawTextFallback =
+        !structured &&
+        res.content.trim().length >= 15 &&
+        !res.content.trim().startsWith('{') &&
+        !res.content.trim().startsWith('```')
+          ? res.content.trim()
+          : '';
+
       let cleanExplanation =
-        typeof structured?.explanation === 'string' ? structured.explanation.trim() : '';
+        typeof structured?.explanation === 'string'
+          ? structured.explanation.trim()
+          : rawTextFallback;
 
       const targetTtsLang = toSarvamTtsLanguage(effectiveLanguage);
       if (
@@ -183,17 +193,17 @@ export async function POST(req: Request) {
         }
       }
 
-      if (structured && cleanExplanation) {
-        const cleanWorked = flattenToString(structured.workedExample);
+      if (cleanExplanation) {
+        const cleanWorked = structured ? flattenToString(structured.workedExample) : '';
         const cleanCheck = callMode
-          ? typeof structured.checkQuestion === 'string'
+          ? typeof structured?.checkQuestion === 'string'
             ? structured.checkQuestion.trim()
             : ''
-          : typeof structured.checkQuestion === 'string' && structured.checkQuestion.trim()
+          : typeof structured?.checkQuestion === 'string' && structured.checkQuestion.trim()
             ? structured.checkQuestion.trim()
             : 'Kindly summarize this core principle in your own words.';
-        const rawSteps = Array.isArray(structured.whiteboardSteps) ? structured.whiteboardSteps : [];
-        const rawOps = Array.isArray(structured.whiteboardOps) ? structured.whiteboardOps : [];
+        const rawSteps = Array.isArray(structured?.whiteboardSteps) ? structured.whiteboardSteps : [];
+        const rawOps = Array.isArray(structured?.whiteboardOps) ? structured.whiteboardOps : [];
         const coercedOps = (
           rawOps.length > 0
             ? rawOps
@@ -247,7 +257,7 @@ export async function POST(req: Request) {
         }
 
         const chunkById = new Map(safeChunks.map((c) => [c.sourceId, c]));
-        const citations = (structured.citations ?? [])
+        const citations = (structured?.citations ?? [])
           .filter((c): c is Record<string, unknown> => {
             if (!c || typeof c !== 'object') return false;
             const rec = c as Record<string, unknown>;
@@ -309,7 +319,7 @@ export async function POST(req: Request) {
     }
   }
 
-  // Deterministic grounded Practice Demo tutor response (strictly gated on fixture sourceId prefixes)
+  // Deterministic grounded offline tutor response (strictly gated on fixture sourceId prefixes)
   const primary = safeChunks[0];
   const isChem = primary.sourceId.startsWith('CK');
   const isLigand = primary.sourceId.startsWith('CC');
@@ -326,7 +336,7 @@ export async function POST(req: Request) {
 
   let explanation =
     effectiveLanguage !== 'en-IN' && effectiveLanguage !== 'mixed-te-en'
-      ? `(${langMeta.nativeLabel} — Practice Demo) In ${cleanTopicTitle}, the primary principle focuses on ${leadQuestion?.topic ?? cleanTopicTitle}. Kindly examine the structured steps below and verify your understanding.`
+      ? `(${langMeta.nativeLabel} — Offline) In ${cleanTopicTitle}, the primary principle focuses on ${leadQuestion?.topic ?? cleanTopicTitle}. Kindly examine the structured steps below and verify your understanding.`
       : `In ${cleanTopicTitle}, the central principle builds around ${leadQuestion?.topic ?? (firstCleanExcerpt || cleanTopicTitle)}. Please examine the worked steps systematically and verify the concept with a brief recall check.`;
   let workedExample =
     leadQuestion?.hint ?? `Outline the core definition in ${cleanTopicTitle} and apply it to one representative example.`;

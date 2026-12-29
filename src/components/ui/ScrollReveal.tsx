@@ -20,9 +20,14 @@ export function ScrollReveal({ children, delay = 0, className = '' }: ScrollReve
       window.matchMedia('(prefers-reduced-motion: reduce)').matches ||
       document.documentElement.classList.contains('reduced-motion');
 
+    let cancelled = false;
     if (prefersReduced || typeof IntersectionObserver === 'undefined') {
-      queueMicrotask(() => setVisible(true));
-      return;
+      queueMicrotask(() => {
+        if (!cancelled) setVisible(true);
+      });
+      return () => {
+        cancelled = true;
+      };
     }
 
     const observer = new IntersectionObserver(

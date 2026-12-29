@@ -93,10 +93,28 @@ export async function POST(req: Request) {
             ? t.sourceIds.map(String).filter((id) => validIds.has(id))
             : [];
           return {
-            title: String(t.title || `Study Task ${idx + 1}`).trim().slice(0, 140),
-            chapterTitle: String(t.chapterTitle || cleanGoal).trim().slice(0, 80),
-            objective: String(t.objective || 'Explain key concepts from the passage').trim().slice(0, 260),
-            completionEvidence: String(t.completionEvidence || 'Complete short recall check').trim().slice(0, 160),
+            title:
+              (typeof t.title === 'string' && t.title.trim() ? t.title : `Study Task ${idx + 1}`)
+                .trim()
+                .slice(0, 140),
+            chapterTitle:
+              (typeof t.chapterTitle === 'string' && t.chapterTitle.trim() ? t.chapterTitle : cleanGoal)
+                .trim()
+                .slice(0, 80),
+            objective:
+              (typeof t.objective === 'string' && t.objective.trim()
+                ? t.objective
+                : 'Explain key concepts from the passage'
+              )
+                .trim()
+                .slice(0, 260),
+            completionEvidence:
+              (typeof t.completionEvidence === 'string' && t.completionEvidence.trim()
+                ? t.completionEvidence
+                : 'Complete short recall check'
+              )
+                .trim()
+                .slice(0, 160),
             plannedMinutes: Math.max(5, Math.min(45, Math.round(Number(t.plannedMinutes) || 15))),
             sourceIds: matchedIds.length > 0 ? matchedIds : [safeChunks[0].sourceId],
           };
@@ -116,7 +134,7 @@ export async function POST(req: Request) {
     }
   }
 
-  // Deterministic local chunk-based structuring (Practice Demo / Zero-credit mode)
+  // Deterministic local chunk-based structuring (Offline / Zero-credit mode)
   const localTasks: PlannedTaskOut[] = safeChunks.slice(0, 8).map((c, idx) => {
     const firstSentence = c.excerpt.split(/[.!?]\s/)[0]?.slice(0, 90) || `Topic ${idx + 1}`;
     const estMins = Math.max(10, Math.min(30, Math.round(c.excerpt.length / 25)));

@@ -164,6 +164,9 @@ export function sessionReducer(
         const advancedTickAtMs =
           prev.lastTickAtMs !== null ? prev.lastTickAtMs + elapsedBreak * 1000 : nowMs;
         if (nextRemaining === 0) {
+          if (prev.breakEndedPromptOpen && prev.breakRemainingSeconds === 0) {
+            return prev;
+          }
           return {
             ...prev,
             breakRemainingSeconds: 0,

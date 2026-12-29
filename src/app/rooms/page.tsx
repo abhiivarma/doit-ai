@@ -7,6 +7,7 @@ import { Users, Shield, Plus, LogIn, Radio, ArrowRight } from 'lucide-react';
 import { AppShell } from '@/components/ui/AppShell';
 import { Button } from '@/components/ui/Button';
 import { useApp } from '@/components/providers/AppProvider';
+import { findRoomByCodeViaRealtime, parseInviteInput } from '@/features/rooms/inviteLink';
 import { db, type LocalRoomRecord } from '@/lib/local/db';
 import { createSupabaseBrowserClient } from '@/lib/supabase/browser';
 import { createId } from '@/lib/utils';
@@ -46,19 +47,6 @@ function saveRoomSelfIdentity(roomId: string, memberId: string, alias: string): 
   } catch {
     // ignore
   }
-}
-
-function parseInviteInput(raw: string): { code: string; directRoomId: string | null } {
-  const trimmed = raw.trim();
-  const roomUrlMatch = trimmed.match(/\/rooms\/([a-zA-Z0-9_-]+)/);
-  if (roomUrlMatch && roomUrlMatch[1]) {
-    return { code: '', directRoomId: roomUrlMatch[1] };
-  }
-  if (/^room-[a-zA-Z0-9_-]+$/i.test(trimmed)) {
-    return { code: '', directRoomId: trimmed };
-  }
-  const cleaned = trimmed.replace(/[^a-zA-Z0-9]/g, '').toUpperCase();
-  return { code: cleaned, directRoomId: null };
 }
 
 export default function RoomsLobbyPage() {
@@ -282,9 +270,9 @@ export default function RoomsLobbyPage() {
     if (joiningRoom) return;
     setJoinError(null);
 
-    const { code, directRoomId } = parseInviteInput(inviteCodeInput);
-    if (directRoomId) {
-      router.push(`/rooms/${encodeURIComponent(directRoomId)}`);
+    const { code, directPath } = parseInviteInput(inviteCodeInput);
+    if (directPath) {
+      router.push(directPath);
       return;
     }
 
@@ -393,9 +381,15 @@ export default function RoomsLobbyPage() {
         // fall through to browser IndexedDB check
       }
 
-      // Case-insensitive IndexedDB fallback (and sync back to server so other devices can join too)
+      // Case-insensitive IndexedDB & Supabase Realtime fallback
       const allLocal = await db.rooms.toArray().catch(() => [] as LocalRoomRecord[]);
-      const found = allLocal.find((r) => r.inviteCode.trim().toUpperCase() === code);
+      let found = allLocal.find((r) => r.inviteCode.trim().toUpperCase() === code);
+      if (!found) {
+        const realtimeFound = await findRoomByCodeViaRealtime(code).catch(() => null);
+        if (realtimeFound) {
+          found = realtimeFound;
+        }
+      }
       if (!found) {
         const msg = `Room code "${code}" was not found or expired.`;
         setJoinError(`${msg} Double-check the 6-character code or ask your friend to share an active room.`);
@@ -482,7 +476,7 @@ export default function RoomsLobbyPage() {
               Private Study Rooms
             </h1>
             <p className="text-sm text-[#8A8F98] mt-1">
-              Invite-code rooms only. No public directory, no camera feeds, and no private notes shared.
+              Invite-code rooms only. No public directory, opt-in live cam/audio stage only, and no private notes shared.
             </p>
           </div>
 

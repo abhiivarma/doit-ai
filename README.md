@@ -45,8 +45,8 @@ Syllabus / Notes / Image / Video
 ```
 
 ### Key Differentiators
-- **Zero-Friction Guest Start (`<= 3` actions):** Land on `/` with zero login wall and zero unsolicited camera/microphone popups. Click **Try Chemistry** (or **Try Python**) → **Start Studying**, or configure a custom plan via the 5-step frosted glass `GlassSetupWizard` and Day 1 `SprintDock`.
-- **Two Transparent Modes (`Practice Demo` & `Live Sarvam`):** Works offline/locally with zero API keys using deterministic chemistry/Python rubrics (`practice_demo`), or connects live to Sarvam AI (`live_sarvam`) when `.env.local` is configured—always badged honestly in the HUD.
+- **Zero-Friction Guest Start (`<= 2` actions):** Land on `/` with zero login wall and zero unsolicited camera/microphone popups. Click **Start Chemistry** → **Start Studying** to enter the Study Room immediately, or configure a custom plan via the collapsible 5-step frosted glass `GlassSetupWizard` and Day 1 `SprintDock`.
+- **Two Transparent Modes (`Offline Local` & `Live Sarvam`):** Works offline/locally with zero API keys using deterministic chemistry/Python rubrics (internal mode key `practice_demo`), or connects live to Sarvam AI (`live_sarvam`) when `.env.local` is configured—always badged honestly in the HUD.
 - **Original 3D Companion (`MIKO`) + Low-Power Fallback:** Sculpted procedural Three.js / React Three Fiber robot floating seamlessly with transparent alpha canvas (`gl={{ alpha: true }}`), plus an SVG fallback (`StaticMiko`) for low-power devices.
 - **Multilingual India-First Support (10 Regional Indian Languages + English + Tenglish):** Supports Hindi (`hi-IN`), Telugu (`te-IN`), Tamil (`ta-IN`), Kannada (`kn-IN`), Malayalam (`ml-IN`), Bengali (`bn-IN`), Gujarati (`gu-IN`), Marathi (`mr-IN`), Punjabi (`pa-IN`), Odia (`od-IN`), English (`en-IN`), and mixed Telugu-English (`mixed-te-en`) with automatic Romanized phonetic captions and native Sarvam voices across all 10 regional languages.
 
@@ -123,7 +123,7 @@ DOIT AI ships with `AI_ENABLED=false` by default and tracks spend against `AI_FR
 
 | Route | Purpose |
 | :--- | :--- |
-| `/` | Landing screen: interactive MIKO showcase, Day 1 `SprintDock`, 5-step `GlassSetupWizard`, `Try Chemistry` / `Try Python`, optional Supabase Magic-Link Sign-In modal |
+| `/` | Landing screen: interactive MIKO showcase, Day 1 `SprintDock`, collapsible 5-step `GlassSetupWizard`, `Start Chemistry` / `Upload Syllabus` / `Study Room` CTAs, optional Supabase Magic-Link Sign-In modal |
 | `/today` | Active-course dashboard: capacity-packed Today queue vs Backlog recovery, Emergency Exam Prep Mode, due spaced reviews |
 | `/onboarding` | Goal setup, exam/skill templates, MIKO customization, 12-language voice selector, calibration |
 | `/plan` · `/plan/[id]` | Syllabus/PDF/image/paste builder, AI task structuring, course & chapter hierarchy editor |
@@ -140,9 +140,9 @@ DOIT AI ships with `AI_ENABLED=false` by default and tracks spend against `AI_FR
 | `/rooms` · `/rooms/[id]` | Private multiplayer lobby & Discord-style room (WebRTC All-Cams, MIKO Co-Host, synced timer, `#syllabus-timetable`) |
 | `/settings` | 12-language voice switcher & preview strip, coaching tone, low-power / reduced-motion toggles, JSON export, local reset, cloud account deletion |
 
-### API & Auth Endpoints (`16` `/api/*` + `/auth/callback`)
+### API & Auth Endpoints (`17` `/api/*` + `/auth/callback`)
 
-`/api/capabilities`, `/api/plan`, `/api/teach`, `/api/translate`, `/api/quiz`, `/api/grade`, `/api/speech/stt`, `/api/speech/tts`, `/api/materials/extract`, `/api/materials/analyze`, `/api/sessions/complete`, `/api/rooms`, `/api/rooms/join`, `/api/rooms/rtc`, `/api/rooms/shared`, `/api/account/delete`, and `/auth/callback`. See [`docs/api.md`](docs/api.md) for contracts.
+`/api/capabilities`, `/api/plan`, `/api/teach`, `/api/translate`, `/api/quiz`, `/api/grade`, `/api/speech/stt`, `/api/speech/tts`, `/api/materials/extract`, `/api/materials/analyze`, `/api/sessions/complete`, `/api/rooms`, `/api/rooms/ice`, `/api/rooms/join`, `/api/rooms/rtc`, `/api/rooms/shared`, `/api/account/delete`, and `/auth/callback`. See [`docs/api.md`](docs/api.md) for contracts.
 
 ---
 
@@ -166,7 +166,7 @@ DOIT AI ships with `AI_ENABLED=false` by default and tracks spend against `AI_FR
 - `004_policies.sql`: Idempotent Row-Level Security policies scoped to `auth.uid()`.
 - `005_grants_and_room_insert.sql` & `006_fix_room_rls_and_grants.sql`: Fixes Postgres `42P17` RLS recursion and `42501` permissions via hardened `is_room_member`/`is_room_host`, adds `join_room_by_digest` RPC for non-admin invite joins, revokes `anon`/`authenticated` access to `usage`, restricts `reward_ledger` to `SELECT` for `authenticated`, and installs the `on_auth_user_created` profile trigger.
 
-### Service Worker (`public/sw.js` — `doit-ai-shell-v5`)
+### Service Worker (`public/sw.js` — `doit-ai-shell-v7`)
 Caches public shell routes and static `/_next/static/`, `/icons/`, `/wasm/`, `/models/` assets; explicitly bypasses `/api/*`, `/auth/*`, signed query params, Next.js RSC/prefetch/action requests, and `no-store`/`private` navigation responses.
 
 ---
@@ -243,7 +243,7 @@ SUPABASE_SECRET_KEY=
 ENABLE_ROOMS=true
 ```
 
-- **Practice Demo Mode:** Keep `AI_ENABLED=false` (zero network cost).
+- **Offline Local Mode:** Keep `AI_ENABLED=false` (zero network cost).
 - **Live Sarvam Mode:** Add `SARVAM_API_KEY`, set `RUBRIC_SEAL_SECRET` (32+ random chars for multi-worker consistency), set `AI_ENABLED=true`, and set `AI_FREE_CREDIT_LIMIT_INR` to your credit cap (`ENABLE_CLOUD_OCR=true` enables Document AI scanning).
 
 ---
@@ -258,12 +258,12 @@ doit ai/
 │   ├── icons/                   # App icons & vector marks
 │   ├── models/                  # Optional local MediaPipe model path docs
 │   ├── wasm/                    # PDF.js worker & MediaPipe WASM runtimes (setup:vision)
-│   └── sw.js                    # Privacy-safe public shell Service Worker (doit-ai-shell-v5)
+│   └── sw.js                    # Privacy-safe public shell Service Worker (doit-ai-shell-v7)
 ├── scripts/
 │   └── setup-assets.mjs         # Copies PDF.js & MediaPipe WASM runtimes into public/wasm/
 ├── supabase/migrations/         # Optional Postgres + RLS migrations (001..006.sql)
 ├── src/
-│   ├── app/                     # 18 App Router pages, /auth/callback, and 16 /api/* route handlers
+│   ├── app/                     # 18 App Router pages, /auth/callback, and 17 /api/* route handlers
 │   ├── components/
 │   │   ├── game/                # AnalyticsCharts, StudyHeatmap, ChapterRoadmap, InventoryShop, RoomBoard, RoomVideoStage
 │   │   ├── miko/                # 3D Three.js MIKO (Robot, Face, Hands, Props), InteractiveMiko, StaticMiko, Caption, MikoDock
@@ -286,7 +286,7 @@ doit ai/
 │       ├── server/              # server-only Sarvam client, docAiZip, files, budget, rubricSeal, limits, prompts, roomStore, rtcStore
 │       └── supabase/            # Optional SSR, admin & browser Supabase clients
 └── tests/
-    ├── unit/                    # 9 unit test files (clock, day1Sprint, planner, rubric, speechQueue, syllabusChapters, vision, wakeWord, xp)
+    ├── unit/                    # 11 unit test files (clock, day1Sprint, normalFocusTimer, planner, rubric, speechQueue, studyBuddyMessages, syllabusChapters, vision, wakeWord, xp)
     ├── integration/             # 5 integration test files (completion, privacy, rooms, roomsSync, sarvam)
     └── e2e/                     # 7 Playwright E2E spec files (focus, gates, guest, offline, recall, rooms-cross-browser, setup-wizard)
 ```
@@ -299,8 +299,8 @@ Verified on **Next.js `16.5.3` (Turbopack) + React `19.3.1`** after final edits 
 
 - **TypeScript (`npm run typecheck`):** Passed (`tsc --noEmit`, exit `0`)
 - **ESLint (`npm run lint`):** Passed (`eslint`, exit `0`)
-- **Unit & Integration (`npm run test`):** Passed (**`14/14` test files, `57/57` tests passed** in `862ms` across `clock`, `day1Sprint`, `planner`, `rubric`, `speechQueue`, `syllabusChapters`, `vision`, `wakeWord`, `xp`, `completion`, `privacy`, `rooms`, `roomsSync`, and `sarvam`)
-- **Production Build (`npm run build`):** Passed (**`33/33` static pages** compiled cleanly)
-- **Browser E2E (`npm run test:e2e`):** Passed (**`18/18` Playwright tests** in `1.9m` across desktop `[chromium]` `9/9` and mobile `[mobile-chromium]` `390×844` `9/9` covering `focus`, `gates`, `guest`, `offline`, `recall`, `rooms-cross-browser`, and `setup-wizard` text + PNG OCR)
-- **Live Server & API Crawl (`npm run start -- -p 3000 -H 127.0.0.1`):** Passed across `16` routes on desktop (`1280×720`) and mobile (`390×844`) (`32/32` HTTP `200`, `0` console/page/hydration `#418`/subresource errors, `0` horizontal overflow) plus live `HTTP 200` (`live_sarvam`) checks on `/api/capabilities`, `/api/translate`, `/api/plan`, and `/api/teach`.
+- **Unit & Integration (`npm run test`):** Passed (**`16/16` test files, `67/67` tests passed** in `1.70s` across `clock`, `day1Sprint`, `normalFocusTimer`, `planner`, `rubric`, `speechQueue`, `studyBuddyMessages`, `syllabusChapters`, `vision`, `wakeWord`, `xp`, `completion`, `privacy`, `rooms`, `roomsSync`, and `sarvam`)
+- **Production Build (`npm run build`):** Passed (**`34/34` static pages** generated in `455ms`; compiled in `2.8s`)
+- **Browser E2E (`npm run test:e2e`):** Passed (**`18/18` Playwright tests** in `2.0m` across desktop `[chromium]` `9/9` and mobile `[mobile-chromium]` `390×844` `9/9` covering `focus`, `gates`, `guest`, `offline`, `recall`, `rooms-cross-browser`, and `setup-wizard` text + PNG OCR)
+- **Live Server & API Crawl (`npm run start -- -p 3000 -H 127.0.0.1`):** Passed across `16` routes on desktop (`1280×720`) and mobile (`390×844`) (`32/32` HTTP `200`, `0` console/page/network errors, `0` horizontal overflow, `0` visible demo labels) plus live `HTTP 200` checks on `/api/capabilities` (`live_sarvam`, 7 products), `/api/translate` (`live_sarvam`), `/api/plan` (`live_sarvam`), `/api/teach` (`live_sarvam`), `/api/quiz`, and `/api/grade` (`live_sarvam`).
 - **Hardware Caveat:** Automated headless Chromium runs do not attach physical webcam or microphone devices, so live camera MediaPipe tracking and live microphone speech capture should be verified interactively in desktop Chrome with local permissions enabled.

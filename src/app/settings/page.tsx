@@ -30,6 +30,7 @@ export default function SettingsPage() {
   const { profile, loading, capabilities, updateProfile, updatePreferences, refreshProfile, pushToast } =
     useApp();
   const [confirmReset, setConfirmReset] = useState(false);
+  const [resetting, setResetting] = useState(false);
   const [testedLangPreview, setTestedLangPreview] = useState<{ label: string; text: string; romanized?: string } | null>(null);
 
   useEffect(() => {
@@ -59,6 +60,8 @@ export default function SettingsPage() {
   };
 
   const handleResetLocal = async () => {
+    if (resetting) return;
+    setResetting(true);
     try {
       speechQueue.stopAll();
       await resetAllLocalData();
@@ -85,7 +88,7 @@ export default function SettingsPage() {
       setConfirmReset(false);
       pushToast({
         title: 'Local guest workspace reset',
-        description: 'Fresh Chemistry sample restored with clean progress.',
+        description: 'Fresh Chemistry starter course restored with clean progress.',
         variant: 'info',
       });
     } catch (err) {
@@ -94,6 +97,8 @@ export default function SettingsPage() {
         description: err instanceof Error ? err.message : 'Could not reset local workspace.',
         variant: 'warning',
       });
+    } finally {
+      setResetting(false);
     }
   };
 
@@ -222,16 +227,24 @@ export default function SettingsPage() {
           </div>
         </section>
 
-        {/* Judge Demo Thresholds */}
-        <section className="rounded-[12px] bg-[#0F1011] border border-[#D29922]/40 p-5 space-y-2">
+        {/* Presence Check Timing */}
+        <section
+          aria-label="Presence Check Timing"
+          className="rounded-[12px] bg-[#0F1011] border border-[#D29922]/40 p-5 space-y-2"
+        >
           <div className="flex items-center justify-between gap-2">
-            <h2 className="font-heading text-sm font-semibold text-[#F0B45C] flex items-center gap-2">
-              <Clock className="w-4 h-4" />
-              Accelerated Presence Demo Setting (Simulation Thresholds Only)
-            </h2>
+            <div>
+              <span className="text-[11px] font-medium uppercase tracking-wider text-[#8A8F98]">
+                Presence Check Timing
+              </span>
+              <h2 className="font-heading text-sm font-semibold text-[#F0B45C] flex items-center gap-2 mt-0.5">
+                <Clock className="w-4 h-4" />
+                Accelerated Presence Checks
+              </h2>
+            </div>
             <input
               type="checkbox"
-              aria-label="Enable accelerated demo presence thresholds"
+              aria-label="Enable accelerated presence checks"
               disabled={loading}
               checked={profile?.preferences.demoPresenceThresholds ?? false}
               onChange={(e) => updatePreferences({ demoPresenceThresholds: e.target.checked })}
@@ -239,7 +252,7 @@ export default function SettingsPage() {
             />
           </div>
           <p className="text-xs text-[#8A8F98]">
-            When enabled for the 90-second live demonstration, absence thresholds shorten from standard (5s cue / 15s prompt / 30s pause) to (2s / 5s / 8s). Never alters elapsed time, camera input, or XP.
+            Shortens webcam absence checks to 2s/2s/8s (default 3s/3s/30s). Never alters elapsed time, camera input, or XP.
           </p>
         </section>
 
@@ -253,7 +266,7 @@ export default function SettingsPage() {
             <span className="text-[#8A8F98]">
               Active Mode:{' '}
               <strong className="text-[#F7F8F8]">
-                {capabilities.liveSarvamReady ? 'Live Sarvam' : 'Practice Demo (Local Deterministic)'}
+                {capabilities.liveSarvamReady ? 'Live Sarvam' : 'Offline Local Mode'}
               </strong>{' '}
               • ₹{capabilities.remainingInr} remaining
             </span>
@@ -374,10 +387,10 @@ export default function SettingsPage() {
               </Button>
             ) : (
               <div className="flex items-center gap-2">
-                <Button variant="danger" onClick={handleResetLocal}>
-                  Confirm Wipe &amp; Reseed Demo
+                <Button variant="danger" disabled={resetting} onClick={handleResetLocal}>
+                  {resetting ? 'Resetting...' : 'Confirm Reset Workspace'}
                 </Button>
-                <Button variant="ghost" onClick={() => setConfirmReset(false)}>
+                <Button variant="ghost" disabled={resetting} onClick={() => setConfirmReset(false)}>
                   Cancel
                 </Button>
               </div>

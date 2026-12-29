@@ -204,7 +204,7 @@ export function GlassSetupWizard({
       if (wantMic) setMicPerm('denied');
       pushToast({
         title: 'Browser camera/mic API unavailable here',
-        description: 'You can continue smoothly — all timers, syllabus tools, and text/voice demos stay unlocked.',
+        description: 'You can continue smoothly — all timers, syllabus tools, and text/voice modes stay unlocked.',
         variant: 'info',
       });
       return;
@@ -327,10 +327,14 @@ export function GlassSetupWizard({
       pushToast({ title: 'Still reading your uploaded syllabus — one moment!', variant: 'info' });
       return;
     }
+    const starterSyllabusLabel =
+      classLevel.trim() && !classLevel.includes('Class 12')
+        ? `Load ${classLevel.trim()} Syllabus`
+        : 'Load Class 12 Syllabus';
     const rawInput = syllabusText.trim();
     if (!rawInput) {
       setUploadError(
-        'Please upload a readable syllabus image/PDF, explain your chapters aloud, paste topics below, or explicitly click "Load sample chapters".'
+        `Please upload a readable syllabus image/PDF, explain your chapters aloud, paste topics below, or click "${starterSyllabusLabel}".`
       );
       pushToast({ title: 'Syllabus needed first', description: 'Upload, speak, or paste your chapters to continue.', variant: 'warning' });
       return;
@@ -824,7 +828,7 @@ export function GlassSetupWizard({
           </div>
 
           <div className="grid sm:grid-cols-2 gap-3">
-            <label className="cursor-pointer rounded-[12px] bg-white/[0.04] hover:bg-white/[0.07] border border-dashed border-white/[0.18] p-3.5 flex items-center gap-3 transition">
+            <label className="cursor-pointer rounded-[12px] bg-white/[0.04] hover:bg-white/[0.07] border border-dashed border-white/[0.18] focus-within:ring-2 focus-within:ring-[#5E6AD2] p-3.5 flex items-center gap-3 transition">
               <div className="w-9 h-9 rounded-[9px] bg-[#5E6AD2]/20 border border-[#5E6AD2]/40 flex items-center justify-center shrink-0">
                 {extractBusy ? (
                   <Loader2 className="w-4 h-4 text-[#9AA5F6] animate-spin" />
@@ -845,7 +849,7 @@ export function GlassSetupWizard({
                 disabled={extractBusy}
                 accept=".pdf,.txt,.md,.docx,.zip,.png,.jpg,.jpeg,.webp,.tif,.tiff"
                 onChange={handleSyllabusFileUpload}
-                className="hidden"
+                className="sr-only"
               />
             </label>
 
@@ -921,11 +925,13 @@ export function GlassSetupWizard({
                   replaceImagePreviewUrl(null);
                   setUploadedFileName(null);
                   setSyllabusText(getSampleSyllabusForClass(effectiveClassLevel));
-                  setUploadStatus(`Loaded sample ${effectiveClassLevel} chapters (intentionally unordered to preview auto-sorting!).`);
+                  setUploadStatus(`Loaded ${effectiveClassLevel} syllabus chapters (intentionally unordered to preview auto-sorting!).`);
                 }}
                 className="text-[11px] text-[#9AA5F6] hover:text-white underline cursor-pointer"
               >
-                Load sample {classLevel.trim() || 'General'} chapters
+                {classLevel.trim() && !classLevel.includes('Class 12')
+                  ? `Load ${classLevel.trim()} Syllabus`
+                  : 'Load Class 12 Syllabus'}
               </button>
             </div>
             <textarea

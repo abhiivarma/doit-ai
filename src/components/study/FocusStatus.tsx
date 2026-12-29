@@ -92,7 +92,7 @@ export function FocusStatusBar({
         }`}
       >
         <Cpu className="w-3.5 h-3.5" />
-        <span>{mode === 'live_sarvam' ? 'Live Sarvam' : 'Practice Demo'}</span>
+        <span>{mode === 'live_sarvam' ? 'Live Sarvam' : 'Local Mode'}</span>
       </span>
     </div>
   );

@@ -7,6 +7,7 @@ import { Plus, Play, Lock, Unlock, Trash2, Check, ArrowLeft } from 'lucide-react
 import { AppShell } from '@/components/ui/AppShell';
 import { Button } from '@/components/ui/Button';
 import { useApp } from '@/components/providers/AppProvider';
+import { setSavedActiveCourseId } from '@/lib/local/activeCourse';
 import { db, GUEST_OWNER_ID, seedChemistryDemo } from '@/lib/local/db';
 import { createId } from '@/lib/utils';
 import type { Course, StudyTask, Topic } from '@/lib/contracts/entities';
@@ -19,7 +20,13 @@ interface TaskDraft {
 
 export default function PlanDetailPage() {
   const params = useParams<{ id: string }>();
-  const courseId = decodeURIComponent(params.id || '');
+  const rawCourseId = params?.id || '';
+  let courseId = rawCourseId;
+  try {
+    courseId = decodeURIComponent(rawCourseId);
+  } catch {
+    courseId = rawCourseId;
+  }
   const { pushToast } = useApp();
 
   const [course, setCourse] = useState<Course | null>(null);
@@ -182,42 +189,44 @@ export default function PlanDetailPage() {
     try {
       const now = new Date().toISOString();
       const topicId = topics[0]?.id ?? createId('topic');
-      if (topics.length === 0) {
-        await db.topics.put({
-          id: topicId,
-          ownerId: GUEST_OWNER_ID,
-          courseId: course.id,
-          parentId: null,
-          chapterTitle: course.title,
-          title: newTaskTitle.trim(),
-          confidence: 3,
-          orderIndex: 1,
-          createdAt: now,
-        });
-      }
-
       const maxOrder = tasks.reduce((m, t) => Math.max(m, t.orderIndex), 0);
       const mins = Math.max(5, Math.min(120, Math.round(Number(newTaskMins) || 15)));
 
-      await db.tasks.put({
-        id: createId('task'),
-        ownerId: GUEST_OWNER_ID,
-        courseId: course.id,
-        topicId,
-        chapterTitle: topics[0]?.chapterTitle ?? course.title,
-        questionGroup: 'Custom Block',
-        title: newTaskTitle.trim(),
-        objective: `Explain and verify understanding of ${newTaskTitle.trim()}`,
-        completionEvidence: 'Short recall explanation',
-        marks: null,
-        plannedMinutes: mins,
-        orderIndex: maxOrder + 1,
-        dueAt: course.deadline,
-        status: 'pending',
-        lockedByUser: false,
-        sourceRefs: [],
-        createdAt: now,
-        updatedAt: now,
+      await db.transaction('rw', [db.topics, db.tasks], async () => {
+        if (topics.length === 0) {
+          await db.topics.put({
+            id: topicId,
+            ownerId: GUEST_OWNER_ID,
+            courseId: course.id,
+            parentId: null,
+            chapterTitle: course.title,
+            title: newTaskTitle.trim(),
+            confidence: 3,
+            orderIndex: 1,
+            createdAt: now,
+          });
+        }
+
+        await db.tasks.put({
+          id: createId('task'),
+          ownerId: GUEST_OWNER_ID,
+          courseId: course.id,
+          topicId,
+          chapterTitle: topics[0]?.chapterTitle ?? course.title,
+          questionGroup: 'Custom Block',
+          title: newTaskTitle.trim(),
+          objective: `Explain and verify understanding of ${newTaskTitle.trim()}`,
+          completionEvidence: 'Short recall explanation',
+          marks: null,
+          plannedMinutes: mins,
+          orderIndex: maxOrder + 1,
+          dueAt: course.deadline,
+          status: 'pending',
+          lockedByUser: false,
+          sourceRefs: [],
+          createdAt: now,
+          updatedAt: now,
+        });
       });
       setNewTaskTitle('');
       setNewTaskMins('15');
@@ -272,7 +281,12 @@ export default function PlanDetailPage() {
               Edit task names, estimated minutes, marks, locks, or completion status cleanly.
             </p>
           </div>
-          <Link href="/today">
+          <Link
+            href="/today"
+            onClick={() => {
+              if (course) setSavedActiveCourseId(course.id);
+            }}
+          >
             <Button variant="mint">Open Today&apos;s Focus</Button>
           </Link>
         </header>

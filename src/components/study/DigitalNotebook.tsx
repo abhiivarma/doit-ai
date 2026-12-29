@@ -1,6 +1,6 @@
 'use client';
 
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Save, StickyNote } from 'lucide-react';
 import { db } from '@/lib/local/db';
 
@@ -13,14 +13,26 @@ export function DigitalNotebook({
 }) {
   const [notes, setNotes] = useState(initialNotes);
   const [savedLabel, setSavedLabel] = useState<'saved' | 'saving'>('saved');
+  const mountedRef = useRef(true);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
 
   const handleChange = (val: string) => {
     setNotes(val);
     setSavedLabel('saving');
     db.tasks
       .update(taskId, { notesMarkdown: val, updatedAt: new Date().toISOString() })
-      .then(() => setSavedLabel('saved'))
-      .catch(() => setSavedLabel('saved'));
+      .then(() => {
+        if (mountedRef.current) setSavedLabel('saved');
+      })
+      .catch(() => {
+        if (mountedRef.current) setSavedLabel('saved');
+      });
   };
 
   return (

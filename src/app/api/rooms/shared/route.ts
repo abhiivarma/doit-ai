@@ -82,6 +82,8 @@ const SeparatedQuestionSchema = z.object({
   order: z.number().int().min(0).max(1000).optional(),
   topic: z.string().max(200),
   question: z.string().max(2000),
+  hint: z.string().max(1000).optional(),
+  generated: z.boolean().optional(),
   marks: z.number().nullable().optional(),
   page: z.number().int().min(1).max(2000).optional(),
   sourceExcerpt: z.string().max(4000).optional(),
