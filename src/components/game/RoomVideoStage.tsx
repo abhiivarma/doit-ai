@@ -221,6 +221,9 @@ function RemoteVideoCard({
       (liveVideoReady || (peer.stream?.getVideoTracks().some((t) => t.readyState === 'live') ?? false))
   );
 
+  const audioCount = peer.stream?.getAudioTracks().filter((t) => t.readyState === 'live').length ?? 0;
+  const videoCount = peer.stream?.getVideoTracks().filter((t) => t.readyState === 'live').length ?? 0;
+
   return (
     <div
       className={`relative rounded-[10px] bg-[#08090A] border overflow-hidden aspect-video flex items-center justify-center transition-shadow ${
@@ -254,22 +257,29 @@ function RemoteVideoCard({
             {peer.alias.slice(0, 1).toUpperCase()}
           </div>
           <span>{peer.alias}</span>
-          {peer.connState === 'connecting' && (
-            <span className="text-[10px] text-[#E3B341]">Connecting…</span>
-          )}
-          {peer.connState === 'failed' && (
-            <span className="text-[10px] text-[#FF7B72]">Reconnecting…</span>
-          )}
         </div>
       )}
 
-      {/* Top-Left: Screen Sharing badge */}
-      {peer.isScreenSharing && (
-        <span className="absolute top-2 left-2 z-20 inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-[#5865F2]/85 text-[10px] font-medium text-white">
-          <MonitorUp className="w-3 h-3" />
-          Screen
+      {/* Top-Left: Visible ICE state + live A/V track count badge (plus Screen badge if sharing) */}
+      <div className="absolute top-2 left-2 z-20 flex flex-wrap items-center gap-1 pointer-events-none">
+        {peer.isScreenSharing && (
+          <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-[#5865F2]/85 text-[10px] font-medium text-white">
+            <MonitorUp className="w-3 h-3" />
+            Screen
+          </span>
+        )}
+        <span
+          className={`px-1.5 py-0.5 rounded bg-[#08090A]/85 border border-[#23252A] font-mono text-[9px] ${
+            peer.iceState === 'connected' || peer.iceState === 'completed'
+              ? 'text-[#3FB950]'
+              : peer.iceState === 'failed' || peer.iceState === 'disconnected'
+                ? 'text-[#FF7B72]'
+                : 'text-[#E3B341]'
+          }`}
+        >
+          ICE: {peer.iceState ?? 'new'} | Tracks: {audioCount}A/{videoCount}V
         </span>
-      )}
+      </div>
 
       {/* Top-Right: Pin / Spotlight + Host Moderation Controls */}
       <div className="absolute top-2 right-2 z-20 flex items-center gap-1">
@@ -370,6 +380,7 @@ export function RoomVideoStage({
   const screenStreamRef = useRef<MediaStream | null>(null);
   const peerIdRef = useRef<string>('');
   const pcsRef = useRef<Map<string, RTCPeerConnection>>(new Map());
+  const remoteStreamsRef = useRef<Map<string, MediaStream>>(new Map());
   const remoteMetaRef = useRef<Map<string, { alias: string; hasVideo: boolean; hasAudio: boolean; isScreenSharing?: boolean }>>(new Map());
   const pendingIceRef = useRef<Map<string, RTCIceCandidateInit[]>>(new Map());
   const makingOfferRef = useRef<Set<string>>(new Set());
@@ -489,6 +500,7 @@ export function RoomVideoStage({
       }
     });
     pcsRef.current.clear();
+    remoteStreamsRef.current.clear();
     remoteMetaRef.current.clear();
     pendingIceRef.current.clear();
     makingOfferRef.current.clear();
@@ -498,19 +510,32 @@ export function RoomVideoStage({
   const attachLocalTracksToPc = useCallback(
     async (pc: RTCPeerConnection, stream: MediaStream | null, ensureRecvTransceivers: boolean) => {
       for (const kind of ['video', 'audio'] as const) {
-        const track = stream?.getTracks().find((t) => t.kind === kind) ?? null;
+        const track = stream?.getTracks().find((t) => t.kind === kind && t.readyState === 'live') ?? null;
+        const sender = pc.getSenders().find((s) => s.track?.kind === kind);
         const transceiver = pc
           .getTransceivers()
           .find((t) => t.receiver.track?.kind === kind || t.sender.track?.kind === kind);
+
         if (transceiver) {
-          await transceiver.sender.replaceTrack(track).catch(() => undefined);
           try {
+            await transceiver.sender.replaceTrack(track);
             transceiver.direction = track ? 'sendrecv' : 'recvonly';
-          } catch {
-            // ignore on closing PCs
+          } catch (err) {
+            console.error(`[RTC] replaceTrack(${kind}) failed:`, err);
+            if (track && stream && !sender) {
+              try {
+                pc.addTrack(track, stream);
+              } catch (addErr) {
+                console.error(`[RTC] addTrack(${kind}) fallback failed:`, addErr);
+              }
+            }
           }
         } else if (track && stream) {
-          pc.addTrack(track, stream);
+          try {
+            pc.addTrack(track, stream);
+          } catch (err) {
+            console.error(`[RTC] addTrack(${kind}) failed:`, err);
+          }
         } else if (ensureRecvTransceivers) {
           pc.addTransceiver(kind, { direction: 'recvonly' });
         }
@@ -524,7 +549,11 @@ export function RoomVideoStage({
     if (!queued?.length) return;
     pendingIceRef.current.delete(remoteId);
     for (const candidate of queued) {
-      await pc.addIceCandidate(new RTCIceCandidate(candidate)).catch(() => undefined);
+      try {
+        await pc.addIceCandidate(new RTCIceCandidate(candidate));
+      } catch (err) {
+        console.error(`[RTC] addIceCandidate (flushed) failed for ${remoteId}:`, err);
+      }
     }
   }, []);
 
@@ -575,8 +604,23 @@ export function RoomVideoStage({
       };
 
       pc.ontrack = (ev) => {
-        const baseStream = ev.streams[0];
-        const freshStream = baseStream ? new MediaStream(baseStream.getTracks()) : new MediaStream([ev.track]);
+        const incomingStream = ev.streams[0] ?? new MediaStream([ev.track]);
+        const existingStream = remoteStreamsRef.current.get(remoteId);
+        const mergedTracks: MediaStreamTrack[] = [];
+        const seenIds = new Set<string>();
+        const pushUnique = (t: MediaStreamTrack) => {
+          if (t.readyState === 'live' && !seenIds.has(t.id)) {
+            seenIds.add(t.id);
+            mergedTracks.push(t);
+          }
+        };
+        existingStream?.getTracks().forEach(pushUnique);
+        incomingStream.getTracks().forEach(pushUnique);
+        pushUnique(ev.track);
+
+        const boundStream = new MediaStream(mergedTracks);
+        remoteStreamsRef.current.set(remoteId, boundStream);
+
         const meta = remoteMetaRef.current.get(remoteId);
         const itemAlias = meta?.alias || remoteAlias;
         const itemHasVideo = meta?.hasVideo ?? (ev.track.kind === 'video' ? true : hasVideo);
@@ -585,26 +629,15 @@ export function RoomVideoStage({
         setRemotePeers((prev) => {
           const idx = prev.findIndex((p) => p.peerId === remoteId);
           const prevItem = idx >= 0 ? prev[idx] : null;
-          const combinedTracks = prevItem?.stream
-            ? new MediaStream([
-                ...prevItem.stream.getTracks().filter((t) => t.id !== ev.track.id && t.readyState === 'live'),
-                ...(baseStream ? baseStream.getTracks() : [ev.track]),
-              ])
-            : freshStream;
-          const uniqueTracks: MediaStreamTrack[] = [];
-          const seenTrackIds = new Set<string>();
-          combinedTracks.getTracks().forEach((t) => {
-            if (!seenTrackIds.has(t.id)) {
-              seenTrackIds.add(t.id);
-              uniqueTracks.push(t);
-            }
-          });
           const item: RemotePeerTile = {
             peerId: remoteId,
             alias: itemAlias,
-            stream: new MediaStream(uniqueTracks),
+            stream: boundStream,
             hasVideo: ev.track.kind === 'video' ? (meta?.hasVideo ?? true) : (prevItem?.hasVideo ?? itemHasVideo),
             hasAudio: ev.track.kind === 'audio' ? (meta?.hasAudio ?? true) : (prevItem?.hasAudio ?? itemHasAudio),
+            isScreenSharing: meta?.isScreenSharing ?? prevItem?.isScreenSharing,
+            connState: pc.connectionState,
+            iceState: pc.iceConnectionState,
           };
           if (idx >= 0) {
             const next = [...prev];
@@ -647,8 +680,8 @@ export function RoomVideoStage({
           isScreenSharing: screenSharingRef.current,
           sdp: offer,
         });
-      } catch {
-        // ignore transient signaling error during unmount
+      } catch (err) {
+        console.error(`[RTC] sendOfferToPeer / setLocalDescription failed for ${remoteId}:`, err);
       } finally {
         makingOfferRef.current.delete(remoteId);
       }
@@ -892,6 +925,7 @@ export function RoomVideoStage({
         const pc = pcsRef.current.get(msg.from);
         pc?.close();
         pcsRef.current.delete(msg.from);
+        remoteStreamsRef.current.delete(msg.from);
         remoteMetaRef.current.delete(msg.from);
         pendingIceRef.current.delete(msg.from);
         setRemotePeers((prev) => prev.filter((p) => p.peerId !== msg.from));
@@ -991,25 +1025,38 @@ export function RoomVideoStage({
         const collision = makingOfferRef.current.has(msg.from) || pc.signalingState !== 'stable';
         if (collision) {
           if (!polite) return;
-          await pc.setLocalDescription({ type: 'rollback' }).catch(() => undefined);
+          try {
+            await pc.setLocalDescription({ type: 'rollback' });
+          } catch (err) {
+            console.error(`[RTC] rollback failed for ${msg.from}:`, err);
+          }
         }
 
-        await pc.setRemoteDescription(new RTCSessionDescription(msg.sdp));
+        try {
+          await pc.setRemoteDescription(new RTCSessionDescription(msg.sdp));
+        } catch (err) {
+          console.error(`[RTC] setRemoteDescription(OFFER) failed for ${msg.from}:`, err);
+          return;
+        }
         await flushPendingIce(msg.from, pc);
         await attachLocalTracksToPc(pc, getComposedOutgoingStream(), false);
-        const answer = await pc.createAnswer();
-        await pc.setLocalDescription(answer);
-        sendSignal({
-          type: 'ANSWER',
-          roomId,
-          from: peerId,
-          to: msg.from,
-          alias: selfAliasRef.current,
-          hasVideo: camOnRef.current,
-          hasAudio: micOnRef.current,
-          isScreenSharing: screenSharingRef.current,
-          sdp: answer,
-        });
+        try {
+          const answer = await pc.createAnswer();
+          await pc.setLocalDescription(answer);
+          sendSignal({
+            type: 'ANSWER',
+            roomId,
+            from: peerId,
+            to: msg.from,
+            alias: selfAliasRef.current,
+            hasVideo: camOnRef.current,
+            hasAudio: micOnRef.current,
+            isScreenSharing: screenSharingRef.current,
+            sdp: answer,
+          });
+        } catch (err) {
+          console.error(`[RTC] createAnswer/setLocalDescription failed for ${msg.from}:`, err);
+        }
       } else if (msg.type === 'ANSWER') {
         const prevMeta = remoteMetaRef.current.get(msg.from);
         if (prevMeta || msg.alias) {
@@ -1029,8 +1076,12 @@ export function RoomVideoStage({
         }
         const pc = pcsRef.current.get(msg.from);
         if (pc && pc.signalingState === 'have-local-offer') {
-          await pc.setRemoteDescription(new RTCSessionDescription(msg.sdp));
-          await flushPendingIce(msg.from, pc);
+          try {
+            await pc.setRemoteDescription(new RTCSessionDescription(msg.sdp));
+            await flushPendingIce(msg.from, pc);
+          } catch (err) {
+            console.error(`[RTC] setRemoteDescription(ANSWER) failed for ${msg.from}:`, err);
+          }
         }
       } else if (msg.type === 'ICE') {
         const pc = pcsRef.current.get(msg.from);
@@ -1039,7 +1090,11 @@ export function RoomVideoStage({
           list.push(msg.candidate);
           pendingIceRef.current.set(msg.from, list);
         } else {
-          pc.addIceCandidate(new RTCIceCandidate(msg.candidate)).catch(() => undefined);
+          try {
+            await pc.addIceCandidate(new RTCIceCandidate(msg.candidate));
+          } catch (err) {
+            console.error(`[RTC] addIceCandidate failed for ${msg.from}:`, err);
+          }
         }
       }
     };
