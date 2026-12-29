@@ -51,6 +51,25 @@ function buildIceServers(): RTCIceServer[] {
       ...(turnUser ? { username: turnUser } : {}),
       ...(turnCred ? { credential: turnCred } : {}),
     });
+  } else {
+    // Public OpenRelay TURN fallback so Wi-Fi <-> Mobile Hotspot (CGNAT / symmetric NAT) connects out of the box!
+    servers.push(
+      {
+        urls: 'turn:openrelay.metered.ca:80',
+        username: 'openrelayproject',
+        credential: 'openrelayproject',
+      },
+      {
+        urls: 'turn:openrelay.metered.ca:443',
+        username: 'openrelayproject',
+        credential: 'openrelayproject',
+      },
+      {
+        urls: 'turn:openrelay.metered.ca:443?transport=tcp',
+        username: 'openrelayproject',
+        credential: 'openrelayproject',
+      }
+    );
   }
   return servers;
 }
@@ -373,6 +392,7 @@ export function RoomVideoStage({
   const [diagnosticsOpen, setDiagnosticsOpen] = useState(false);
   const [permSnap, setPermSnap] = useState<MediaPermissionSnapshot | null>(null);
   const [realtimeStatus, setRealtimeStatus] = useState<'connecting' | 'connected' | 'offline'>('connecting');
+  const [turnActive, setTurnActive] = useState(true);
   const [localStreamState, setLocalStreamState] = useState<MediaStream | null>(null);
 
   const localVideoRef = useRef<HTMLVideoElement | null>(null);
@@ -380,6 +400,8 @@ export function RoomVideoStage({
   const screenStreamRef = useRef<MediaStream | null>(null);
   const peerIdRef = useRef<string>('');
   const pcsRef = useRef<Map<string, RTCPeerConnection>>(new Map());
+  const iceServersRef = useRef<RTCIceServer[]>(buildIceServers());
+  const iceRetryTimersRef = useRef<Map<string, ReturnType<typeof setTimeout>>>(new Map());
   const remoteStreamsRef = useRef<Map<string, MediaStream>>(new Map());
   const remoteMetaRef = useRef<Map<string, { alias: string; hasVideo: boolean; hasAudio: boolean; isScreenSharing?: boolean }>>(new Map());
   const pendingIceRef = useRef<Map<string, RTCIceCandidateInit[]>>(new Map());
@@ -492,6 +514,8 @@ export function RoomVideoStage({
   }, []);
 
   const closeAllPcs = useCallback(() => {
+    iceRetryTimersRef.current.forEach((t) => clearTimeout(t));
+    iceRetryTimersRef.current.clear();
     pcsRef.current.forEach((pc) => {
       try {
         pc.close();
@@ -565,9 +589,47 @@ export function RoomVideoStage({
       remoteMetaRef.current.set(remoteId, { alias: remoteAlias, hasVideo, hasAudio });
 
       const pc = new RTCPeerConnection({
-        iceServers: buildIceServers(),
-        iceCandidatePoolSize: 4,
+        iceServers: iceServersRef.current,
+        iceCandidatePoolSize: 6,
+        bundlePolicy: 'max-bundle',
+        rtcpMuxPolicy: 'require',
       });
+
+      const scheduleIceRecovery = (reason: string) => {
+        if (iceRetryTimersRef.current.has(remoteId)) return;
+        const timer = setTimeout(() => {
+          iceRetryTimersRef.current.delete(remoteId);
+          const curPc = pcsRef.current.get(remoteId);
+          if (!curPc || curPc.connectionState === 'connected' || curPc.connectionState === 'closed') return;
+          if (curPc.iceConnectionState === 'connected' || curPc.iceConnectionState === 'completed') return;
+          console.warn(`[RTC] Auto-recovering ICE for ${remoteId} (${reason})`);
+          try {
+            curPc.restartIce();
+            if (curPc.signalingState === 'stable') {
+              void curPc
+                .createOffer({ iceRestart: true })
+                .then(async (offer) => {
+                  await curPc.setLocalDescription(offer);
+                  sendSignal({
+                    type: 'OFFER',
+                    roomId,
+                    from: peerIdRef.current,
+                    to: remoteId,
+                    alias: selfAliasRef.current,
+                    hasVideo: camOnRef.current,
+                    hasAudio: micOnRef.current,
+                    isScreenSharing: screenSharingRef.current,
+                    sdp: offer,
+                  });
+                })
+                .catch((err) => console.error(`[RTC] ICE restart offer failed for ${remoteId}:`, err));
+            }
+          } catch (err) {
+            console.error(`[RTC] restartIce failed for ${remoteId}:`, err);
+          }
+        }, reason === 'failed' ? 600 : 2800);
+        iceRetryTimersRef.current.set(remoteId, timer);
+      };
 
       pc.onconnectionstatechange = () => {
         const st = pc.connectionState;
@@ -575,12 +637,14 @@ export function RoomVideoStage({
         setRemotePeers((prev) =>
           prev.map((p) => (p.peerId === remoteId ? { ...p, connState: st, iceState: iceSt } : p))
         );
-        if (st === 'failed') {
-          try {
-            pc.restartIce();
-          } catch {
-            // ignore
+        if (st === 'connected') {
+          const t = iceRetryTimersRef.current.get(remoteId);
+          if (t) {
+            clearTimeout(t);
+            iceRetryTimersRef.current.delete(remoteId);
           }
+        } else if (st === 'failed' || st === 'disconnected') {
+          scheduleIceRecovery(st);
         }
       };
 
@@ -589,6 +653,9 @@ export function RoomVideoStage({
         setRemotePeers((prev) =>
           prev.map((p) => (p.peerId === remoteId ? { ...p, iceState: iceSt } : p))
         );
+        if (iceSt === 'failed' || iceSt === 'disconnected') {
+          scheduleIceRecovery(iceSt);
+        }
       };
 
       pc.onicecandidate = (ev) => {
@@ -779,6 +846,27 @@ export function RoomVideoStage({
     }
   }, [attachLocalTracksToPc, getComposedOutgoingStream, roomId, sendOfferToPeer, sendSignal, stopScreenShare]);
 
+  // Hydrate server-provided STUN + TURN credentials once on mount (works over mobile hotspots & strict NATs)
+  useEffect(() => {
+    let active = true;
+    void fetch('/api/rooms/ice')
+      .then((res) => (res.ok ? res.json() : null))
+      .then((json: { ok?: boolean; data?: { iceServers?: RTCIceServer[] } } | null) => {
+        if (active && json?.ok && Array.isArray(json.data?.iceServers) && json.data.iceServers.length > 0) {
+          iceServersRef.current = json.data.iceServers;
+          setTurnActive(
+            json.data.iceServers.some((s) =>
+              (Array.isArray(s.urls) ? s.urls : [s.urls]).some((u) => u.startsWith('turn'))
+            )
+          );
+        }
+      })
+      .catch(() => undefined);
+    return () => {
+      active = false;
+    };
+  }, []);
+
   // Refresh AV diagnostics permissions when drawer opens
   useEffect(() => {
     if (!diagnosticsOpen) return;
@@ -845,7 +933,14 @@ export function RoomVideoStage({
 
       try {
         const stream = await navigator.mediaDevices.getUserMedia({
-          video: camOn ? { width: { ideal: 640 }, height: { ideal: 480 }, facingMode: 'user' } : false,
+          video: camOn
+            ? {
+                width: { ideal: 640, max: 960 },
+                height: { ideal: 480, max: 720 },
+                frameRate: { ideal: 24, max: 30 },
+                facingMode: 'user',
+              }
+            : false,
           audio: micOn ? { echoCancellation: true, noiseSuppression: true, autoGainControl: true } : false,
         });
         if (cancelled) {
@@ -1548,9 +1643,9 @@ export function RoomVideoStage({
               </p>
             </div>
             <div className="rounded bg-[#0F1011] border border-[#23252A] p-2">
-              <p className="text-[10px] uppercase text-[#62666D]">Signaling</p>
+              <p className="text-[10px] uppercase text-[#62666D]">Signaling &amp; TURN</p>
               <p className={`font-mono ${realtimeStatus === 'connected' ? 'text-[#3FB950]' : 'text-[#E3B341]'}`}>
-                RT: {realtimeStatus} • Peers: {remotePeers.length}
+                RT: {realtimeStatus} • TURN: {turnActive ? 'ON' : 'OFF'}
               </p>
             </div>
           </div>
