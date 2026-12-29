@@ -17,12 +17,10 @@ import {
   MessageSquare,
   CalendarClock,
   Upload,
-  Send,
   Sparkles,
   Loader2,
   Headphones,
   Calendar,
-  Bot,
   Volume2,
   VolumeX,
 } from 'lucide-react';
@@ -30,6 +28,10 @@ import { AppShell } from '@/components/ui/AppShell';
 import { Button } from '@/components/ui/Button';
 import { RoomBoard } from '@/components/game/RoomBoard';
 import { RoomVideoStage } from '@/components/game/RoomVideoStage';
+import { GeminiLivePanel } from '@/components/game/GeminiLivePanel';
+import { StudyRoomChat } from '@/components/game/StudyRoomChat';
+import { RoomMeetingChat } from '@/components/game/RoomMeetingChat';
+import { RoomRecapCard } from '@/components/game/RoomRecapCard';
 import { useApp } from '@/components/providers/AppProvider';
 import { formatDurationClock } from '@/features/session/clock';
 import { readDocumentWithSarvamOrLocal } from '@/features/learning/docReader';
@@ -77,7 +79,8 @@ export default function RoomDetailPage() {
   } | null>(null);
 
   // Discord Lounge Chat & Live In-Room AI Co-Study Companion
-  const [chatInput, setChatInput] = useState('');
+  const [chatUnread, setChatUnread] = useState(0);
+  const [recapOpen, setRecapOpen] = useState(false);
   const [askingMiko, setAskingMiko] = useState(false);
   const [mikoRoomVoice, setMikoRoomVoice] = useState(true);
   const [mikoSpeaking, setMikoSpeaking] = useState(false);
@@ -1363,13 +1366,7 @@ export default function RoomDetailPage() {
     return updated;
   };
 
-  const handleSendChat = async (e: React.FormEvent, forceAskMiko = false) => {
-    e.preventDefault();
-    if (!chatInput.trim()) return;
-    const text = chatInput;
-    setChatInput('');
-    await sendMessage(text, 'chat', forceAskMiko);
-  };
+  // Chat submit is handled by <StudyRoomChat /> via sendMessage()
 
   const toggleReady = async () => {
     const latest = roomRef.current ?? room;
@@ -1827,6 +1824,12 @@ export default function RoomDetailPage() {
               }}
             />
 
+            <GeminiLivePanel
+              roomTopic={room.syllabusTitle || room.title}
+              selfAlias={selfAlias}
+              mikoName={profile?.preferences.mikoName ?? 'MIKO'}
+            />
+
             <div className="grid lg:grid-cols-[250px_1fr_240px] gap-4 items-start">
               {/* LEFT DISCORD CHANNEL & SPRINT RAIL */}
               <aside className="rounded-[12px] bg-[#0F1011] border border-[#23252A] p-3.5 space-y-4">
@@ -1889,7 +1892,12 @@ export default function RoomDetailPage() {
                         }`}
                       >
                         <Icon className="w-3.5 h-3.5 text-[#D0D6E0] shrink-0" />
-                        <span className="truncate">{c.label}</span>
+                        <span className="truncate flex-1 text-left">{c.label}</span>
+                        {c.id === 'lounge' && chatUnread > 0 && channel !== 'lounge' && (
+                          <span className="px-1.5 py-0.5 rounded-full bg-[#3FB950] text-[#08090A] text-[10px] font-bold leading-none">
+                            {chatUnread}
+                          </span>
+                        )}
                       </button>
                     );
                   })}
@@ -1971,6 +1979,44 @@ export default function RoomDetailPage() {
                       {mikoRoomVoice ? <Volume2 className="w-3.5 h-3.5" /> : <VolumeX className="w-3.5 h-3.5" />}
                       {mikoRoomVoice ? 'MIKO Room Voice: On' : 'MIKO Room Voice: Off'}
                     </button>
+
+                    <div className="grid grid-cols-2 gap-1.5 pt-0.5">
+                      <button
+                        type="button"
+                        data-testid="pulse-stuck-btn"
+                        onClick={() => {
+                          sfx.play('click');
+                          void sendMessage(`✋ ${selfAlias} is stuck on ${room.syllabusTitle || room.title} — can MIKO explain it simpler?`, 'chat', true);
+                        }}
+                        className="px-2 py-1.5 rounded-[7px] bg-[#E3B341]/12 hover:bg-[#E3B341]/22 border border-[#E3B341]/40 text-[10px] font-semibold text-[#FDE68A] transition cursor-pointer"
+                      >
+                        ✋ I&apos;m Stuck
+                      </button>
+                      <button
+                        type="button"
+                        data-testid="pulse-gotit-btn"
+                        onClick={() => {
+                          sfx.play('click');
+                          void sendMessage(`⚡ Got it! ${selfAlias} locked in this concept.`, 'system', false);
+                        }}
+                        className="px-2 py-1.5 rounded-[7px] bg-[#27A644]/12 hover:bg-[#27A644]/22 border border-[#27A644]/40 text-[10px] font-semibold text-[#3FB950] transition cursor-pointer"
+                      >
+                        ⚡ Got It
+                      </button>
+                    </div>
+
+                    <Button
+                      size="sm"
+                      variant="secondary"
+                      data-testid="open-recap-btn"
+                      onClick={() => {
+                        sfx.play('complete');
+                        setRecapOpen(true);
+                      }}
+                      className="w-full"
+                    >
+                      End Sprint &amp; Recap
+                    </Button>
                   </div>
                 </div>
               </aside>
@@ -1997,118 +2043,27 @@ export default function RoomDetailPage() {
                   )}
                 </div>
 
-                {/* CHANNEL 1: #study-lounge (Discord Live Chat + Quick Actions) */}
-                {channel === 'lounge' && (
-                  <div className="p-4 flex flex-col gap-4">
-                    <div className="space-y-2.5 max-h-[380px] overflow-y-auto pr-1">
-                      {(room.messages ?? []).map((m) => (
-                        <div
-                          key={m.id}
-                          className={`rounded-[9px] px-3.5 py-2.5 text-xs space-y-1.5 border ${
-                            m.kind === 'miko'
-                              ? 'bg-[#1F6FEB]/12 border-[#5E6AD2]/40 text-[#F7F8F8]'
-                              : m.kind === 'timetable'
-                                ? 'bg-[#27A644]/15 border-[#27A644]/45 text-[#F7F8F8]'
-                                : m.kind === 'system'
-                                  ? 'bg-[#141516] border-[#23252A] text-[#8A8F98]'
-                                  : 'bg-[#08090A]/80 border-[#23252A] text-[#F7F8F8]'
-                          }`}
-                        >
-                          <div className="flex items-center justify-between gap-2">
-                            <span className="font-semibold text-[#D0D6E0] inline-flex items-center gap-1.5">
-                              {m.kind === 'miko' && <Bot className="w-3.5 h-3.5 text-[#27A644]" />}
-                              {m.senderAlias}
-                            </span>
-                            <span className="text-[10px] text-[#62666D] font-timer">
-                              {new Date(m.createdAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
-                            </span>
-                          </div>
-                          <p className="leading-relaxed whitespace-pre-wrap">{m.content}</p>
-                          {m.workedExample && (
-                            <div className="rounded-[7px] bg-[#0F1011] border border-[#23252A] p-2.5 text-[11px] text-[#27A644]">
-                              <strong>Example:</strong> <span className="text-[#D0D6E0]">{m.workedExample}</span>
-                            </div>
-                          )}
-                          {m.checkQuestion && (
-                            <p className="text-[11px] text-[#D0D6E0]">
-                              <strong>MIKO Check:</strong> {m.checkQuestion}
-                            </p>
-                          )}
-                          {m.citations && m.citations.length > 0 && (
-                            <p className="text-[10px] text-[#8A8F98]">
-                              Sources: {m.citations.map((c) => `[${c.sourceId} p.${c.page}]`).join(', ')}
-                            </p>
-                          )}
-                          {m.kind === 'timetable' && (
-                            <button
-                              type="button"
-                              onClick={() => {
-                                sfx.play('tab');
-                                setChannel('exam-schedule');
-                              }}
-                              className="mt-1 inline-flex items-center gap-1 text-[11px] font-semibold text-[#27A644] hover:underline"
-                            >
-                              View Shared Exam Timetable →
-                            </button>
-                          )}
-                        </div>
-                      ))}
-                      {askingMiko && (
-                        <div className="rounded-[9px] px-3.5 py-2 text-xs bg-[#141516] border border-[#23252A] text-[#D0D6E0] inline-flex items-center gap-2">
-                          <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                          {profile?.preferences.mikoName ?? 'MIKO'} is typing an answer...
-                        </div>
-                      )}
-                    </div>
-
-                    {/* Quick classroom actions + Discord input bar */}
-                    <div className="flex flex-wrap gap-1.5">
-                      {[
-                        'Explain this topic in class step by step!',
-                        'Ask our class a direct question now!',
-                        'Starting a focused block now!',
-                        'Finished 1 topic — moving to recall check',
-                      ].map((quick) => (
-                        <button
-                          key={quick}
-                          type="button"
-                          onClick={() => sendMessage(quick, 'chat')}
-                          className="px-2.5 py-1 rounded-full bg-[#141516] border border-[#23252A] hover:border-[#D0D6E0] text-[11px] text-[#8A8F98] hover:text-[#F7F8F8] transition"
-                        >
-                          {quick}
-                        </button>
-                      ))}
-                    </div>
-
-                    <form onSubmit={(e) => handleSendChat(e, false)} className="flex flex-wrap gap-2">
-                      <input
-                        value={chatInput}
-                        onChange={(e) => setChatInput(e.target.value)}
-                        placeholder="Message #study-lounge or ask a question (? / @MIKO)..."
-                        className="flex-1 min-w-[200px] rounded-[8px] bg-[#08090A] border border-[#23252A] px-3 py-2 text-sm text-[#F7F8F8] placeholder:text-[#62666D]"
-                      />
-                      <Button type="submit" variant="mint" size="sm" disabled={askingMiko}>
-                        <Send className="w-3.5 h-3.5" />
-                        Send
-                      </Button>
-                      <Button
-                        type="button"
-                        variant="secondary"
-                        size="sm"
-                        disabled={askingMiko}
-                        onClick={(e) => {
-                          const q = chatInput.trim() || `Quiz our group quickly on ${room.syllabusTitle || room.title}`;
-                          setChatInput('');
-                          void sendMessage(q, 'chat', true);
-                          e.preventDefault();
-                        }}
-                      >
-                        <Bot className="w-3.5 h-3.5 text-[#D0D6E0]" />
-                        Ask MIKO
-                      </Button>
-                    </form>
-                  </div>
-                )}
+                {/* CHANNEL 1: #study-lounge (Always mounted so real-time chat & unread badges stay live across tabs) */}
+                <div className={channel === 'lounge' ? 'block' : 'hidden'}>
+                  <StudyRoomChat
+                    roomId={room.id}
+                    selfMemberId={room.members.find((m) => m.isSelf)?.id ?? ''}
+                    selfAlias={selfAlias}
+                    mikoName={profile?.preferences.mikoName ?? 'MIKO'}
+                    roomTitle={room.title}
+                    syllabusTitle={room.syllabusTitle}
+                    baseMessages={room.messages ?? []}
+                    askingMiko={askingMiko}
+                    isVisible={channel === 'lounge'}
+                    onSendMessage={async (text, forceAskMiko) => {
+                      const updatedRoom = await sendMessage(text, 'chat', Boolean(forceAskMiko));
+                      const msgs = updatedRoom?.messages ?? [];
+                      return msgs.length > 0 ? msgs[msgs.length - 1] : null;
+                    }}
+                    onOpenTimetable={() => setChannel('exam-schedule')}
+                    onUnreadChange={setChatUnread}
+                  />
+                </div>
 
                 {/* CHANNEL 2: #syllabus-timetable (Upload + Exam Date/Time -> Auto Schedule) */}
                 {channel === 'syllabus-timetable' && (
@@ -2362,9 +2317,23 @@ export default function RoomDetailPage() {
                     ))}
                   </div>
                 </div>
+
+                <RoomMeetingChat
+                  roomId={room.id}
+                  selfMemberId={room.members.find((m) => m.isSelf)?.id ?? ''}
+                  selfAlias={selfAlias}
+                  members={room.members}
+                />
               </aside>
             </div>
           </div>
+        )}
+        {recapOpen && room && (
+          <RoomRecapCard
+            room={room}
+            elapsedSeconds={Math.max(60, room.durationMinutes * 60 - secondsLeft)}
+            onClose={() => setRecapOpen(false)}
+          />
         )}
       </div>
     </AppShell>

@@ -75,6 +75,9 @@ export interface RoomChatMessage {
   content: string;
   channel: 'lounge' | 'syllabus-timetable' | 'doubts';
   kind?: 'chat' | 'system' | 'timetable' | 'miko';
+  visibility?: 'public' | 'private';
+  recipientIds?: string[];
+  recipientAliases?: string[];
   workedExample?: string;
   checkQuestion?: string;
   citations?: Array<{ sourceId: string; page: number }>;
