@@ -1,4 +1,9 @@
-import type { ReviewScheduleItem, StudyTask, Topic } from '@/lib/contracts/entities';
+import type {
+  ReviewScheduleItem,
+  StudyTask,
+  Topic,
+  WeekdayAvailability,
+} from '@/lib/contracts/entities';
 
 export interface DailyPlanPackResult {
   todayTasks: StudyTask[];
@@ -13,17 +18,19 @@ export interface DailyPlanPackResult {
 /**
  * Orders incomplete tasks cleanly:
  * 1. User-locked tasks keep priority slots
- * 2. Overdue reviews first
- * 3. Earliest deadline
- * 4. Weakest topic confidence
- * 5. Shortest task / original order
+ * 2. When emergencyMode is enabled, shortest high-yield incomplete blocks first
+ * 3. Overdue reviews first
+ * 4. Earliest deadline
+ * 5. Weakest topic confidence
+ * 6. Shortest task / original order
  */
 export function buildDailyPlan(
   tasks: StudyTask[],
   topics: Topic[],
   reviews: ReviewScheduleItem[],
   todayAvailableMinutes: number,
-  nowIso: string = new Date().toISOString()
+  nowIso: string = new Date().toISOString(),
+  options?: { emergencyMode?: boolean }
 ): DailyPlanPackResult {
   const topicConfidenceMap = new Map<string, number>(
     topics.map((t) => [t.id, t.confidence])
@@ -36,9 +43,14 @@ export function buildDailyPlan(
 
   const incomplete = tasks.filter((t) => t.status === 'pending' || t.status === 'in_progress');
   const rationaleByTaskId: Record<string, string> = {};
+  const emergencyMode = Boolean(options?.emergencyMode);
 
   const sorted = [...incomplete].sort((a, b) => {
     if (a.lockedByUser !== b.lockedByUser) return a.lockedByUser ? -1 : 1;
+
+    if (emergencyMode && a.plannedMinutes !== b.plannedMinutes) {
+      return a.plannedMinutes - b.plannedMinutes;
+    }
 
     const aDue = dueReviewTopicSet.has(a.topicId);
     const bDue = dueReviewTopicSet.has(b.topicId);
@@ -67,6 +79,8 @@ export function buildDailyPlan(
     const conf = topicConfidenceMap.get(task.topicId) ?? 3;
     if (task.lockedByUser) {
       rationaleByTaskId[task.id] = 'Locked in your schedule';
+    } else if (emergencyMode) {
+      rationaleByTaskId[task.id] = 'Emergency sprint: quick high-yield win';
     } else if (isDue) {
       rationaleByTaskId[task.id] = 'Due spaced-repetition review';
     } else if (task.dueAt) {
@@ -181,8 +195,15 @@ export interface DatedExamTimetable {
   days: DatedTimetableDay[];
 }
 
+function formatLocalIsoDay(d: Date): string {
+  const y = d.getFullYear();
+  const m = String(d.getMonth() + 1).padStart(2, '0');
+  const day = String(d.getDate()).padStart(2, '0');
+  return `${y}-${m}-${day}`;
+}
+
 function parseIsoDay(iso: string): Date {
-  const clean = /^\d{4}-\d{2}-\d{2}$/.test(iso) ? iso : new Date().toISOString().slice(0, 10);
+  const clean = /^\d{4}-\d{2}-\d{2}$/.test(iso) ? iso : formatLocalIsoDay(new Date());
   const [y, m, d] = clean.split('-').map(Number);
   return new Date(Date.UTC(y, (m || 1) - 1, d || 1));
 }
@@ -190,6 +211,8 @@ function parseIsoDay(iso: string): Date {
 function formatIsoDay(d: Date): string {
   return d.toISOString().slice(0, 10);
 }
+
+const WEEKDAY_KEY_BY_UTC_DAY = ['sun', 'mon', 'tue', 'wed', 'thu', 'fri', 'sat'] as const;
 
 function parseHhMmToMin(hhmm: string | undefined, fallbackMin = 18 * 60): number {
   if (!hhmm || !/^\d{1,2}:\d{2}$/.test(hhmm)) return fallbackMin;
@@ -213,11 +236,12 @@ export function buildDatedExamTimetable(input: {
   examDate: string;
   examTime: string;
   dailyStudyMinutes: number;
+  weekdayAvailability?: Partial<WeekdayAvailability>;
   preferredStartTime?: string;
   startDate?: string;
   tasks: DatedTimetableTaskInput[];
 }): DatedExamTimetable {
-  const startDay = parseIsoDay(input.startDate ?? formatIsoDay(new Date()));
+  const startDay = parseIsoDay(input.startDate ?? formatLocalIsoDay(new Date()));
   const rawExamDay = parseIsoDay(input.examDate);
   const examDay = rawExamDay.getTime() < startDay.getTime() ? startDay : rawExamDay;
   const examDateIso = formatIsoDay(examDay);
@@ -250,15 +274,44 @@ export function buildDatedExamTimetable(input: {
           },
         ];
 
-  // Even spread: allocate base + remainder across studyDaysCount days
-  const dayBuckets: DatedTimetableTaskInput[][] = Array.from({ length: studyDaysCount }, () => []);
-  tasks.forEach((task, idx) => {
-    const bucketIdx = Math.min(
-      studyDaysCount - 1,
-      Math.floor((idx * studyDaysCount) / tasks.length)
-    );
-    dayBuckets[bucketIdx].push(task);
+  const dayBudgets: number[] = Array.from({ length: totalDays }, (_, dIdx) => {
+    const dateObj = new Date(startDay.getTime() + dIdx * 24 * 60 * 60 * 1000);
+    const wdKey = WEEKDAY_KEY_BY_UTC_DAY[dateObj.getUTCDay()];
+    const raw = input.weekdayAvailability?.[wdKey];
+    if (typeof raw === 'number' && Number.isFinite(raw) && raw > 0) {
+      return Math.max(20, Math.min(480, Math.round(raw)));
+    }
+    return dailyBudget;
   });
+
+  // Capacity-aware spread across studyDaysCount days
+  const dayBuckets: DatedTimetableTaskInput[][] = Array.from({ length: studyDaysCount }, () => []);
+  const studyTotalCap = dayBudgets
+    .slice(0, studyDaysCount)
+    .reduce((sum, b) => sum + b, 0);
+  const bucketMinutes = new Array<number>(studyDaysCount).fill(0);
+
+  if (studyTotalCap > 0) {
+    let dayCursor = 0;
+    tasks.forEach((task, idx) => {
+      const mins = Math.max(5, Math.min(90, task.plannedMinutes || 20));
+      const idealIdx = Math.min(
+        studyDaysCount - 1,
+        Math.floor((idx * studyDaysCount) / tasks.length)
+      );
+      let chosen = Math.max(dayCursor, idealIdx);
+      while (
+        chosen < studyDaysCount - 1 &&
+        bucketMinutes[chosen] > 0 &&
+        bucketMinutes[chosen] + mins > dayBudgets[chosen]
+      ) {
+        chosen += 1;
+      }
+      dayBuckets[chosen].push(task);
+      bucketMinutes[chosen] += mins;
+      dayCursor = chosen;
+    });
+  }
 
   const chaptersSummary = Array.from(new Set(tasks.map((t) => t.chapterTitle))).slice(0, 3).join(', ');
   const days: DatedTimetableDay[] = [];
@@ -274,10 +327,15 @@ export function buildDatedExamTimetable(input: {
     });
 
     const isRevisionDay = dIdx >= studyDaysCount;
+    const dayBudget = dayBudgets[dIdx] ?? dailyBudget;
     const slots: DatedTimetableSlot[] = [];
-    let cursorMin = dIdx === totalDays - 1 && examMin < defaultStartMin + 60 ? Math.max(6 * 60, examMin - 90) : defaultStartMin;
+    const isLastDay = dIdx === totalDays - 1;
+    let cursorMin = defaultStartMin;
 
     if (!isRevisionDay) {
+      if (isLastDay && cursorMin + 30 > examMin) {
+        cursorMin = Math.max(6 * 60, examMin - Math.min(180, dayBudget));
+      }
       const bucket = dayBuckets[dIdx] ?? [];
       if (bucket.length === 0) {
         const startTime = formatMinToHhMm(cursorMin);
@@ -314,8 +372,17 @@ export function buildDatedExamTimetable(input: {
         });
       }
     } else {
-      const revMins = Math.min(40, Math.max(20, Math.round(dailyBudget * 0.5)));
-      const backMins = Math.max(15, dailyBudget - revMins);
+      let revMins = Math.min(40, Math.max(20, Math.round(dayBudget * 0.5)));
+      let backMins = Math.max(15, dayBudget - revMins);
+      if (isLastDay) {
+        const availableMorning = Math.max(35, examMin - 6 * 60);
+        if (cursorMin + revMins + 5 + backMins > examMin) {
+          const totalWindow = Math.min(revMins + 5 + backMins, availableMorning);
+          revMins = Math.max(15, Math.floor((totalWindow - 5) * 0.5));
+          backMins = Math.max(15, totalWindow - 5 - revMins);
+          cursorMin = Math.max(6 * 60, examMin - (revMins + 5 + backMins));
+        }
+      }
       slots.push({
         slotId: `slot-d${dIdx + 1}-revision`,
         title: `Full Revision • ${chaptersSummary || input.courseTitle}`,

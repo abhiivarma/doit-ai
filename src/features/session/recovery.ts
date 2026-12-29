@@ -13,7 +13,8 @@ export function createTabId(): string {
 export function acquireCrossTabLock(
   sessionId: string,
   tabId: string,
-  nowMs: number = Date.now()
+  nowMs: number = Date.now(),
+  options?: { force?: boolean }
 ): { acquired: boolean; holderTabId: string | null } {
   if (typeof window === 'undefined' || !window.localStorage) {
     return { acquired: true, holderTabId: tabId };
@@ -21,7 +22,7 @@ export function acquireCrossTabLock(
 
   try {
     const raw = window.localStorage.getItem(LOCK_KEY);
-    if (raw) {
+    if (raw && !options?.force) {
       const existing = JSON.parse(raw) as CrossTabLockPayload;
       if (
         existing.expiresAtMs > nowMs &&
@@ -43,13 +44,13 @@ export function acquireCrossTabLock(
   }
 }
 
-export function renewCrossTabLock(sessionId: string, tabId: string, nowMs: number = Date.now()): void {
-  if (typeof window === 'undefined' || !window.localStorage) return;
+export function renewCrossTabLock(sessionId: string, tabId: string, nowMs: number = Date.now()): boolean {
+  if (typeof window === 'undefined' || !window.localStorage) return true;
   try {
     const raw = window.localStorage.getItem(LOCK_KEY);
     if (raw) {
       const existing = JSON.parse(raw) as CrossTabLockPayload;
-      if (existing.tabId !== tabId && existing.expiresAtMs > nowMs) return;
+      if (existing.tabId !== tabId && existing.expiresAtMs > nowMs) return false;
     }
     const next: CrossTabLockPayload = {
       tabId,
@@ -57,8 +58,9 @@ export function renewCrossTabLock(sessionId: string, tabId: string, nowMs: numbe
       expiresAtMs: nowMs + LOCK_TTL_MS,
     };
     window.localStorage.setItem(LOCK_KEY, JSON.stringify(next));
+    return true;
   } catch {
-    // Ignore storage errors in private browsing modes
+    return false;
   }
 }
 

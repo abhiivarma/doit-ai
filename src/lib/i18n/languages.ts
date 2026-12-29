@@ -51,6 +51,14 @@ export function toSarvamTtsLanguage(lang?: string): SarvamTtsLanguageCode {
   return getStudyLanguageMeta(lang).sarvamTtsCode;
 }
 
+export function toSarvamSttLanguage(lang?: string): string {
+  const clean = (lang ?? '').trim();
+  if (!clean || clean === 'unknown' || clean === 'auto') {
+    return 'unknown';
+  }
+  return getStudyLanguageMeta(clean).sarvamSttCode;
+}
+
 export function toSpeechRecognitionLang(lang?: string): string {
   return getStudyLanguageMeta(lang).speechRecLang;
 }
@@ -88,10 +96,26 @@ export function detectRequestedLanguageSwitch(query: string): StudyLanguage | nu
   }
 
   const prefixMatch = clean.match(
-    /\b(telugu|hindi|tamil|kannada|malayalam|bengali|bangla|gujarati|marathi|punjabi|odia|oriya)\s+(?:lo|mein|il|me|la)\b/i
+    /\b(telugu|tenglish|hindi|tamil|kannada|malayalam|bengali|bangla|gujarati|marathi|punjabi|odia|oriya)\s+(?:lo|mein|il|me|la)\b/i
   );
   if (prefixMatch?.[1]) {
     return LANGUAGE_NAME_TO_CODE[prefixMatch[1].toLowerCase()] ?? null;
+  }
+
+  const nativeScriptPairs: Array<[RegExp, StudyLanguage]> = [
+    [/తెలుగు/, 'te-IN'],
+    [/हिंदी|हिन्दी/, 'hi-IN'],
+    [/தமிழ்/, 'ta-IN'],
+    [/ಕನ್ನಡ/, 'kn-IN'],
+    [/മലയാളം/, 'ml-IN'],
+    [/বাংলা/, 'bn-IN'],
+    [/ગુજરાતી/, 'gu-IN'],
+    [/मराठी/, 'mr-IN'],
+    [/ਪੰਜਾਬੀ/, 'pa-IN'],
+    [/ଓଡ଼ିଆ/, 'od-IN'],
+  ];
+  for (const [pattern, code] of nativeScriptPairs) {
+    if (pattern.test(query)) return code;
   }
 
   return null;

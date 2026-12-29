@@ -281,6 +281,7 @@ export interface AttemptRecord {
   feedback: RecallFeedback;
   verification: VerificationMode;
   hadAnswerPhoto?: boolean;
+  sealedRubricToken?: string;
   createdAt: string;
 }
 

@@ -1,6 +1,6 @@
 'use client';
 
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import {
   ArrowLeft,
@@ -35,7 +35,13 @@ import {
 } from '@/features/learning/syllabusChapters';
 import { sfx } from '@/features/miko/sfx';
 import { createId } from '@/lib/utils';
-import type { MikoAnimationState, StudyLanguage, StudyTask, Topic } from '@/lib/contracts/entities';
+import type {
+  MikoAnimationState,
+  StudyLanguage,
+  StudyMaterial,
+  StudyTask,
+  Topic,
+} from '@/lib/contracts/entities';
 
 export type WizardStep = 1 | 2 | 3 | 4 | 5;
 
@@ -85,6 +91,45 @@ function getFutureDateIso(daysAhead: number): string {
   return `${y}-${m}-${day}`;
 }
 
+function toLocalIsoTimestamp(dateIso: string, hhmmss: string): string | null {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(dateIso)) return null;
+  const parsed = new Date(`${dateIso}T${hhmmss}`);
+  return Number.isNaN(parsed.getTime()) ? null : parsed.toISOString();
+}
+
+function deriveSubjectFromSyllabus(fileName: string, extractedText: string): string {
+  const cleanedFileName = fileName.replace(/\.[^.]+$/, '').replace(/[_-]+/g, ' ').trim();
+  const isGenericCaptureName =
+    /^(?:screenshot|screen\s*shot|img|image|photo|whatsapp\s*image|dsc|pxl|cam|scan|untitled)(?:[\s\d_-]*)$/i.test(
+      cleanedFileName
+    ) || /^screenshot\s+\d{4}/i.test(cleanedFileName);
+
+  if (!isGenericCaptureName && cleanedFileName.length >= 2) {
+    return cleanedFileName.slice(0, 64);
+  }
+
+  const syllabusMatch = extractedText.match(/\b([A-Za-z0-9][A-Za-z0-9\s&.-]{2,48}?)\s+syllabus\b/i);
+  if (syllabusMatch?.[1]) {
+    const cleaned = syllabusMatch[1]
+      .replace(/^according to (?:the\s+)?/i, '')
+      .replace(/^for\s+/i, '')
+      .trim();
+    if (cleaned.length >= 2) return cleaned.slice(0, 64);
+  }
+
+  const firstHeading = extractedText
+    .split('\n')
+    .map((line) => line.replace(/^\[Page\s+\d+\]\s*/i, '').replace(/^#+\s*/, '').trim())
+    .find(
+      (line) =>
+        line.length >= 3 &&
+        line.length <= 64 &&
+        !/^(?:chapter|unit|lesson|module|part|topic|section|\d+[.)])\b/i.test(line) &&
+        !/^(?:syllabus|table of contents|contents|index|page\s+\d+)$/i.test(line)
+    );
+  return firstHeading ? firstHeading.slice(0, 64) : '';
+}
+
 export function GlassSetupWizard({
   onStepMetaChange,
 }: {
@@ -107,11 +152,17 @@ export function GlassSetupWizard({
   // Step 3: Syllabus upload / explain
   const [syllabusText, setSyllabusText] = useState<string>('');
   const [extractedPages, setExtractedPages] = useState<Array<{ page: number; text: string }>>([]);
+  const [uploadExtractionState, setUploadExtractionState] =
+    useState<StudyMaterial['extractionState']>('manual');
   const [imagePreviewUrl, setImagePreviewUrl] = useState<string | null>(null);
   const [uploadedFileName, setUploadedFileName] = useState<string | null>(null);
   const [extractBusy, setExtractBusy] = useState(false);
   const [uploadStatus, setUploadStatus] = useState<string | null>(null);
   const [uploadError, setUploadError] = useState<string | null>(null);
+
+  const uploadSeqRef = useRef(0);
+  const previewUrlRef = useRef<string | null>(null);
+  const autoDerivedSubjectRef = useRef<string>('');
 
   // Step 4: Sorted chapters with checkbox tick state
   const [chapters, setChapters] = useState<ParsedSyllabusChapter[]>([]);
@@ -121,6 +172,22 @@ export function GlassSetupWizard({
   const [examDate, setExamDate] = useState<string>(() => getFutureDateIso(14));
   const [dailyMinutes, setDailyMinutes] = useState<number>(60);
   const [savingPlan, setSavingPlan] = useState(false);
+
+  const replaceImagePreviewUrl = (nextUrl: string | null) => {
+    if (previewUrlRef.current && previewUrlRef.current.startsWith('blob:')) {
+      URL.revokeObjectURL(previewUrlRef.current);
+    }
+    previewUrlRef.current = nextUrl;
+    setImagePreviewUrl(nextUrl);
+  };
+
+  useEffect(() => {
+    return () => {
+      if (previewUrlRef.current && previewUrlRef.current.startsWith('blob:')) {
+        URL.revokeObjectURL(previewUrlRef.current);
+      }
+    };
+  }, []);
 
   const goToStep = (next: WizardStep) => {
     sfx.unlock();
@@ -175,20 +242,25 @@ export function GlassSetupWizard({
     const file = e.target.files?.[0];
     e.target.value = '';
     if (!file || extractBusy) return;
+
+    const seq = ++uploadSeqRef.current;
+    const effectiveClassLevel = classLevel.trim() || 'General Studies';
+
     sfx.unlock();
     sfx.play('click');
     setExtractBusy(true);
     setUploadError(null);
     setExtractedPages([]);
+    setUploadExtractionState('manual');
     setUploadedFileName(file.name);
     setUploadStatus(`Reading ${file.name} with Sarvam Document Reader...`);
 
-    if (file.type.startsWith('image/')) {
-      const reader = new FileReader();
-      reader.onload = () => setImagePreviewUrl(typeof reader.result === 'string' ? reader.result : null);
-      reader.readAsDataURL(file);
+    const isImageFile =
+      file.type.startsWith('image/') || /\.(png|jpe?g|webp|bmp|gif)$/i.test(file.name);
+    if (isImageFile) {
+      replaceImagePreviewUrl(URL.createObjectURL(file));
     } else {
-      setImagePreviewUrl(null);
+      replaceImagePreviewUrl(null);
     }
 
     try {
@@ -198,34 +270,35 @@ export function GlassSetupWizard({
         liveSarvamReady: capabilities.liveSarvamReady,
         language,
       });
+
+      if (uploadSeqRef.current !== seq) return;
+
       if (res.ok && res.pages.length > 0) {
         const sortedPages = [...res.pages].sort((a, b) => a.page - b.page);
         setExtractedPages(sortedPages.map((p) => ({ page: p.page, text: p.text })));
+        setUploadExtractionState(res.extractionState);
         const joined = sortedPages.map((p) => `[Page ${p.page}]\n${p.text}`).join('\n\n');
         setSyllabusText(joined);
-        const cleanedFileName = file.name.replace(/\.[^.]+$/, '').replace(/[_-]+/g, ' ').trim();
-        const isGenericCaptureName =
-          /^(?:screenshot|screen\s*shot|img|image|photo|whatsapp\s*image|dsc|pxl|cam|scan|untitled)(?:[\s\d_-]*)$/i.test(
-            cleanedFileName
-          ) || /^screenshot\s+\d{4}/i.test(cleanedFileName);
 
-        let derivedSubject = isGenericCaptureName ? '' : cleanedFileName;
-        if (!derivedSubject) {
-          const syllabusMatch = joined.match(/\b([A-Za-z0-9][A-Za-z0-9\s&.-]{2,48}?)\s+syllabus\b/i);
-          if (syllabusMatch?.[1]) {
-            derivedSubject = syllabusMatch[1]
-              .replace(/^according to (?:the\s+)?/i, '')
-              .replace(/^for\s+/i, '')
-              .trim();
-          }
+        const derivedSubject = deriveSubjectFromSyllabus(file.name, joined);
+        const canUpdateSubject =
+          !subjectTitle.trim() || subjectTitle.trim() === autoDerivedSubjectRef.current;
+        if (derivedSubject && canUpdateSubject) {
+          autoDerivedSubjectRef.current = derivedSubject;
+          setSubjectTitle(derivedSubject);
         }
-        if (derivedSubject) {
-          setSubjectTitle(derivedSubject.slice(0, 64));
-        }
+        const nextSubject = canUpdateSubject && derivedSubject ? derivedSubject : subjectTitle.trim();
 
-        const detectedCount = parseAndSortChapters(joined, derivedSubject || classLevel).length;
+        const parsedPreview = parseAndSortChapters(joined, nextSubject || effectiveClassLevel);
+        setChapters(parsedPreview);
+        const initialChecked: Record<string, boolean> = {};
+        parsedPreview.forEach((ch) => {
+          initialChecked[ch.id] = ch.defaultSelected;
+        });
+        setSelectedIds(initialChecked);
+
         setUploadStatus(
-          `${res.usedSarvamDocAi ? 'Sarvam Document Reader extracted' : 'Loaded'} ${sortedPages.length} page(s) from "${file.name}" (${detectedCount} chapter/topic item(s) detected). Click "Sort Lessons & Select Chapters" below!`
+          `${res.usedSarvamDocAi ? 'Sarvam Document Reader extracted' : 'Loaded'} ${sortedPages.length} page(s) from "${file.name}" (${parsedPreview.length} chapter/topic item(s) detected). Click "Sort Lessons & Select Chapters" below!`
         );
       } else {
         setUploadStatus(null);
@@ -234,8 +307,18 @@ export function GlassSetupWizard({
             `Could not read text from "${file.name}". Upload a sharper cropped photo, paste the text below, or explain it aloud.`
         );
       }
+    } catch (err) {
+      if (uploadSeqRef.current !== seq) return;
+      setUploadStatus(null);
+      setUploadError(
+        err instanceof Error
+          ? `Could not read "${file.name}": ${err.message}`
+          : `Could not read "${file.name}". Please retry, paste text below, or explain it aloud.`
+      );
     } finally {
-      setExtractBusy(false);
+      if (uploadSeqRef.current === seq) {
+        setExtractBusy(false);
+      }
     }
   };
 
@@ -253,7 +336,8 @@ export function GlassSetupWizard({
       return;
     }
     setUploadError(null);
-    const parsed = parseAndSortChapters(rawInput, subjectTitle.trim() || classLevel);
+    const effectiveClassLevel = classLevel.trim() || 'General Studies';
+    const parsed = parseAndSortChapters(rawInput, subjectTitle.trim() || effectiveClassLevel);
     setChapters(parsed);
     const initialChecked: Record<string, boolean> = {};
     parsed.forEach((ch) => {
@@ -279,6 +363,7 @@ export function GlassSetupWizard({
   );
 
   const handleFinishSetup = async () => {
+    if (savingPlan) return;
     if (selectedChapters.length === 0) {
       pushToast({ title: 'Select at least 1 chapter box first', variant: 'warning' });
       return;
@@ -287,12 +372,16 @@ export function GlassSetupWizard({
     sfx.unlock();
     setSavingPlan(true);
     try {
+      const effectiveClassLevel = classLevel.trim() || 'General Studies';
+      const safeExamDateIso = toLocalIsoTimestamp(examDate, '23:59:00');
+      const displayExamDate = safeExamDateIso ? examDate : getFutureDateIso(14);
+
       await updateProfile({
         ...(learnerName.trim() ? { displayName: learnerName.trim() } : {}),
         language,
       });
       await updatePreferences({
-        classLevel,
+        classLevel: effectiveClassLevel,
         ...(camPerm === 'granted' || micPerm === 'granted'
           ? {
               cameraEnabled: camPerm === 'granted',
@@ -306,8 +395,8 @@ export function GlassSetupWizard({
       const sourceCode = 'SYL-01';
       const now = new Date().toISOString();
       const courseTitle = subjectTitle.trim()
-        ? `${classLevel} • ${subjectTitle.trim()}`
-        : `${classLevel} Study Plan`;
+        ? `${effectiveClassLevel} • ${subjectTitle.trim()}`
+        : `${effectiveClassLevel} Study Plan`;
 
       const pagesForDb =
         extractedPages.length > 0
@@ -331,12 +420,13 @@ export function GlassSetupWizard({
         id: courseId,
         ownerId: GUEST_OWNER_ID,
         title: courseTitle,
-        goal: `${courseTitle} (${selectedChapters.length} chapters before ${examDate})`,
+        goal: `${courseTitle} (${selectedChapters.length} chapters before ${displayExamDate})`,
         category:
-          classLevel.toLowerCase().includes('jee') || classLevel.toLowerCase().includes('competitive')
+          effectiveClassLevel.toLowerCase().includes('jee') ||
+          effectiveClassLevel.toLowerCase().includes('competitive')
             ? 'exam'
             : 'custom',
-        deadline: examDate ? new Date(`${examDate}T23:59:00`).toISOString() : null,
+        deadline: safeExamDateIso,
         availability: {
           mon: dailyMinutes,
           tue: dailyMinutes,
@@ -356,9 +446,9 @@ export function GlassSetupWizard({
         ownerId: GUEST_OWNER_ID,
         courseId,
         sourceCode,
-        filename: `${subjectTitle.trim() || classLevel} Syllabus`,
+        filename: `${subjectTitle.trim() || effectiveClassLevel} Syllabus`,
         mimeType: 'text/plain',
-        extractionState: extractedPages.length > 0 ? 'local_text' : 'manual',
+        extractionState: extractedPages.length > 0 ? uploadExtractionState : 'manual',
         pageCount: pagesForDb.length,
         createdAt: now,
       });
@@ -390,6 +480,7 @@ export function GlassSetupWizard({
       });
 
       for (const day of examPlan.days) {
+        const localDueIso = toLocalIsoTimestamp(day.dateIso, '18:00:00') ?? now;
         for (const item of day.items) {
           const matchedTopic = topicByChapterId.get(item.chapterId) ?? topicRecords[0];
           const chMeta = selectedChapters.find((c) => c.id === item.chapterId);
@@ -407,7 +498,7 @@ export function GlassSetupWizard({
             marks: null,
             plannedMinutes: item.minutes,
             orderIndex: orderCounter++,
-            dueAt: `${day.dateIso}T18:00:00.000Z`,
+            dueAt: localDueIso,
             status: 'pending',
             lockedByUser: true,
             isBossChallenge: day.isRevisionDay,
@@ -424,10 +515,16 @@ export function GlassSetupWizard({
       sfx.play('complete');
       pushToast({
         title: `Plan ready! ${selectedChapters.length} chapter(s) scheduled`,
-        description: `${examPlan.daysUntilExam} days until exam (${examDate}). Starting with ${selectedChapters[0].label}.`,
+        description: `${examPlan.daysUntilExam} days until exam (${displayExamDate}). Starting with ${selectedChapters[0].label}.`,
         variant: 'success',
       });
       router.push('/today');
+    } catch (err) {
+      pushToast({
+        title: 'Could not save study plan',
+        description: err instanceof Error ? err.message : 'Please retry building your plan.',
+        variant: 'warning',
+      });
     } finally {
       setSavingPlan(false);
     }
@@ -457,12 +554,13 @@ export function GlassSetupWizard({
             <button
               key={item.step}
               type="button"
+              aria-current={active ? 'step' : undefined}
               onClick={() => {
                 if (item.step < step || (item.step === 4 && chapters.length > 0)) {
                   goToStep(item.step);
                 }
               }}
-              className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-medium border transition backdrop-blur-md cursor-pointer ${
+              className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-medium border transition backdrop-blur-md cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#5E6AD2] ${
                 active
                   ? 'bg-[#5E6AD2]/25 text-[#F7F8F8] border-[#5E6AD2]/60 shadow-[0_0_20px_rgba(94,106,210,0.2)]'
                   : done
@@ -477,6 +575,13 @@ export function GlassSetupWizard({
             </button>
           );
         })}
+        <button
+          type="button"
+          onClick={() => router.push('/today')}
+          className="ml-auto text-[11px] font-medium text-[#94A3B8] hover:text-[#F7F8F8] px-2 py-1 rounded-[7px] border border-transparent hover:border-white/[0.1] transition cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#5E6AD2]"
+        >
+          Skip to Today →
+        </button>
       </div>
 
       {/* STEP 1: Which class are you studying? */}
@@ -487,10 +592,10 @@ export function GlassSetupWizard({
               <GraduationCap className="w-3.5 h-3.5" />
               Step 1 of 5
             </span>
-            <h2 className="font-heading text-xl sm:text-2xl font-semibold text-[#F7F8F8] mt-1">
+            <h2 className="font-heading text-balance text-xl sm:text-2xl font-semibold text-[#F7F8F8] mt-1">
               Which class are you studying?
             </h2>
-            <p className="text-xs text-[#94A3B8] mt-1">
+            <p className="text-xs text-[#94A3B8] leading-relaxed mt-1">
               Choose your class or degree level and optional subject so DOIT AI adapts lesson depth &amp; timing.
             </p>
           </div>
@@ -527,7 +632,7 @@ export function GlassSetupWizard({
                 value={classLevel}
                 onChange={(e) => setClassLevel(e.target.value)}
                 placeholder="e.g., Class 12 CBSE or 2nd Year B.Tech"
-                className="w-full rounded-[10px] bg-black/40 border border-white/[0.12] focus:border-[#5E6AD2] focus:outline-none px-3 py-2 text-sm text-[#F7F8F8] placeholder:text-[#64748B]"
+                className="w-full rounded-[10px] bg-black/40 border border-white/[0.12] focus:border-[#5E6AD2] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#5E6AD2] px-3 py-2 text-sm text-[#F7F8F8] placeholder:text-[#8594AA]"
               />
             </label>
             <label className="block space-y-1.5 text-xs text-[#CBD5E1]">
@@ -537,7 +642,7 @@ export function GlassSetupWizard({
                 value={subjectTitle}
                 onChange={(e) => setSubjectTitle(e.target.value)}
                 placeholder="e.g., Maths, Physics, Python"
-                className="w-full rounded-[10px] bg-black/40 border border-white/[0.12] focus:border-[#5E6AD2] focus:outline-none px-3 py-2 text-sm text-[#F7F8F8] placeholder:text-[#64748B]"
+                className="w-full rounded-[10px] bg-black/40 border border-white/[0.12] focus:border-[#5E6AD2] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#5E6AD2] px-3 py-2 text-sm text-[#F7F8F8] placeholder:text-[#8594AA]"
               />
             </label>
             <label className="block space-y-1.5 text-xs text-[#CBD5E1]">
@@ -547,20 +652,20 @@ export function GlassSetupWizard({
                 value={learnerName}
                 onChange={(e) => setLearnerName(e.target.value)}
                 placeholder="Optional (e.g., Abhi)"
-                className="w-full rounded-[10px] bg-black/40 border border-white/[0.12] focus:border-[#5E6AD2] focus:outline-none px-3 py-2 text-sm text-[#F7F8F8] placeholder:text-[#64748B]"
+                className="w-full rounded-[10px] bg-black/40 border border-white/[0.12] focus:border-[#5E6AD2] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#5E6AD2] px-3 py-2 text-sm text-[#F7F8F8] placeholder:text-[#8594AA]"
               />
             </label>
           </div>
 
           <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
-            <label className="inline-flex items-center gap-2 text-xs text-[#CBD5E1]">
+            <label className="flex flex-wrap items-center gap-2 text-xs text-[#CBD5E1] max-w-full">
               <span>Sarvam Voice Language:</span>
               <select
                 aria-label="Study language"
                 value={language}
                 onChange={(e) => setLanguage(e.target.value as StudyLanguage)}
                 style={{ colorScheme: 'dark' }}
-                className="rounded-[9px] bg-black/45 border border-white/[0.15] focus:border-[#5E6AD2] focus:outline-none px-2.5 py-1.5 text-xs text-[#F7F8F8]"
+                className="max-w-full rounded-[9px] bg-black/45 border border-white/[0.15] focus:border-[#5E6AD2] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#5E6AD2] px-2.5 py-1.5 text-xs text-[#F7F8F8]"
               >
                 {STUDY_LANGUAGE_OPTIONS.map((langOpt) => (
                   <option key={langOpt.id} value={langOpt.id}>
@@ -591,10 +696,10 @@ export function GlassSetupWizard({
               <ShieldCheck className="w-3.5 h-3.5" />
               Step 2 of 5
             </span>
-            <h2 className="font-heading text-xl sm:text-2xl font-semibold text-[#F7F8F8] mt-1">
+            <h2 className="font-heading text-balance text-xl sm:text-2xl font-semibold text-[#F7F8F8] mt-1">
               Allow your camera and mic
             </h2>
-            <p className="text-xs text-[#94A3B8] mt-1">
+            <p className="text-xs text-[#94A3B8] leading-relaxed mt-1">
               Camera keeps focus checks 100% local on your laptop; Mic unlocks Sarvam live voice Q&amp;A &amp; syllabus explanation.
             </p>
           </div>
@@ -704,13 +809,16 @@ export function GlassSetupWizard({
         <div className="relative z-10 space-y-4">
           <div>
             <span className="inline-flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wider text-[#9AA5F6]">
-              <BookOpen className="w-3.5 h-3.5" />
+              <BookOpen aria-hidden="true" className="w-3.5 h-3.5" />
               Step 3 of 5
             </span>
-            <h2 className="font-heading text-xl sm:text-2xl font-semibold text-[#F7F8F8] mt-1">
+            <span className="ml-2 inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-medium bg-[#5E6AD2]/15 text-[#CBD5E1] border border-[#5E6AD2]/35">
+              Sarvam Document AI + Voice
+            </span>
+            <h2 className="font-heading text-balance text-xl sm:text-2xl font-semibold text-[#F7F8F8] mt-1">
               Upload your syllabus or explain your syllabus
             </h2>
-            <p className="text-xs text-[#94A3B8] mt-1">
+            <p className="text-xs text-[#94A3B8] leading-relaxed mt-1">
               Upload a full book PDF/photo/DOCX, speak your chapters by voice, or paste lessons — we will sort all lessons automatically.
             </p>
           </div>
@@ -734,14 +842,15 @@ export function GlassSetupWizard({
               </div>
               <input
                 type="file"
-                accept=".pdf,.txt,.md,.docx,.png,.jpg,.jpeg,.webp"
+                disabled={extractBusy}
+                accept=".pdf,.txt,.md,.docx,.zip,.png,.jpg,.jpeg,.webp,.tif,.tiff"
                 onChange={handleSyllabusFileUpload}
                 className="hidden"
               />
             </label>
 
             <div className="rounded-[12px] bg-white/[0.04] border border-white/[0.1] p-3 flex flex-col justify-center">
-                <VoiceRecorder
+              <VoiceRecorder
                 language={language}
                 liveSarvamReady={capabilities.liveSarvamReady}
                 autoSendOnSilence
@@ -749,6 +858,9 @@ export function GlassSetupWizard({
                 label="Explain Syllabus by Voice"
                 onTranscript={(spoken) => {
                   setUploadError(null);
+                  setExtractedPages([]);
+                  setUploadExtractionState('manual');
+                  setChapters([]);
                   setSyllabusText((prev) => (prev.trim() ? `${prev.trim()}\n${spoken}` : spoken));
                   setUploadStatus(`Heard syllabus speech: "${spoken.slice(0, 60)}..."`);
                 }}
@@ -793,7 +905,7 @@ export function GlassSetupWizard({
           )}
 
           <div className="space-y-1.5">
-            <div className="flex items-center justify-between text-xs">
+            <div className="flex items-center justify-between gap-2 text-xs">
               <label htmlFor="wizard-syllabus-textarea" className="text-[#CBD5E1] font-medium">
                 Book Chapters / Syllabus Content
               </label>
@@ -801,16 +913,19 @@ export function GlassSetupWizard({
                 type="button"
                 onClick={() => {
                   sfx.play('click');
+                  const effectiveClassLevel = classLevel.trim() || 'General Studies';
                   setUploadError(null);
                   setExtractedPages([]);
-                  setImagePreviewUrl(null);
+                  setUploadExtractionState('manual');
+                  setChapters([]);
+                  replaceImagePreviewUrl(null);
                   setUploadedFileName(null);
-                  setSyllabusText(getSampleSyllabusForClass(classLevel));
-                  setUploadStatus(`Loaded sample ${classLevel} chapters (intentionally unordered to preview auto-sorting!).`);
+                  setSyllabusText(getSampleSyllabusForClass(effectiveClassLevel));
+                  setUploadStatus(`Loaded sample ${effectiveClassLevel} chapters (intentionally unordered to preview auto-sorting!).`);
                 }}
                 className="text-[11px] text-[#9AA5F6] hover:text-white underline cursor-pointer"
               >
-                Load sample {classLevel} chapters
+                Load sample {classLevel.trim() || 'General'} chapters
               </button>
             </div>
             <textarea
@@ -819,10 +934,13 @@ export function GlassSetupWizard({
               value={syllabusText}
               onChange={(e) => {
                 setSyllabusText(e.target.value);
+                setExtractedPages([]);
+                setUploadExtractionState('manual');
+                setChapters([]);
                 if (e.target.value.trim()) setUploadError(null);
               }}
               placeholder="Upload your syllabus photo/PDF above, speak aloud, or paste chapters here (e.g., Chapter 1: ...)"
-              className="w-full rounded-[10px] bg-black/45 border border-white/[0.12] focus:border-[#5E6AD2] focus:outline-none p-3 text-xs text-[#F7F8F8] placeholder:text-[#64748B]"
+              className="w-full rounded-[10px] bg-black/45 border border-white/[0.12] focus:border-[#5E6AD2] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#5E6AD2] p-3 text-xs text-[#F7F8F8] placeholder:text-[#8594AA]"
             />
           </div>
 
@@ -851,13 +969,16 @@ export function GlassSetupWizard({
           <div className="flex flex-wrap items-start justify-between gap-2">
             <div>
               <span className="inline-flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wider text-[#9AA5F6]">
-                <CheckSquare className="w-3.5 h-3.5" />
+                <CheckSquare aria-hidden="true" className="w-3.5 h-3.5" />
                 Step 4 of 5 • Auto-Sorted in Book Order
               </span>
-              <h2 className="font-heading text-xl sm:text-2xl font-semibold text-[#F7F8F8] mt-1">
+              <span className="ml-2 inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-medium bg-[#27A644]/15 text-[#7CE396] border border-[#27A644]/35">
+                Sarvam Sorted Syllabus
+              </span>
+              <h2 className="font-heading text-balance text-xl sm:text-2xl font-semibold text-[#F7F8F8] mt-1">
                 Tick the chapters you want to study
               </h2>
-              <p className="text-xs text-[#94A3B8] mt-0.5">
+              <p className="text-xs text-[#94A3B8] leading-relaxed mt-0.5">
                 Click any chapter box below to check/tick or uncheck it. Only ticked lessons go into your exam timetable.
               </p>
             </div>
@@ -973,10 +1094,10 @@ export function GlassSetupWizard({
               <Calendar className="w-3.5 h-3.5" />
               Step 5 of 5
             </span>
-            <h2 className="font-heading text-xl sm:text-2xl font-semibold text-[#F7F8F8] mt-1">
+            <h2 className="font-heading text-balance text-xl sm:text-2xl font-semibold text-[#F7F8F8] mt-1">
               When is your exam?
             </h2>
-            <p className="text-xs text-[#94A3B8] mt-0.5">
+            <p className="text-xs text-[#94A3B8] leading-relaxed mt-0.5">
               Based on your exam date and the {selectedChapters.length} chapter(s) you ticked, here is your timed daily plan.
             </p>
           </div>
@@ -989,10 +1110,11 @@ export function GlassSetupWizard({
               <input
                 id="wizard-exam-date"
                 type="date"
+                min={getFutureDateIso(0)}
                 value={examDate}
                 onChange={(e) => setExamDate(e.target.value)}
                 style={{ colorScheme: 'dark' }}
-                className="w-full rounded-[8px] bg-black/50 border border-white/[0.15] focus:border-[#5E6AD2] focus:outline-none px-3 py-1.5 text-sm text-[#F7F8F8]"
+                className="w-full rounded-[8px] bg-black/50 border border-white/[0.15] focus:border-[#5E6AD2] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#5E6AD2] px-3 py-1.5 text-sm text-[#F7F8F8]"
               />
               <div className="flex flex-wrap gap-1.5">
                 {[5, 10, 14, 30].map((d) => (

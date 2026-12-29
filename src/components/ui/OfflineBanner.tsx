@@ -14,7 +14,7 @@ export function OfflineBanner() {
       className="w-full bg-[#141516] border-b border-[#D29922]/40 px-4 py-2 text-xs text-[#F0B45C] flex flex-wrap items-center justify-between gap-2"
     >
       <div className="flex items-center gap-2">
-        <WifiOff className="w-3.5 h-3.5 shrink-0" />
+        <WifiOff aria-hidden="true" className="w-3.5 h-3.5 shrink-0" />
         {!online ? (
           <span>
             Offline mode active — timer, local notes, Practice Demo recall, and IndexedDB progress keep working safely.
@@ -29,9 +29,9 @@ export function OfflineBanner() {
         <button
           type="button"
           onClick={syncOutbox}
-          className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-[8px] bg-[#F59E0B]/20 text-[#FFD084] hover:bg-[#F59E0B]/30 font-medium"
+          className="inline-flex items-center gap-1.5 px-3 py-1.5 min-h-[36px] rounded-[8px] bg-[#D29922]/20 border border-[#D29922]/40 text-[#FCD38D] hover:bg-[#D29922]/30 font-medium"
         >
-          <RefreshCw className="w-3 h-3" />
+          <RefreshCw aria-hidden="true" className="w-3 h-3" />
           Reconcile now
         </button>
       )}

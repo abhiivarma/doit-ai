@@ -1,46 +1,44 @@
 # DOIT AI — Component Inventory
 
-Every component below maps directly to the unified DOIT AI design tokens and is implemented in `src/components/`.
+Every component below maps directly to the Linear Obsidian + Frosted Glass design tokens in `src/app/globals.css` and is implemented under `src/components/`.
 
 ## 1. Core UI Primitives (`src/components/ui/`)
-- **`Button`**: Variants `mint` (Primary focus/start CTA, `#4ADEB0` fill, `#090D18` text, `12px` radius, `>=44px` height), `violet` (`#6D28D9` fill, `#F8FAFC` text), `secondary` (`#1B2336` fill, `1px solid #293248`), `ghost`, `danger` (`#FB7185` tint). Micro-press scale `0.98`.
-- **`Panel` / `Card`**: Elevated dark surfaces (`#111827`, `#1B2336`), `16px` or `20px` radius, `1px solid #293248` hairline border, zero heavy glow.
-- **`Badge`**: Semantic status pills (`Mint`, `Violet`, `Gold`, `Alert`, `Self-Reported`, `Demo`, `Live Sarvam`) with explicit icon + word labels.
-- **`CommandPalette` (`Cmd+K`)**: Raycast-style modal search launcher (`#111827` surface, `20px` radius, keyboard arrow navigation, `kbd` chips) linking directly to Start Study, Upload Material, Ask MIKO, Open Timetable, Revision, Create Room, Progress, and Environment switcher.
-- **`Dialog` & `Toast`**: Accessible focus-trapped modals and subtle bottom-right status toasts (XP awarded, checkpoint alert, offline queued).
-- **`OfflineBanner`**: Persistent non-blocking banner showing offline status, queued sync count, and safe local retry controls.
-- **`ProgressRing`**: Smooth SVG radial ring used on timers, chapter mastery, and daily goal targets.
+- **`Button`**: Defaults to `type="button"` with variants `mint` (Linear inverse `#F7F8F8` fill, `#08090A` ink), `violet` (`#4F5BC0` resting / `#5E6AD2` hover, `#FFFFFF` text for WCAG AA), `secondary` (`#141516` fill, `#23252A` hairline border), `ghost`, `danger` (`#F85149/10` tint, `#FF7B72` ink), and `gold` (`#E3B341`).
+- **`AppShell`**: Responsive dual-mode shell (`236px` sticky left rail with `12` navigation routes + level progress card on desktop; `48px`–`56px` sticky top bar with `min-w-0` responsive pills and slide-out accessible drawer + 5-tab fixed bottom bar on mobile; `fullscreen` wrapper for `/study/[id]`). Includes `#main-content` skip link and `Live Sarvam` / `Practice Demo` badge.
+- **`CommandPalette` (`Ctrl+K` / `Cmd+K`)**: Raycast-style modal launcher (`#0F1011` surface, `#23252A` border, `data-lenis-prevent`) with `role="combobox"` / `role="listbox"` / `aria-activedescendant`, focus trap & restoration, `scrollIntoView`, and `20` quick actions covering all `12` app sections plus all `8` study environments.
+- **`Dialog` & `Toast`**: Focus-trapped modal with `useId()` ARIA labeling, `Escape`/backdrop close, and focus restoration (`Dialog.tsx`); `aria-live="polite"` responsive toast stack (`inset-x-4 md:right-6`, `Toast.tsx`).
+- **`OfflineBanner`**: Non-blocking status strip displaying offline readiness and queued outbox count with one-click `Reconcile now` syncing via `/api/sessions/complete`.
+- **`ProgressRing`**: Accessible SVG radial progress indicator (`role="progressbar"`, `aria-valuenow`/`min`/`max`, `#27A644` fill on `#23252A` track) with `Number.isFinite` clamping.
+- **`ScrollProgressBar` & `ScrollReveal`**: Smooth scroll progress indicator and `prefers-reduced-motion`-safe section reveal animations.
 
-## 2. MIKO 3D Companion (`src/components/miko/`)
-- **`MikoCanvas`**: Lazy-loaded React Three Fiber `<Canvas>` with `frameloop="always"` (or reduced-FPS/demand in low-power mode), WebGL error boundary, and automatic fallback to `StaticMiko`.
-- **`Robot` / `Face` / `Hands` / `Props`**: Original procedural Three.js geometry:
-  - Rounded pearl shell (`#F8FAFC` / customizable accent visor trim)
-  - Glossy dark glass visor (`#0B1020`) with curved specular sheen
-  - Luminous mint/customizable glowing LED eyes with independent eyelid blinking & gaze clamping
-  - Two detached floating mitten hands
-  - Miniature animated props: tiny open book (Reading), tiny pencil (Writing), pillow (Break/Sleeping), graduation/victory sparkles (Mastered)
-- **`StaticMiko`**: Lightweight accessible SVG robot mirroring all 20 animation states for low-power devices, headless environments, or WebGL unavailability.
-- **`MikoDock`**: Draggable corner container with pointer/keyboard drag, bounds clamping, `Reset Position` action, and speech caption bar (`Caption`).
+## 2. Setup & Onboarding (`src/components/setup/`)
+- **`GlassSetupWizard`**: 5-step frosted glass wizard (`bg-[#101218]/65 backdrop-blur-2xl`) embedded on `/` and `/onboarding` for goal/class selection, syllabus image/PDF/DOCX/ZIP/video/paste upload (via `docReader.ts` & `/api/materials/extract`), Sarvam AI / local chapter parsing & checkboxing, Exam Date & Time + daily capacity settings, and 12-language voice selection.
 
-## 3. Study Room & Immersive Tools (`src/components/study/`)
-- **`EnvironmentCanvas`**: Lightweight, original GPU-safe animated backdrops (`Cozy Midnight Bedroom`, `Rainy Evening Study Desk`, `Japanese Study Room`, `Modern Library`, `Mountain Cabin`, `Futuristic Lab`, `Space Station`, `Minimal Dark`) using CSS/SVG atmospheric lighting and subtle toggleable rain/dust particles.
-- **`Timer`**: Large `Space Grotesk` `tabular-nums` display supporting Countdown, Stopwatch, Pomodoro (25/5, 50/10, custom), and Planned Session modes, driven by monotonic elapsed segments.
-- **`FocusStatus`**: Honest plain-text indicator strip showing `Camera` (Off / Calibrating / Screen / Book / Writing / Phone Suspected / Away), `Mic` (Off / Ready / Listening), `Mode` (`Practice Demo` / `Live Sarvam`), and `Network` (`Online` / `Offline`).
-- **`PresenceCameraPanel`**: Opt-in local webcam preview (hideable without stopping checks), calibration overlay, "Still studying" / "Using phone for study" / "Recalibrate" quick actions, and live detection labels with confidence flags.
-- **`SourceViewer`**: Zoomable digital textbook / PDF.js page renderer and seeded text passage viewer with page citation anchor highlights (`CK-01 p.1`).
-- **`Whiteboard`**: Interactive Excalidraw-inspired teaching canvas supporting freehand pen, eraser, pan/zoom, KaTeX math steps, and validated JSON AI-whiteboard playback (`step`, `highlight`, `formula`, `shape`, `pause`, `replay`, `Explain in Telugu`).
-- **`DigitalNotebook`**: Split-pane markdown & math quick-notes editor persisted to Dexie IndexedDB per topic.
+## 3. MIKO 3D Companion (`src/components/miko/`)
+- **`MikoCanvas`**: Lazy-loaded React Three Fiber `<Canvas gl={{ alpha: true }}>` with WebGL context probing/cleanup (`loseContext()`), `webglcontextlost` recovery, `frameloop` low-power/reduced-motion control, and automatic fallback to `StaticMiko`.
+- **`Robot` / `Face` / `Hands` / `Props`**: Original procedural Three.js geometry (pearl shell, dark glass visor, smoothed gaze-tracking LED eyes, floating hands, and `visible`-toggled miniature props for reading, writing, breaks, and mastery).
+- **`StaticMiko`**: Accessible SVG robot (`useId()`-scoped gradients) mirroring all 20 `MikoAnimationState` expressions for low-power devices, headless environments, or `/rewards` & `/rooms`.
+- **`InteractiveMiko`**: Landing hero 3D/SVG showcase reacting to hover/pointer/clicks and mode tabs.
+- **`MikoDock` & `Caption`**: Draggable corner dock with `touch-none`, pointer capture, viewport resize re-clamping, `Reset Position`, `Ask MIKO`, and bilingual speech caption bar.
 
-## 4. Recall, Teaching & Evaluation (`src/components/recall/`)
-- **`Recorder` & `VoiceWaveform`**: ElevenLabs-inspired live audio level bar & state indicator (`Idle`, `Listening`, `Processing`, `Speaking`, `Interrupted`, `Mic Disabled`, `Offline`) capturing WebM/WAV audio via MediaRecorder (push-to-talk + barge-in support).
-- **`TranscriptEditor`**: Editable transcript box showing native script + optional Romanized Telugu (`teLatin`) captions before submitting to grading.
-- **`AnswerPhotoCrop`**: Separate opt-in upload/capture preview with crop confirmation for handwritten answers (never uses continuous webcam stream).
-- **`FeedbackPanel`**: Evidence-backed result display showing criterion fractions (`1/2`), what was right, one missing idea, quoted source excerpt, "Retry missed point", "Review source", "Continue", and explicit "Self-reported" badge if overridden.
+## 4. Study Room & Immersive Tools (`src/components/study/`)
+- **`SprintDock`**: Day 1 landing quick-focus dock with topic presets, custom duration presets, automatic break pairing, and wall-clock drift-free countdown.
+- **`EnvironmentCanvas`**: 8 GPU-safe atmospheric backdrops (`Cozy Midnight Bedroom`, `Rainy Evening Desk`, `Japanese Study Room`, `Modern Library Hall`, `Mountain Cabin`, `Linear Studio Lab`, `Orbital Study Pod`, `Minimal Obsidian (Linear)`).
+- **`Timer` & `Controls`**: `Space Grotesk` `tabular-nums` timer supporting Planned, Pomodoro, Stopwatch, and Custom blocks, paired with `Pause/Resume`, `Take Break`, `Ask MIKO`, and `Finish Topic` controls.
+- **`FocusStatus`**: Plain-text status strip (`Camera`, `Mic`, `Mode`, `Network`, `Strict Focus`).
+- **`PresenceCameraPanel`**: Opt-in local webcam preview (`640×480`), chained `setTimeout` MediaPipe detection loop, compact phone-visible banner (`Using for study` / `Dismiss`), and 4-step desk calibration.
+- **`WakeWordListener` & `MikoVoiceCallPanel`**: Hands-free wake-word listener (`wakeWord.ts`) with Indic phonetic support + dedicated 1-on-1 live voice call UI (`AnalyserNode` live bars, `[callActive]` AEC-safe audio meter, `Mute Mic`, `Interrupt`, `End Call`, Sarvam voice picker).
+- **`SourceViewer`**: Grounded textbook / PDF.js passage viewer supporting multi-page citation jumps (`activePage` + `activeSelectionKey`).
+- **`Whiteboard`**: Pure `#FFFFFF` dot-grid interactive canvas with Pen, Highlighter, Eraser, 5 ink swatches, stroke width picker, Undo stack, Clear, PNG Export, step-by-step AI replay (`Step 1/N`), hardened `SafeKatex` (`trust: false`, `maxSize: 500`, `maxExpand: 100`), and `Explain in Telugu`.
+- **`DigitalNotebook`**: Task-scoped markdown notebook persisted locally in Dexie IndexedDB.
 
-## 5. Gamification, Analytics & Multiplayer (`src/components/game/`)
-- **`ChapterRoadmap`**: Duolingo-inspired winding node progression path (`Course -> Chapter -> Topic -> Boss Battle`) with mastery rings, locked/unlocked states, and one-click Launch.
-- **`XPBar` & `RewardToast`**: Level progress (`100 XP / level`), daily streak counter, coins balance, and celebration burst animation.
-- **`StudyHeatmap`**: GitHub-style 12-week / 52-week SVG contribution calendar separating verified learning, completed tasks, and focus minutes.
-- **`AnalyticsCharts`**: Recharts dark-themed Stripe-inspired area/bar visualizations (focus hours, recall accuracy by topic, interruptions, syllabus completion forecast).
-- **`InventoryShop`**: Unlockable MIKO visors, shell themes, floating props, and study environments purchasable strictly with earned in-app coins (₹0 real money).
-- **`RoomBoard`**: Discord-inspired private room participant list showing alias, ready indicator, synchronized focus countdown, and verified room XP—strictly excluding camera/voice/answers.
+## 5. Recall, Teaching & Evaluation (`src/components/recall/`)
+- **`Recorder`**: Live microphone capture (`MediaRecorder`) with WebAudio `AnalyserNode` waveform, optional silence auto-send (`ctx.resume()` guarded), MIME-matched upload to `/api/speech/stt` (`saaras:v4`), and editable transcript box across all 12 study languages.
+- **`AnswerPhotoCrop`**: Opt-in handwritten answer photo preview (`JPEG`/`PNG`/`WEBP` <= 12 MB) with canvas zoom cropping (`renderCroppedBlob`), optional explicit **Extract Text (Cloud OCR)** button (`POST /api/materials/extract`), and confirmation before attaching to the recall submission.
+- **`Feedback`**: Criterion-by-criterion evaluation panel (`1/2`, `2/2`) displaying quoted student evidence, source citations, missing concept hints, follow-up submission loop, and explicit `Self-reported` vs verified mode badges.
+
+## 6. Gamification, Analytics & Multiplayer (`src/components/game/`)
+- **`ChapterRoadmap`**: Sequential node progression path (`Course -> Chapter -> Topic -> Boss Battle`) enforcing prior-task completion gates before Boss Recall unlocks.
+- **`StudyHeatmap` & `AnalyticsCharts`**: GitHub-style activity heatmap and Recharts `3.11.3` dark visualizations (`initialDimension` + mounted guard to prevent `width(-1)` SSR warnings, responsive `min-w-0` containers, and empty-state detection).
+- **`InventoryShop`**: Coin-based MIKO visors, shells, accessories, and environments (`SHOP_CATALOG`) with transactional Dexie unlocks (`db.transaction('rw', ...)` + `unlockingKey` double-click guard).
+- **`RoomVideoStage` & `RoomBoard`**: Discord-style `/rooms/[id]` All-Cams WebRTC video/audio stage (`/api/rooms/rtc` + `BroadcastChannel` with polite-peer glare rollback & ICE recovery), MIKO AI Co-Host (`AI Listen & Discuss` + `Quiz Us` + Sarvam `bulbul:v3` voice selector), synced focus sprint timer, `#study-lounge` / `#syllabus-timetable` / `#exam-schedule` channels, and member presence sidebar.

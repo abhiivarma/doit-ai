@@ -87,6 +87,15 @@ export function InteractiveMiko({
   const [overrideState, setOverrideState] = useState<MikoAnimationState | null>(null);
   const [bubbleLine, setBubbleLine] = useState<string | null>(null);
   const [soundwaveActive, setSoundwaveActive] = useState(false);
+  const [canvasReady, setCanvasReady] = useState(false);
+
+  useEffect(() => {
+    if (lowPowerMode || reducedMotion || canvasReady) return;
+    const timer = window.setTimeout(() => {
+      setCanvasReady(true);
+    }, 1200);
+    return () => window.clearTimeout(timer);
+  }, [lowPowerMode, reducedMotion, canvasReady]);
 
   const interactionRef = useRef<MikoInteractionState>('idle');
   const overrideTimeoutRef = useRef<number | null>(null);
@@ -416,11 +425,19 @@ export function InteractiveMiko({
     rafId = window.requestAnimationFrame(tick);
     return () => {
       window.cancelAnimationFrame(rafId);
-      if (overrideTimeoutRef.current) window.clearTimeout(overrideTimeoutRef.current);
-      if (bubbleTimeoutRef.current) window.clearTimeout(bubbleTimeoutRef.current);
-      if (soundwaveTimeoutRef.current) window.clearTimeout(soundwaveTimeoutRef.current);
     };
   }, [reducedMotion, state]);
+
+  useEffect(() => {
+    const overrideRef = overrideTimeoutRef;
+    const bubbleRef = bubbleTimeoutRef;
+    const soundRef = soundwaveTimeoutRef;
+    return () => {
+      if (overrideRef.current) window.clearTimeout(overrideRef.current);
+      if (bubbleRef.current) window.clearTimeout(bubbleRef.current);
+      if (soundRef.current) window.clearTimeout(soundRef.current);
+    };
+  }, []);
 
   // Pointer drag + poke handlers
   const handlePointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
@@ -551,7 +568,13 @@ export function InteractiveMiko({
       {/* Draggable / tiltable / squash-and-stretch physics stage */}
       <div
         ref={stageRef}
-        onPointerDown={handlePointerDown}
+        onPointerEnter={() => {
+          if (!lowPowerMode && !reducedMotion && !canvasReady) setCanvasReady(true);
+        }}
+        onPointerDown={(e) => {
+          if (!lowPowerMode && !reducedMotion && !canvasReady) setCanvasReady(true);
+          handlePointerDown(e);
+        }}
         onPointerMove={handlePointerMoveLocal}
         onPointerUp={handlePointerUp}
         onPointerCancel={handlePointerUp}
@@ -559,17 +582,21 @@ export function InteractiveMiko({
         className={`relative z-10 cursor-grab active:cursor-grabbing bg-transparent ${partyMode && !reducedMotion ? 'animate-miko-party' : ''}`}
         title="Poke or drag MIKO!"
       >
-        <LazyMikoCanvas
-          state={effectiveState}
-          visorColor={visorColor}
-          visorStyle={visorStyle}
-          accessory={accessory}
-          shellTheme={shellTheme}
-          liveRef={liveRef}
-          lowPowerMode={lowPowerMode}
-          reducedMotion={reducedMotion}
-          size={size}
-        />
+        {canvasReady && !lowPowerMode && !reducedMotion ? (
+          <LazyMikoCanvas
+            state={effectiveState}
+            visorColor={visorColor}
+            visorStyle={visorStyle}
+            accessory={accessory}
+            shellTheme={shellTheme}
+            liveRef={liveRef}
+            lowPowerMode={lowPowerMode}
+            reducedMotion={reducedMotion}
+            size={size}
+          />
+        ) : (
+          <StaticMiko state={effectiveState} visorColor={visorColor} size={size} />
+        )}
       </div>
     </div>
   );

@@ -1,6 +1,7 @@
 'use client';
 
-import React, { useRef, useState } from 'react';
+import React, { useMemo, useRef, useState } from 'react';
+import 'katex/dist/katex.min.css';
 import katex from 'katex';
 import {
   Pen,
@@ -13,16 +14,24 @@ import {
   Trash2,
   Undo2,
   Download,
+  Loader2,
 } from 'lucide-react';
 import type { WhiteboardOp } from '@/lib/contracts/entities';
 
 function SafeKatex({ latex }: { latex: string }) {
-  const html = katex.renderToString(latex, {
-    throwOnError: false,
-    strict: 'ignore',
-    trust: false,
-  });
-  return <span dangerouslySetInnerHTML={{ __html: html }} />;
+  let html: string | null = null;
+  try {
+    html = katex.renderToString(latex, {
+      throwOnError: false,
+      strict: 'ignore',
+      trust: false,
+      maxSize: 500,
+      maxExpand: 100,
+    });
+  } catch {
+    html = null;
+  }
+  return html !== null ? <span dangerouslySetInnerHTML={{ __html: html }} /> : <span>{latex}</span>;
 }
 
 const INK_SWATCHES = [
@@ -36,9 +45,11 @@ const INK_SWATCHES = [
 export function Whiteboard({
   ops = [],
   onAskTelugu,
+  explaining = false,
 }: {
   ops?: WhiteboardOp[];
   onAskTelugu?: () => void;
+  explaining?: boolean;
 }) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const historyRef = useRef<ImageData[]>([]);
@@ -46,14 +57,37 @@ export function Whiteboard({
   const [penColor, setPenColor] = useState('#0F172A');
   const [strokeSize, setStrokeSize] = useState<number>(3);
   const [drawing, setDrawing] = useState(false);
-  const maxStep = ops.reduce((m, o) => Math.max(m, o.stepIndex), 0);
-  const [visibleStep, setVisibleStep] = useState<number>(maxStep);
+
+  const sortedSteps = useMemo(
+    () => Array.from(new Set(ops.map((o) => o.stepIndex))).sort((a, b) => a - b),
+    [ops]
+  );
+  const totalSteps = sortedSteps.length;
+  const opsSignature = useMemo(
+    () => ops.map((o) => `${o.id}:${o.stepIndex}:${o.type}:${o.content}`).join('|'),
+    [ops]
+  );
+  const [stepSelection, setStepSelection] = useState<{
+    signature: string;
+    cursor: number;
+  } | null>(null);
+
+  const activeCursor =
+    totalSteps === 0
+      ? 0
+      : stepSelection && stepSelection.signature === opsSignature
+        ? Math.max(0, Math.min(totalSteps - 1, stepSelection.cursor))
+        : totalSteps - 1;
 
   const pushSnapshot = () => {
     const canvas = canvasRef.current;
     const ctx = canvas?.getContext('2d');
-    if (!canvas || !ctx) return;
-    historyRef.current = [...historyRef.current.slice(-14), ctx.getImageData(0, 0, canvas.width, canvas.height)];
+    if (!canvas || !ctx || canvas.width <= 0 || canvas.height <= 0) return;
+    try {
+      historyRef.current = [...historyRef.current.slice(-14), ctx.getImageData(0, 0, canvas.width, canvas.height)];
+    } catch {
+      // ignore canvas read errors
+    }
   };
 
   const handleUndo = () => {
@@ -68,8 +102,9 @@ export function Whiteboard({
     const canvas = canvasRef.current;
     const ctx = canvas?.getContext('2d');
     if (!canvas || !ctx) return;
-    pushSnapshot();
     const rect = canvas.getBoundingClientRect();
+    if (!rect.width || !rect.height) return;
+    pushSnapshot();
     const x = ((e.clientX - rect.left) / rect.width) * canvas.width;
     const y = ((e.clientY - rect.top) / rect.height) * canvas.height;
     ctx.beginPath();
@@ -83,6 +118,7 @@ export function Whiteboard({
     const ctx = canvas?.getContext('2d');
     if (!canvas || !ctx) return;
     const rect = canvas.getBoundingClientRect();
+    if (!rect.width || !rect.height) return;
     const x = ((e.clientX - rect.left) / rect.width) * canvas.width;
     const y = ((e.clientY - rect.top) / rect.height) * canvas.height;
 
@@ -137,7 +173,8 @@ export function Whiteboard({
     link.click();
   };
 
-  const shownOps = ops.filter((o) => o.stepIndex <= visibleStep);
+  const activeStepValue = totalSteps > 0 ? sortedSteps[activeCursor] : -1;
+  const shownOps = totalSteps > 0 ? ops.filter((o) => o.stepIndex <= activeStepValue) : [];
 
   return (
     <div className="rounded-[12px] bg-[#FFFFFF] border border-[#CBD5E1] overflow-hidden shadow-lg text-[#0F172A]">
@@ -232,11 +269,16 @@ export function Whiteboard({
         </div>
 
         <div className="flex items-center gap-1.5">
-          {ops.length > 0 && (
+          {totalSteps > 0 && (
             <>
               <button
                 type="button"
-                onClick={() => setVisibleStep((s) => Math.max(0, s - 1))}
+                onClick={() =>
+                  setStepSelection({
+                    signature: opsSignature,
+                    cursor: Math.max(0, activeCursor - 1),
+                  })
+                }
                 className="p-1.5 rounded-[7px] bg-white border border-[#CBD5E1] text-[#475569] hover:text-[#0F172A]"
                 title="Step back"
               >
@@ -244,7 +286,12 @@ export function Whiteboard({
               </button>
               <button
                 type="button"
-                onClick={() => setVisibleStep(0)}
+                onClick={() =>
+                  setStepSelection({
+                    signature: opsSignature,
+                    cursor: 0,
+                  })
+                }
                 className="p-1.5 rounded-[7px] bg-white border border-[#CBD5E1] text-[#475569] hover:text-[#0F172A]"
                 title="Replay steps"
               >
@@ -252,24 +299,37 @@ export function Whiteboard({
               </button>
               <button
                 type="button"
-                onClick={() => setVisibleStep((s) => Math.min(maxStep, s + 1))}
+                onClick={() =>
+                  setStepSelection({
+                    signature: opsSignature,
+                    cursor: Math.min(totalSteps - 1, activeCursor + 1),
+                  })
+                }
                 className="p-1.5 rounded-[7px] bg-white border border-[#CBD5E1] text-[#475569] hover:text-[#0F172A]"
                 title="Next step"
               >
                 <StepForward className="w-3.5 h-3.5" />
               </button>
               <span className="text-[11px] font-timer text-[#475569] px-1">
-                Step {visibleStep + 1}/{maxStep + 1}
+                Step {activeCursor + 1}/{totalSteps}
               </span>
             </>
           )}
           {onAskTelugu && (
             <button
               type="button"
-              onClick={onAskTelugu}
-              className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-[7px] bg-[#0F172A] text-xs text-white font-medium hover:bg-[#1E293B]"
+              disabled={explaining}
+              onClick={() => {
+                setStepSelection(null);
+                onAskTelugu();
+              }}
+              className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-[7px] bg-[#0F172A] text-xs text-white font-medium hover:bg-[#1E293B] disabled:opacity-60"
             >
-              <Languages className="w-3.5 h-3.5" />
+              {explaining ? (
+                <Loader2 className="w-3.5 h-3.5 animate-spin" />
+              ) : (
+                <Languages className="w-3.5 h-3.5" />
+              )}
               Explain in Telugu
             </button>
           )}
@@ -296,11 +356,11 @@ export function Whiteboard({
                 }`}
               >
                 {op.type === 'formula' ? (
-                  <div className="text-base text-[#0F172A]">
+                  <div className="text-base text-[#0F172A] overflow-x-auto max-w-full">
                     <SafeKatex latex={op.content} />
                   </div>
                 ) : (
-                  <p className="text-sm font-medium">{op.content}</p>
+                  <p className="text-sm font-medium break-words">{op.content}</p>
                 )}
               </div>
             ))

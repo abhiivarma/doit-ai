@@ -12,6 +12,8 @@ const eslintConfig = defineConfig([
     "next-env.d.ts",
     "public/wasm/**",
     "public/sw.js",
+    ".agents/**",
+    "videos/**",
   ]),
 ]);
 

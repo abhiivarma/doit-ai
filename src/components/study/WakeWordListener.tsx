@@ -60,18 +60,28 @@ export function useWakeWordListener({
     directListenRef.current = directListen;
   }, [onWake, onUnsupported, mikoName, directListen]);
 
+  // Reset the 9s awaiting-question window once MIKO finishes speaking the acknowledgment
+  useEffect(() => {
+    return speechQueue.subscribeSpeaking((speaking) => {
+      if (!speaking && awaitingQuestionUntilRef.current > 0) {
+        awaitingQuestionUntilRef.current = Date.now() + 9000;
+      }
+    });
+  }, []);
+
   useEffect(() => {
     if (!enabled || suspended) {
       if (recognitionRef.current) {
         try {
           recognitionRef.current.onend = null;
+          recognitionRef.current.onerror = null;
           recognitionRef.current.stop();
         } catch {
           // ignore
         }
         recognitionRef.current = null;
       }
-      queueMicrotask(() => setStatus(enabled ? 'listening' : 'off'));
+      queueMicrotask(() => setStatus('off'));
       return;
     }
 
@@ -91,22 +101,23 @@ export function useWakeWordListener({
     let restartTimer: ReturnType<typeof setTimeout> | null = null;
     let silenceTimer: ReturnType<typeof setTimeout> | null = null;
     let pendingDirectText = '';
+    let errorRetries = 0;
 
     const emitDirectQuery = (raw: string) => {
       const clean = raw.trim();
-      if (!clean) return;
-      const now = Date.now();
-      if (now < cooldownUntilRef.current || speechQueue.isSpeakingOrCoolingDown()) return;
-      const wake = detectWakePhrase(clean, mikoNameRef.current);
-      const queryText = wake.matched && wake.trailingQuery ? wake.trailingQuery : clean;
-      if (queryText.split(/\s+/).filter(Boolean).length < 2 && !wake.matched) return;
-      cooldownUntilRef.current = now + 2600;
-      awaitingQuestionUntilRef.current = 0;
       pendingDirectText = '';
       if (silenceTimer) {
         clearTimeout(silenceTimer);
         silenceTimer = null;
       }
+      if (!clean) return;
+      const now = Date.now();
+      if (now < cooldownUntilRef.current || speechQueue.isSpeakingOrCoolingDown(1200)) return;
+      const wake = detectWakePhrase(clean, mikoNameRef.current);
+      const queryText = wake.matched && wake.trailingQuery ? wake.trailingQuery : clean;
+      if (queryText.split(/\s+/).filter(Boolean).length < 2 && !wake.matched) return;
+      cooldownUntilRef.current = now + 2600;
+      awaitingQuestionUntilRef.current = 0;
       setStatus('listening');
       onWakeRef.current({
         trailingQuery: queryText,
@@ -124,7 +135,9 @@ export function useWakeWordListener({
         rec.interimResults = true;
 
         rec.onresult = (ev) => {
-          if (cancelled || speechQueue.isSpeakingOrCoolingDown()) return;
+          errorRetries = 0;
+          const echoMs = directListenRef.current ? 1200 : 950;
+          if (cancelled || speechQueue.isSpeakingOrCoolingDown(echoMs)) return;
           const now = Date.now();
           for (let i = ev.resultIndex; i < ev.results.length; i += 1) {
             const res = ev.results[i];
@@ -184,8 +197,6 @@ export function useWakeWordListener({
 
             const wake = detectWakePhrase(transcript, mikoNameRef.current);
             if (wake.matched) {
-              // On trailing commands wait for final chunk so partial speech isn't cut short;
-              // for greeting / call-out trigger cleanly right away or on final
               const wordCount = wake.trailingQuery.split(/\s+/).filter(Boolean).length;
               if (wordCount >= 2 && !res.isFinal) continue;
 
@@ -211,6 +222,15 @@ export function useWakeWordListener({
             cancelled = true;
             setStatus('unsupported');
             onUnsupportedRef.current?.('Microphone permission denied — click Lock icon to allow mic.');
+            return;
+          }
+          if (ev.error === 'audio-capture' || ev.error === 'network' || ev.error === 'aborted') {
+            errorRetries += 1;
+            if (errorRetries >= 3) {
+              cancelled = true;
+              setStatus('unsupported');
+              onUnsupportedRef.current?.('Voice listener paused: microphone or speech service unavailable.');
+            }
           }
         };
 
@@ -237,6 +257,7 @@ export function useWakeWordListener({
       if (recognitionRef.current) {
         try {
           recognitionRef.current.onend = null;
+          recognitionRef.current.onerror = null;
           recognitionRef.current.stop();
         } catch {
           // ignore

@@ -7,51 +7,53 @@ import {
   Sora,
   Space_Grotesk,
 } from 'next/font/google';
-import 'katex/dist/katex.min.css';
 import './globals.css';
 import { AppProvider } from '@/components/providers/AppProvider';
 import { SmoothScrollProvider } from '@/components/providers/SmoothScrollProvider';
-import { ScrollProgressBar } from '@/components/ui/ScrollProgressBar';
 
 const sora = Sora({
   subsets: ['latin'],
-  weight: ['500', '600', '700'],
+  weight: ['600', '700'],
   variable: '--font-sora',
   display: 'swap',
 });
 
 const inter = Inter({
   subsets: ['latin'],
-  weight: ['400', '500', '600', '700'],
+  weight: ['400', '500', '600'],
   variable: '--font-inter',
   display: 'swap',
 });
 
 const spaceGrotesk = Space_Grotesk({
   subsets: ['latin'],
-  weight: ['500', '600', '700'],
+  weight: ['500', '700'],
   variable: '--font-space-grotesk',
+  preload: false,
   display: 'swap',
 });
 
 const oxanium = Oxanium({
   subsets: ['latin'],
-  weight: ['600', '700'],
+  weight: ['600'],
   variable: '--font-oxanium',
+  preload: false,
   display: 'swap',
 });
 
 const notoTelugu = Noto_Sans_Telugu({
   subsets: ['telugu'],
-  weight: ['400', '500', '600', '700'],
+  weight: ['400', '600'],
   variable: '--font-noto-telugu',
+  preload: false,
   display: 'swap',
 });
 
 const jetbrainsMono = JetBrains_Mono({
   subsets: ['latin'],
-  weight: ['400', '500'],
+  weight: ['400'],
   variable: '--font-jetbrains-mono',
+  preload: false,
   display: 'swap',
 });
 
@@ -78,10 +80,7 @@ export default function RootLayout({ children }: LayoutProps<'/'>) {
     >
       <body className="min-h-full bg-[#08090A] text-[#F7F8F8] flex flex-col">
         <AppProvider>
-          <SmoothScrollProvider>
-            <ScrollProgressBar />
-            {children}
-          </SmoothScrollProvider>
+          <SmoothScrollProvider>{children}</SmoothScrollProvider>
         </AppProvider>
       </body>
     </html>

@@ -6,8 +6,10 @@ function writeAscii(view: DataView, offset: number, text: string) {
   }
 }
 
-/** Encodes a mono AudioBuffer downsampled to 16 kHz 16-bit PCM WAV (capped <= 3.5 MB for fast STT upload). */
-export function encodeAudioBufferToWav16k(buffer: AudioBuffer, maxSeconds = 110): Blob {
+const MAX_MEDIA_AUDIO_DECODE_BYTES = 40 * 1024 * 1024;
+
+/** Encodes a mono AudioBuffer downsampled to 16 kHz 16-bit PCM WAV (capped <= 28s for Sarvam STT REST). */
+export function encodeAudioBufferToWav16k(buffer: AudioBuffer, maxSeconds = 28): Blob {
   const targetRate = 16_000;
   const durationSec = Math.min(buffer.duration, maxSeconds);
   const targetSamples = Math.max(1, Math.floor(durationSec * targetRate));
@@ -103,7 +105,12 @@ async function captureVideoFramePng(file: File): Promise<Blob | null> {
 
 export async function extractTranscriptFromMediaFile(
   file: File,
-  opts: { language: string; cloudOcrEnabled: boolean; liveSarvamReady: boolean }
+  opts: {
+    language: string;
+    cloudOcrEnabled: boolean;
+    liveSarvamReady: boolean;
+    confirmCloudOcr?: boolean;
+  }
 ): Promise<{
   ok: boolean;
   text: string;
@@ -112,60 +119,72 @@ export async function extractTranscriptFromMediaFile(
 }> {
   if (opts.liveSarvamReady) {
     // 1. Try extracting audio track locally into a compact 16kHz WAV -> Sarvam saaras:v4 STT
-    try {
-      const Ctx =
-        window.AudioContext ||
-        (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
-      if (Ctx) {
-        const audioCtx = new Ctx();
-        try {
-          const decoded = await audioCtx.decodeAudioData(await file.arrayBuffer());
-          const wavBlob = encodeAudioBufferToWav16k(decoded, 110);
-          const fd = new FormData();
-          fd.append('file', wavBlob, 'uploaded_media_audio.wav');
-          fd.append('language', opts.language || 'en-IN');
+    if (file.size <= MAX_MEDIA_AUDIO_DECODE_BYTES) {
+      try {
+        const Ctx =
+          window.AudioContext ||
+          (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+        if (Ctx) {
+          const audioCtx = new Ctx();
+          try {
+            const decoded = await audioCtx.decodeAudioData(await file.arrayBuffer());
+            const wavBlob = encodeAudioBufferToWav16k(decoded, 28);
+            const fd = new FormData();
+            fd.append('file', wavBlob, 'uploaded_media_audio.wav');
+            fd.append('language', opts.language || 'en-IN');
 
-          const sttRes = await fetch('/api/speech/stt', { method: 'POST', body: fd });
-          const sttJson = (await sttRes.json()) as {
-            ok: boolean;
-            data?: { transcript: string; romanizedTranscript?: string };
-          };
-          if (sttJson.ok && sttJson.data?.transcript?.trim()) {
-            return {
-              ok: true,
-              text: sttJson.data.transcript.trim(),
-              sourceKind: 'video_stt',
-              note: 'Video audio extracted and transcribed automatically via Sarvam AI (saaras:v4).',
-            };
+            const sttRes = await fetch('/api/speech/stt', { method: 'POST', body: fd });
+            const sttType = sttRes.headers.get('content-type') || '';
+            if (sttRes.ok && sttType.includes('application/json')) {
+              const sttJson = (await sttRes.json()) as {
+                ok: boolean;
+                data?: { transcript: string; romanizedTranscript?: string };
+              };
+              if (sttJson.ok && sttJson.data?.transcript?.trim()) {
+                return {
+                  ok: true,
+                  text: sttJson.data.transcript.trim(),
+                  sourceKind: 'video_stt',
+                  note: 'Video audio extracted and transcribed automatically via Sarvam AI (saaras:v4).',
+                };
+              }
+            }
+          } finally {
+            audioCtx.close().catch(() => undefined);
           }
-        } finally {
-          audioCtx.close().catch(() => undefined);
         }
+      } catch {
+        // Fall through cleanly to visual slide frame OCR
       }
-    } catch {
-      // Fall through cleanly to visual slide frame OCR
     }
 
     // 2. If video has no spoken audio or codec cannot decode audio, capture a slide frame -> Sarvam Document AI
-    if (opts.cloudOcrEnabled && file.type.startsWith('video/')) {
-      const pngBlob = await captureVideoFramePng(file);
-      if (pngBlob) {
-        const fd = new FormData();
-        fd.append('file', pngBlob, 'video_slide_frame.png');
-        fd.append('confirmCloudOcr', 'true');
-        const ocrRes = await fetch('/api/materials/extract', { method: 'POST', body: fd });
-        const ocrJson = (await ocrRes.json()) as {
-          ok: boolean;
-          data?: { pages: Array<{ page: number; text: string }> };
-        };
-        if (ocrJson.ok && ocrJson.data?.pages?.length) {
-          return {
-            ok: true,
-            text: ocrJson.data.pages.map((p) => p.text).join('\n\n'),
-            sourceKind: 'video_frame_ocr',
-            note: 'Video frame captured and scanned automatically via Sarvam Document AI.',
-          };
+    if (opts.cloudOcrEnabled && opts.confirmCloudOcr !== false && file.type.startsWith('video/')) {
+      try {
+        const pngBlob = await captureVideoFramePng(file);
+        if (pngBlob) {
+          const fd = new FormData();
+          fd.append('file', pngBlob, 'video_slide_frame.png');
+          fd.append('confirmCloudOcr', 'true');
+          const ocrRes = await fetch('/api/materials/extract', { method: 'POST', body: fd });
+          const ocrType = ocrRes.headers.get('content-type') || '';
+          if (ocrRes.ok && ocrType.includes('application/json')) {
+            const ocrJson = (await ocrRes.json()) as {
+              ok: boolean;
+              data?: { pages: Array<{ page: number; text: string }> };
+            };
+            if (ocrJson.ok && ocrJson.data?.pages?.length) {
+              return {
+                ok: true,
+                text: ocrJson.data.pages.map((p) => p.text).join('\n\n'),
+                sourceKind: 'video_frame_ocr',
+                note: 'Video frame captured and scanned automatically via Sarvam Document AI.',
+              };
+            }
+          }
         }
+      } catch {
+        // Fall through cleanly to manual fallback note
       }
     }
   }

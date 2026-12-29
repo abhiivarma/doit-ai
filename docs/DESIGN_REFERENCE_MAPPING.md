@@ -4,7 +4,7 @@ This document records how the available `DESIGN.md` specifications and external 
 
 | Source System | File Read / Benchmark | What DOIT AI Adopted | What DOIT AI Deliberately Excluded |
 | :--- | :--- | :--- | :--- |
-| **Linear** | `linear.design (1).md` | 4-step dark navy surface ladder, 1px hairline borders (`#293248`), left navigation rail, restrained typography hierarchy, zero card bloat | Ultra-flat black (`#010102`) void that feels too cold for students |
+| **Linear** | `linear.design (1).md` | Obsidian surface ladder (`#08090A` -> `#191A1B`), 1px hairline borders (`#23252A`), left navigation rail, restrained typography hierarchy, zero card bloat | Ultra-flat black (`#010102`) void across reading cards |
 | **Raycast** | `raycast.design.md` | `Cmd/Ctrl + K` command palette, `kbd` shortcut chips (`4px` radius), `Inter` with `calt, kern, liga, ss03` alternates, crisp search-first workflows | Pure monochrome white CTAs and red diagonal stripe hero |
 | **Stripe** | `stripe.design.md` | `tabular-nums` (`tnum`) for all timers/XP/analytics, disciplined financial-grade metric tables and charts | Light-canvas gradient mesh blobs across page headers |
 | **GitHub** | `github.design.md` | Contribution-style study activity heatmap separating focus minutes, verified recall, and completed tasks; clear diff/evidence highlighting | GitHub's low-contrast variable-weight thin display headings |
@@ -13,7 +13,7 @@ This document records how the available `DESIGN.md` specifications and external 
 | **Coursera** | `coursera.design.md` | Strict learning hierarchy (`Goal -> Course -> Subject -> Chapter -> Topic -> Question Group -> Session -> Verification -> Revision`), progress % indicators | Corporate catalog tile density and rectangular light-blue theme |
 | **Todoist** | `todoist.design.md` | Instant "what's next" clarity, quick-add task input, priority badges, overdue/backlog recovery flags without guilt | Notebook-paper white canvas and doodle margins |
 | **TickTick** | `ticktick.design.md` | Clear Pomodoro/Stopwatch/Custom timer modes, big legible countdown digits, integrated daily planner/time-blocks | 30px oversized tablet-style cards and system-ui font lock |
-| **Excalidraw** | `excalidraw.design.md` | Minimal floating whiteboard toolbar, pen/eraser/pan/zoom affordances, step-by-step visual diagram building | Pure white paper background and sketchy hand-drawn UI chrome |
+| **Excalidraw** | `excalidraw.design.md` | Minimal floating whiteboard toolbar, pen/highlighter/eraser/color swatches, pure `#FFFFFF` paper canvas inside `Whiteboard.tsx` | Sketchy hand-drawn chrome outside the whiteboard surface |
 | **Claude** | `claude.design.md` | Long-form readable AI tutor layout, clean typography width (`max-w-prose`), clear contextual follow-ups without chat-bubble noise | Warm cream `#faf9f5` editorial paper and serif display headlines |
 | **Perplexity** | `perplexity.design.md` | Grounded inline source citations (`[CK-01 p.1]`), click-to-open exact source drawer, suggested follow-up pills | Light cream search-first canvas |
 | **ElevenLabs** | `elevenlabs.design.md` | Voice persona preview controls, clean waveform & 7-state speaking/listening indicators | Light editorial print magazine styling and paid ElevenLabs APIs |

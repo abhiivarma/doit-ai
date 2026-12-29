@@ -7,7 +7,13 @@ import {
   getRequestId,
   verifySameOrigin,
 } from '@/lib/server/limits';
-import { createSupabaseServerClient, isSupabaseServerConfigured } from '@/lib/supabase/server';
+import {
+  createSupabaseAdminClient,
+  createSupabaseServerClient,
+  isSupabaseServerConfigured,
+} from '@/lib/supabase/server';
+
+const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 export async function POST(req: Request) {
   const requestId = getRequestId();
@@ -31,30 +37,66 @@ export async function POST(req: Request) {
   }
 
   // Server verifies XP strictly from verified status — never trusts arbitrary client XP numbers
-  const verifiedXp =
-    10 +
-    ((parsed.data.verification === 'live_sarvam' || parsed.data.verification === 'practice_demo') &&
-    parsed.data.accuracyPercent >= 90
-      ? 20
-      : 0);
+  const isVerifiedMastery =
+    (parsed.data.verification === 'live_sarvam' || parsed.data.verification === 'practice_demo') &&
+    parsed.data.accuracyPercent >= 90;
+  const verifiedXp = 10 + (isVerifiedMastery ? 20 : 0);
+  const verifiedCoins = isVerifiedMastery ? 15 : 5;
 
   if (isSupabaseServerConfigured()) {
     const supabase = await createSupabaseServerClient();
     const userRes = await supabase?.auth.getUser();
     const user = userRes?.data.user;
     if (supabase && user) {
-      const { data, error } = await supabase.rpc('complete_study_session', {
-        p_owner_id: user.id,
-        p_session_id: parsed.data.sessionId,
-        p_reward_key: parsed.data.idempotencyKey,
-        p_xp: verifiedXp,
-        p_coins: 10,
-        p_reason: 'Verified study session completion',
-      });
-      if (error) {
-        return apiFailure('UPSTREAM_ERROR', 'Cloud completion sync failed; local record preserved.', requestId, 502, true);
+      const admin = createSupabaseAdminClient();
+      const dbClient = admin ?? supabase;
+
+      if (UUID_PATTERN.test(parsed.data.sessionId)) {
+        const { data, error } = await dbClient.rpc('complete_study_session', {
+          p_owner_id: user.id,
+          p_session_id: parsed.data.sessionId,
+          p_reward_key: parsed.data.idempotencyKey,
+          p_xp: verifiedXp,
+          p_coins: verifiedCoins,
+          p_reason: 'Verified study session completion',
+        });
+        if (!error) {
+          return apiSuccess({ synced: true, rpcResult: data, verifiedXp }, requestId);
+        }
+        const isUnauthorized = error.message?.toLowerCase().includes('unauthorized');
+        return apiFailure(
+          isUnauthorized ? 'UNAUTHORIZED' : 'UPSTREAM_ERROR',
+          isUnauthorized ? 'Unauthorized session completion.' : 'Failed to verify cloud session completion.',
+          requestId,
+          isUnauthorized ? 403 : 500,
+          !isUnauthorized
+        );
       }
-      return apiSuccess({ synced: true, rpcResult: data, verifiedXp }, requestId);
+
+      // Local Dexie (non-UUID) session ID: record reward ledger idempotently via admin client
+      if (admin) {
+        const fallbackName = user.email?.split('@')[0]?.trim() || 'Learner';
+        await admin
+          .from('profiles')
+          .upsert(
+            { id: user.id, display_name: fallbackName },
+            { onConflict: 'id', ignoreDuplicates: true }
+          );
+
+        const { error: ledgerErr } = await admin.from('reward_ledger').upsert(
+          {
+            owner_id: user.id,
+            reward_key: parsed.data.idempotencyKey,
+            delta_xp: verifiedXp,
+            delta_coins: verifiedCoins,
+            reason: 'Verified study session completion',
+          },
+          { onConflict: 'owner_id,reward_key', ignoreDuplicates: true }
+        );
+        if (!ledgerErr) {
+          return apiSuccess({ synced: true, verifiedXp, idempotencyKey: parsed.data.idempotencyKey }, requestId);
+        }
+      }
     }
   }
 

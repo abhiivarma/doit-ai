@@ -13,6 +13,14 @@ export type SessionAction =
       };
     }
   | {
+      type: 'SWITCH_MODE';
+      payload: {
+        mode: SessionMode;
+        plannedSeconds: number;
+        nowMs: number;
+      };
+    }
+  | {
       type: 'START_FOCUS';
       payload: { nowMs: number; strictFullscreenActive?: boolean; fullscreenRefused?: boolean };
     }

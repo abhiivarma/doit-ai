@@ -32,6 +32,9 @@ export function parseInviteInput(raw: string): {
   if (urlMatch && urlMatch[1]) {
     return { code: '', directPath: urlMatch[1] };
   }
+  if (/^room-[a-zA-Z0-9_-]+$/i.test(trimmed)) {
+    return { code: '', directPath: `/rooms/${encodeURIComponent(trimmed)}` };
+  }
   const cleaned = trimmed.replace(/[^a-zA-Z0-9]/g, '').toUpperCase();
   return { code: cleaned, directPath: null };
 }

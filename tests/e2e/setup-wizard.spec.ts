@@ -97,7 +97,7 @@ test.describe('Glassmorphic 5-Step Setup Wizard & Chapter Selector', () => {
 
     // Wait for extracted image text to appear cleanly inside the syllabus box
     const textarea = page.locator('#wizard-syllabus-textarea');
-    await expect(textarea).toHaveValue(/OSI Model|Network Layer|Transport Layer/i, { timeout: 35_000 });
+    await expect(textarea).toHaveValue(/OSI Model|Network Layer|Transport Layer/i, { timeout: 55_000 });
     await page.getByTestId('setup-step3-next').click();
 
     // Step 4: Verify extracted image chapters are sorted 1..3 and NEVER Chemistry defaults

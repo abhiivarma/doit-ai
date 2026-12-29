@@ -9,24 +9,37 @@ import {
 } from '@/lib/server/limits';
 import { pollRtcSignals, postRtcSignal } from '@/lib/server/rtcStore';
 
+const SdpSchema = z.object({
+  type: z.enum(['offer', 'answer', 'pranswer', 'rollback']),
+  sdp: z.string().max(65_536).optional(),
+});
+
+const IceCandidateSchema = z.object({
+  candidate: z.string().max(4096),
+  sdpMid: z.string().max(128).nullable().optional(),
+  sdpMLineIndex: z.number().int().min(0).max(64).nullable().optional(),
+  usernameFragment: z.string().max(256).nullable().optional(),
+});
+
 const SignalSchema = z.object({
   sigId: z.string().max(80).optional(),
   type: z.enum(['HELLO', 'BYE', 'OFFER', 'ANSWER', 'ICE', 'MODERATE']),
   roomId: z.string().min(2).max(120),
   from: z.string().min(2).max(80),
   to: z.string().min(2).max(80).optional(),
+  peerjsId: z.string().max(120).optional(),
   alias: z.string().max(80).optional(),
   hasVideo: z.boolean().optional(),
   hasAudio: z.boolean().optional(),
   isScreenSharing: z.boolean().optional(),
   targetKind: z.enum(['video', 'audio', 'both']).optional(),
-  sdp: z.any().optional(),
-  candidate: z.any().optional(),
+  sdp: SdpSchema.optional(),
+  candidate: IceCandidateSchema.optional(),
 });
 
 export async function GET(req: Request) {
   const requestId = getRequestId();
-  if (!checkRateLimit(getActorKey(req), 600)) {
+  if (!checkRateLimit(getActorKey(req), 2000)) {
     return apiFailure('RATE_LIMITED', 'Signaling poll rate limit exceeded', requestId, 429, true);
   }
 
@@ -49,7 +62,7 @@ export async function POST(req: Request) {
   if (!verifySameOrigin(req)) {
     return apiFailure('UNAUTHORIZED', 'Origin mismatch', requestId, 403);
   }
-  if (!checkRateLimit(getActorKey(req), 600)) {
+  if (!checkRateLimit(getActorKey(req), 1200)) {
     return apiFailure('RATE_LIMITED', 'Signaling post rate limit exceeded', requestId, 429, true);
   }
 

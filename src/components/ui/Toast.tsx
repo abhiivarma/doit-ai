@@ -8,17 +8,20 @@ export function ToastViewport() {
   if (toasts.length === 0) return null;
 
   return (
-    <div className="fixed bottom-20 md:bottom-6 left-4 md:left-auto md:right-6 z-50 flex flex-col gap-2 max-w-sm w-full pointer-events-none">
+    <div
+      aria-live="polite"
+      className="fixed bottom-20 md:bottom-6 inset-x-4 md:inset-x-auto md:right-6 z-50 flex flex-col gap-2 md:w-full md:max-w-sm pointer-events-none"
+    >
       {toasts.map((t) => {
         const icon =
           t.variant === 'xp' ? (
-            <Sparkles className="w-4 h-4 text-[#E3B341]" />
+            <Sparkles aria-hidden="true" className="w-4 h-4 text-[#E3B341]" />
           ) : t.variant === 'success' ? (
-            <CheckCircle2 className="w-4 h-4 text-[#27A644]" />
+            <CheckCircle2 aria-hidden="true" className="w-4 h-4 text-[#27A644]" />
           ) : t.variant === 'warning' ? (
-            <AlertTriangle className="w-4 h-4 text-[#D29922]" />
+            <AlertTriangle aria-hidden="true" className="w-4 h-4 text-[#D29922]" />
           ) : (
-            <Info className="w-4 h-4 text-[#5E6AD2]" />
+            <Info aria-hidden="true" className="w-4 h-4 text-[#5E6AD2]" />
           );
 
         return (
@@ -36,7 +39,7 @@ export function ToastViewport() {
               type="button"
               onClick={() => dismissToast(t.id)}
               aria-label="Dismiss notification"
-              className="text-[#8A8F98] hover:text-[#F7F8F8] p-1"
+              className="text-[#8A8F98] hover:text-[#F7F8F8] min-w-[32px] min-h-[32px] flex items-center justify-center rounded-[6px] shrink-0"
             >
               <X className="w-3.5 h-3.5" />
             </button>

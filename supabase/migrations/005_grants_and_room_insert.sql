@@ -2,7 +2,15 @@
 -- Run once in the Supabase SQL Editor if REST API returns 42501 permission denied.
 
 grant usage on schema public to anon, authenticated, service_role;
-grant all on all tables in schema public to authenticated, service_role;
+grant all on all tables in schema public to service_role;
+grant select, insert, update, delete on
+  public.profiles, public.courses, public.materials, public.chunks,
+  public.topics, public.tasks, public.sessions, public.events,
+  public.questions, public.attempts, public.reviews, public.inventory,
+  public.rooms, public.room_members
+  to authenticated;
+grant select on public.reward_ledger to authenticated;
+revoke all on public.usage from anon, authenticated;
 grant all on all sequences in schema public to authenticated, service_role;
 grant execute on function public.complete_study_session(uuid, uuid, text, integer, integer, text)
   to authenticated, service_role;

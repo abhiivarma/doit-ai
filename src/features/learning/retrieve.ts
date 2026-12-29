@@ -13,10 +13,10 @@ export function retrieveGroundedChunks(
 ): MaterialChunk[] {
   if (allChunks.length === 0) return [];
 
-  const pool =
-    task?.courseId && allChunks.some((c) => c.courseId === task.courseId)
-      ? allChunks.filter((c) => c.courseId === task.courseId)
-      : allChunks;
+  const pool = task?.courseId
+    ? allChunks.filter((c) => c.courseId === task.courseId)
+    : allChunks;
+  if (pool.length === 0) return [];
 
   const matched = new Map<string, MaterialChunk>();
 
@@ -49,7 +49,7 @@ export function retrieveGroundedChunks(
   }
 
   if (matched.size > 0) {
-    return sortChunksInOrder(Array.from(matched.values()));
+    return sortChunksInOrder(Array.from(matched.values())).slice(0, 6);
   }
 
   const orderedPool = sortChunksInOrder(pool);

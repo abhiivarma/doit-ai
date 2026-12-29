@@ -1,8 +1,13 @@
 import { z } from 'zod';
 import { TeachRequestSchema, WhiteboardOpSchema } from '@/lib/contracts/api';
-import { getStudyLanguageMeta, toSarvamTtsLanguage } from '@/lib/i18n/languages';
+import {
+  getStudyLanguageMeta,
+  SARVAM_STUDY_LANGUAGES,
+  toSarvamTtsLanguage,
+  type StudyLanguage,
+} from '@/lib/i18n/languages';
 import { sanitizeUntrustedText } from '@/features/learning/rubric';
-import { craftOrderedAiStyleQuestionsLocally, separateQuestionsLocally } from '@/features/learning/questionSplit';
+import { craftOrderedAiStyleQuestionsLocally } from '@/features/learning/questionSplit';
 import { toBasicRomanizedTelugu } from '@/lib/i18n/teLatin';
 import { budgetGuard } from '@/lib/server/budget';
 import {
@@ -14,7 +19,39 @@ import {
   verifySameOrigin,
 } from '@/lib/server/limits';
 import { TUTOR_SYSTEM_PROMPT, VOICE_CALL_SYSTEM_PROMPT } from '@/lib/server/prompts/systemPrompts';
-import { callSarvamChat, callSarvamTransliterate, extractJsonBlock } from '@/lib/server/sarvam';
+import {
+  callSarvamChat,
+  callSarvamTextLid,
+  callSarvamTranslate,
+  callSarvamTransliterate,
+  extractJsonBlock,
+} from '@/lib/server/sarvam';
+
+function flattenToString(val: unknown): string {
+  if (typeof val === 'string') return val.trim();
+  if (typeof val === 'number' || typeof val === 'boolean') return String(val);
+  if (Array.isArray(val)) {
+    return val.map(flattenToString).filter(Boolean).join(' ');
+  }
+  if (val && typeof val === 'object') {
+    return Object.values(val as Record<string, unknown>)
+      .map(flattenToString)
+      .filter(Boolean)
+      .join(' ');
+  }
+  return '';
+}
+
+function cleanExcerptForTutor(text: string): string {
+  return text
+    .replace(/\[Page\s+\d+\]/gi, ' ')
+    .replace(/\b\d+\/\d+\/\d+\b/g, ' ')
+    .replace(/\[\s*\]/g, ' ')
+    .replace(/\bOR\s*\([a-z0-9]+\)/gi, ' ')
+    .replace(/^(?:Chapter|Unit|Module|Lesson)\s*\d+\s*[:.—-]*/i, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
 
 export async function POST(req: Request) {
   const requestId = getRequestId();
@@ -38,33 +75,76 @@ export async function POST(req: Request) {
   }
 
   const { question, topicTitle, language, romanizedCaptions, callMode, conversationHistory, chunks } = parsed.data;
-  const safeChunks = chunks.map((c) => ({
-    sourceId: c.sourceId,
-    page: c.page,
-    excerpt: sanitizeUntrustedText(c.excerpt),
-  }));
-  const safeHistory = (conversationHistory ?? []).map((turn) => ({
-    role: turn.role,
-    text: sanitizeUntrustedText(turn.text).slice(0, 320),
-  }));
+  const cleanQuestion = sanitizeUntrustedText(question).trim();
+  const cleanTopicTitle = sanitizeUntrustedText(topicTitle).trim();
+  if (cleanQuestion.length < 2 || cleanTopicTitle.length < 1) {
+    return apiFailure('INVALID_INPUT', 'Question and topic title must not be empty', requestId, 400);
+  }
 
-  const langMeta = getStudyLanguageMeta(language);
+  const safeChunks = chunks
+    .map((c) => ({
+      sourceId: c.sourceId.trim(),
+      page: c.page,
+      excerpt: sanitizeUntrustedText(c.excerpt).trim(),
+    }))
+    .filter((c) => c.sourceId.length > 0 && c.excerpt.length >= 5);
+
+  if (safeChunks.length === 0) {
+    return apiFailure('INVALID_INPUT', 'At least one non-empty study excerpt is required', requestId, 400);
+  }
+
+  const safeHistory = (conversationHistory ?? [])
+    .map((turn) => ({
+      role: turn.role,
+      text: sanitizeUntrustedText(turn.text).trim().slice(0, 320),
+    }))
+    .filter((turn) => turn.text.length > 0);
+
+  let effectiveLanguage: StudyLanguage = language;
   const snap = budgetGuard.getSnapshot();
   if (snap.aiEnabled && snap.hasKey && snap.remainingInr > 0.05) {
     try {
+      // Auto-detect Indian language script via Sarvam /text-lid when student writes Indic script while UI is en-IN
+      if (effectiveLanguage === 'en-IN' && /[\u0900-\u0D7F]/.test(cleanQuestion)) {
+        try {
+          const lid = await callSarvamTextLid({
+            input: cleanQuestion.slice(0, 300),
+            requestId: `${requestId}_lid`,
+          });
+          if (
+            lid.languageCode &&
+            lid.scriptCode !== 'Latn' &&
+            (SARVAM_STUDY_LANGUAGES as readonly string[]).includes(lid.languageCode)
+          ) {
+            effectiveLanguage = lid.languageCode as StudyLanguage;
+          }
+        } catch {
+          // keep requested language if text-lid unavailable
+        }
+      }
+
+      const langMeta = getStudyLanguageMeta(effectiveLanguage);
+      const userPrompt = [
+        `Topic: ${cleanTopicTitle}`,
+        `Target Language: ${langMeta.label} (${langMeta.nativeLabel}, code: ${effectiveLanguage})`,
+        `Instruction: Respond strictly in natural, formal ${langMeta.label} (${langMeta.nativeLabel})${effectiveLanguage === 'mixed-te-en' ? ' using natural Telugu-English code-mixing' : ''}. Return strict JSON matching the schema with a substantive non-empty "explanation".`,
+        `Mode: ${callMode ? 'Live Voice Call (2-3 spoken sentences, no checkQuestion needed)' : 'Interactive Academic Tutor'}`,
+        safeHistory.length > 0
+          ? `Conversation History:\n${safeHistory.map((h) => `- ${h.role}: ${h.text}`).join('\n')}`
+          : '',
+        `Reference Excerpts:\n${safeChunks.map((c) => `[${c.sourceId} p.${c.page}] ${c.excerpt}`).join('\n')}`,
+        `Student Question: ${cleanQuestion}`,
+      ]
+        .filter(Boolean)
+        .join('\n\n');
+
       const res = await callSarvamChat({
         systemPrompt: callMode ? VOICE_CALL_SYSTEM_PROMPT : TUTOR_SYSTEM_PROMPT,
-        userPrompt: JSON.stringify({
-          question: sanitizeUntrustedText(question),
-          topicTitle,
-          language,
-          targetLanguageInstruction: `Respond strictly in natural conversational ${langMeta.label} (${langMeta.nativeLabel}) unless code-mixing is requested.`,
-          ...(safeHistory.length > 0 ? { conversationHistory: safeHistory } : {}),
-          chunks: safeChunks,
-        }),
+        userPrompt,
         maxTokens: callMode ? 800 : 950,
-        reasoningEffort: callMode ? 'low' : 'medium',
+        reasoningEffort: callMode ? 'none' : 'low',
         timeoutMs: 25_000,
+        jsonObject: true,
         requestId,
       });
 
@@ -77,73 +157,88 @@ export async function POST(req: Request) {
         whiteboardOps?: unknown[];
       }>(res.content);
 
-      const cleanExplanation =
-        typeof structured?.explanation === 'string'
-          ? structured.explanation.trim()
-          : '';
+      let cleanExplanation =
+        typeof structured?.explanation === 'string' ? structured.explanation.trim() : '';
+
+      const targetTtsLang = toSarvamTtsLanguage(effectiveLanguage);
+      if (
+        cleanExplanation &&
+        targetTtsLang !== 'en-IN' &&
+        effectiveLanguage !== 'mixed-te-en' &&
+        !/[\u0900-\u0D7F]/.test(cleanExplanation)
+      ) {
+        try {
+          const translated = await callSarvamTranslate({
+            input: cleanExplanation,
+            sourceLanguageCode: 'en-IN',
+            targetLanguageCode: targetTtsLang,
+            mode: 'formal',
+            requestId: `${requestId}_lang`,
+          });
+          if (translated.translatedText) {
+            cleanExplanation = translated.translatedText;
+          }
+        } catch {
+          // keep original explanation if translation fallback unavailable
+        }
+      }
 
       if (structured && cleanExplanation) {
-        const cleanWorked =
-          typeof structured.workedExample === 'string'
-            ? structured.workedExample.trim()
-            : structured.workedExample && typeof structured.workedExample === 'object'
-              ? Object.values(structured.workedExample as Record<string, unknown>)
-                  .map((v) => String(v))
-                  .join(' ')
-              : '';
-        const cleanCheck =
-          callMode
-            ? typeof structured.checkQuestion === 'string'
-              ? structured.checkQuestion.trim()
-              : ''
-            : typeof structured.checkQuestion === 'string' && structured.checkQuestion.trim()
-              ? structured.checkQuestion.trim()
-              : 'Try summarizing this concept in your own words.';
+        const cleanWorked = flattenToString(structured.workedExample);
+        const cleanCheck = callMode
+          ? typeof structured.checkQuestion === 'string'
+            ? structured.checkQuestion.trim()
+            : ''
+          : typeof structured.checkQuestion === 'string' && structured.checkQuestion.trim()
+            ? structured.checkQuestion.trim()
+            : 'Kindly summarize this core principle in your own words.';
         const rawSteps = Array.isArray(structured.whiteboardSteps) ? structured.whiteboardSteps : [];
         const rawOps = Array.isArray(structured.whiteboardOps) ? structured.whiteboardOps : [];
-        const coercedOps = (rawOps.length > 0
-          ? rawOps
-          : rawSteps.map((step, idx) => ({
-              id: `wb-${idx + 1}`,
-              type: idx === 0 ? 'text' : 'highlight',
-              x: 36,
-              y: 36 + idx * 54,
-              content: String(step),
-              stepIndex: idx,
-            }))
+        const coercedOps = (
+          rawOps.length > 0
+            ? rawOps
+            : rawSteps.map((step, idx) => ({
+                id: `wb-${idx + 1}`,
+                type: idx === 0 ? 'text' : 'highlight',
+                x: 36,
+                y: 36 + idx * 54,
+                content: flattenToString(step),
+                stepIndex: idx,
+              }))
         )
           .map((raw, idx) => {
-          const obj = (raw && typeof raw === 'object' ? raw : {}) as Record<string, unknown>;
-          const rawType = String(obj.type ?? 'text').toLowerCase();
-          const type =
-            rawType === 'formula' || rawType === 'equation' || rawType === 'math'
-              ? 'formula'
-              : rawType === 'highlight'
-                ? 'highlight'
-                : rawType === 'shape' || rawType === 'box' || rawType === 'diagram'
-                  ? 'shape'
-                  : rawType === 'arrow'
-                    ? 'arrow'
-                    : 'text';
-          return {
-            id: typeof obj.id === 'string' && obj.id.trim() ? obj.id.trim().slice(0, 64) : `wb-${idx + 1}`,
-            type,
-            x: typeof obj.x === 'number' && obj.x >= 0 ? Math.min(2000, obj.x) : 36,
-            y: typeof obj.y === 'number' && obj.y >= 0 ? Math.min(2000, obj.y) : 36 + idx * 54,
-            content: String(obj.content ?? obj.text ?? '').trim().slice(0, 600),
-            color: typeof obj.color === 'string' ? obj.color.slice(0, 32) : undefined,
-            stepIndex:
-              typeof obj.stepIndex === 'number' && Number.isFinite(obj.stepIndex)
-                ? Math.max(0, Math.min(20, Math.round(obj.stepIndex)))
-                : idx,
-          };
-        }).filter((o) => o.content.length > 0);
+            const obj = (raw && typeof raw === 'object' ? raw : {}) as Record<string, unknown>;
+            const rawType = String(obj.type ?? 'text').toLowerCase();
+            const type =
+              rawType === 'formula' || rawType === 'equation' || rawType === 'math'
+                ? 'formula'
+                : rawType === 'highlight'
+                  ? 'highlight'
+                  : rawType === 'shape' || rawType === 'box' || rawType === 'diagram'
+                    ? 'shape'
+                    : rawType === 'arrow'
+                      ? 'arrow'
+                      : 'text';
+            return {
+              id: typeof obj.id === 'string' && obj.id.trim() ? obj.id.trim().slice(0, 64) : `wb-${idx + 1}`,
+              type,
+              x: typeof obj.x === 'number' && obj.x >= 0 ? Math.min(2000, obj.x) : 36,
+              y: typeof obj.y === 'number' && obj.y >= 0 ? Math.min(2000, obj.y) : 36 + idx * 54,
+              content: flattenToString(obj.content ?? obj.text ?? '').slice(0, 600),
+              color: typeof obj.color === 'string' ? obj.color.slice(0, 32) : undefined,
+              stepIndex:
+                typeof obj.stepIndex === 'number' && Number.isFinite(obj.stepIndex)
+                  ? Math.max(0, Math.min(20, Math.round(obj.stepIndex)))
+                  : idx,
+            };
+          })
+          .filter((o) => o.content.length > 0);
 
         const validOps = z.array(WhiteboardOpSchema).safeParse(coercedOps);
         let finalOps = validOps.success ? validOps.data : [];
         if (finalOps.length === 0) {
           finalOps = [
-            { id: 'wb-1', type: 'text', x: 36, y: 36, content: topicTitle.slice(0, 140), stepIndex: 0 },
+            { id: 'wb-1', type: 'text', x: 36, y: 36, content: cleanTopicTitle.slice(0, 140), stepIndex: 0 },
             { id: 'wb-2', type: 'highlight', x: 36, y: 92, content: cleanExplanation.slice(0, 220), stepIndex: 1 },
             ...(cleanWorked
               ? [{ id: 'wb-3', type: 'shape' as const, x: 36, y: 158, content: cleanWorked.slice(0, 220), stepIndex: 2 }]
@@ -151,30 +246,47 @@ export async function POST(req: Request) {
           ];
         }
 
-        const validSourceIds = new Set(safeChunks.map((c) => c.sourceId));
+        const chunkById = new Map(safeChunks.map((c) => [c.sourceId, c]));
         const citations = (structured.citations ?? [])
-          .filter(
-            (c): c is { sourceId: string; page: number; excerpt: string } =>
-              Boolean(c && typeof c === 'object' && 'sourceId' in c && validSourceIds.has(String((c as { sourceId: string }).sourceId)))
-          )
+          .filter((c): c is Record<string, unknown> => {
+            if (!c || typeof c !== 'object') return false;
+            const rec = c as Record<string, unknown>;
+            return typeof rec.sourceId === 'string' && chunkById.has(rec.sourceId);
+          })
+          .map((c) => {
+            const sourceId = String(c.sourceId);
+            const fallbackChunk = chunkById.get(sourceId)!;
+            const page =
+              typeof c.page === 'number' && Number.isFinite(c.page) && c.page >= 1
+                ? Math.round(c.page)
+                : fallbackChunk.page;
+            const excerpt =
+              typeof c.excerpt === 'string' && c.excerpt.trim().length > 0
+                ? c.excerpt.trim().slice(0, 400)
+                : fallbackChunk.excerpt;
+            return { sourceId, page, excerpt };
+          })
           .slice(0, 4);
 
         let romanizedCaption: string | undefined;
-        if (romanizedCaptions && (language === 'te-IN' || language === 'mixed-te-en')) {
+        if (romanizedCaptions && targetTtsLang !== 'en-IN') {
           try {
             romanizedCaption = await callSarvamTransliterate({
-              input: cleanExplanation.slice(0, 500),
-              sourceLanguageCode: toSarvamTtsLanguage(language),
+              input: cleanExplanation.slice(0, 950),
+              sourceLanguageCode: targetTtsLang,
               requestId: `${requestId}_tr`,
             });
           } catch {
-            romanizedCaption = toBasicRomanizedTelugu(cleanExplanation);
+            if (targetTtsLang === 'te-IN') {
+              romanizedCaption = toBasicRomanizedTelugu(cleanExplanation);
+            }
           }
         }
 
         return apiSuccess(
           {
             mode: 'live_sarvam' as const,
+            language: effectiveLanguage,
             explanation: cleanExplanation,
             workedExample: cleanWorked,
             checkQuestion: cleanCheck,
@@ -197,41 +309,37 @@ export async function POST(req: Request) {
     }
   }
 
-  // Deterministic grounded Practice Demo tutor response (analyzing raw extracts cleanly rather than dumping raw paper dumps)
+  // Deterministic grounded Practice Demo tutor response (strictly gated on fixture sourceId prefixes)
   const primary = safeChunks[0];
-  const isChem = primary.sourceId.startsWith('CK') || topicTitle.toLowerCase().includes('kinetics') || topicTitle.toLowerCase().includes('half');
-  const isLigand = primary.sourceId.startsWith('CC') || topicTitle.toLowerCase().includes('ligand');
-  const isPython = primary.sourceId.startsWith('PY') || topicTitle.toLowerCase().includes('python');
+  const isChem = primary.sourceId.startsWith('CK');
+  const isLigand = primary.sourceId.startsWith('CC');
+  const isPython = primary.sourceId.startsWith('PY');
 
-  const separated = separateQuestionsLocally(primary.excerpt, topicTitle);
   const generatedPractice = craftOrderedAiStyleQuestionsLocally(
-    safeChunks.map((c) => c.excerpt).join('\n\n'),
-    topicTitle,
+    safeChunks.map((c) => cleanExcerptForTutor(c.excerpt)).join('\n\n'),
+    cleanTopicTitle,
     4
   );
-  const firstCleanExcerpt = primary.excerpt
-    .replace(/\[Page\s+\d+\]/gi, '')
-    .replace(/^(?:Chapter|Unit|Module|Lesson)\s*\d+\s*[:.—-]*/i, '')
-    .trim()
-    .slice(0, 200);
-  const leadQuestion = separated[0] ?? generatedPractice[0];
+  const firstCleanExcerpt = cleanExcerptForTutor(primary.excerpt).slice(0, 160);
+  const leadQuestion = generatedPractice[0];
+  const langMeta = getStudyLanguageMeta(effectiveLanguage);
 
   let explanation =
-    firstCleanExcerpt.length >= 12
-      ? `In ${topicTitle}, the core focus covers ${firstCleanExcerpt}. Work through a concrete example step by step, then verify the rule with a quick check question.`
-      : `Let's study ${topicTitle} step by step with one concrete example and a short recall check.`;
+    effectiveLanguage !== 'en-IN' && effectiveLanguage !== 'mixed-te-en'
+      ? `(${langMeta.nativeLabel} — Practice Demo) In ${cleanTopicTitle}, the primary principle focuses on ${leadQuestion?.topic ?? cleanTopicTitle}. Kindly examine the structured steps below and verify your understanding.`
+      : `In ${cleanTopicTitle}, the central principle builds around ${leadQuestion?.topic ?? (firstCleanExcerpt || cleanTopicTitle)}. Please examine the worked steps systematically and verify the concept with a brief recall check.`;
   let workedExample =
-    leadQuestion?.hint ?? `Write down the main definition and solve one boundary example from ${topicTitle}.`;
+    leadQuestion?.hint ?? `Outline the core definition in ${cleanTopicTitle} and apply it to one representative example.`;
   let checkQuestion =
-    leadQuestion?.question ?? `In your own words, what is the core idea of ${topicTitle}?`;
+    leadQuestion?.question ?? `In your own words, what is the central principle of ${cleanTopicTitle}?`;
   let whiteboardOps: Array<z.infer<typeof WhiteboardOpSchema>> = [
-    { id: 'wb-1', type: 'text', x: 40, y: 40, content: topicTitle, color: '#0F172A', stepIndex: 0 },
+    { id: 'wb-1', type: 'text', x: 40, y: 40, content: cleanTopicTitle, color: '#0F172A', stepIndex: 0 },
     {
       id: 'wb-2',
       type: 'highlight',
       x: 40,
       y: 95,
-      content: (firstCleanExcerpt || topicTitle).slice(0, 140),
+      content: (leadQuestion?.topic || firstCleanExcerpt || cleanTopicTitle).slice(0, 140),
       color: '#5E6AD2',
       stepIndex: 1,
     },
@@ -252,9 +360,9 @@ export async function POST(req: Request) {
 
   if (isChem) {
     explanation =
-      language === 'te-IN'
+      effectiveLanguage === 'te-IN'
         ? `మొదటి క్రమ క్షయం (First-order decay) లో రేటు గాఢతకు అనులోమానుపాతంలో ఉంటుంది: −d[A]/dt = k[A]. అందువల్ల అర్ధాయువు t½ = ln(2)/k ప్రారంభ గాఢత [A]₀ పై ఆధారపడదు [${primary.sourceId} p.${primary.page}].`
-        : language === 'mixed-te-en'
+        : effectiveLanguage === 'mixed-te-en'
           ? `First-order decay lo rate [A] ki directly proportional: −d[A]/dt = k[A]. Integrate cheste ln([A]₀/[A]ₜ) = kt vastundi, and half-life t½ = ln(2)/k kabatti [A]₀ meeda depend avvadu [${primary.sourceId} p.${primary.page}].`
           : `For first-order decay, rate is directly proportional to [A]: −d[A]/dt = k[A]. Integrating gives ln([A]₀/[A]ₜ) = kt, so at [A]ₜ = [A]₀/2 the [A]₀ cancels out, leaving t½ = ln(2)/k [${primary.sourceId} p.${primary.page}].`;
     workedExample = 'If k = 0.0693 s⁻¹, then t½ = 0.693 / 0.0693 = 10 s — even if you double [A]₀ from 1 M to 2 M, t½ stays 10 s.';
@@ -286,14 +394,17 @@ export async function POST(req: Request) {
   }
 
   if (callMode) {
+    const callExplanation = isChem
+      ? 'Certainly. For first-order decay, the half-life remains constant at the natural logarithm of two divided by the rate constant k, regardless of initial concentration.'
+      : isLigand
+        ? 'Certainly. A ligand acts as an electron-pair donor binding to the central metal ion; monodentate ligands form one bond, whereas polydentate ligands form stable chelate rings.'
+        : `Certainly. Focusing on ${cleanTopicTitle}, the essential principle connects the underlying mechanism directly to its observable outcome step by step. Kindly indicate which part you would like to examine next.`;
+
     return apiSuccess(
       {
         mode: 'practice_demo' as const,
-        explanation: isChem
-          ? 'Yeah, for first-order decay, the half-life stays constant at natural log of 2 divided by k, no matter how much reactant you start with.'
-          : isLigand
-            ? 'Think of a ligand as an electron-pair donor latching onto the central metal ion — monodentate forms one bond, while polydentate ligands form stable rings.'
-            : `Got it — focusing on ${topicTitle}, the main takeaway is how the core mechanism drives the outcome step by step. What part would you like me to break down first?`,
+        language: effectiveLanguage,
+        explanation: callExplanation,
         workedExample: '',
         checkQuestion: '',
         citations: safeChunks.slice(0, 1).map((c) => ({
@@ -311,6 +422,7 @@ export async function POST(req: Request) {
   return apiSuccess(
     {
       mode: 'practice_demo' as const,
+      language: effectiveLanguage,
       explanation,
       workedExample,
       checkQuestion,
@@ -320,7 +432,7 @@ export async function POST(req: Request) {
         excerpt: c.excerpt,
       })),
       romanizedCaption:
-        romanizedCaptions && (language === 'te-IN' || language === 'mixed-te-en')
+        romanizedCaptions && (effectiveLanguage === 'te-IN' || effectiveLanguage === 'mixed-te-en')
           ? toBasicRomanizedTelugu(explanation)
           : undefined,
       whiteboardOps,

@@ -26,6 +26,8 @@ interface SpeechRecLike {
   stop: () => void;
 }
 
+const MAX_AUDIO_BYTES = 8 * 1024 * 1024;
+
 export function VoiceRecorder({
   language,
   liveSarvamReady,
@@ -53,6 +55,7 @@ export function VoiceRecorder({
   );
   const [bars, setBars] = useState<number[]>([18, 22, 18, 26, 20, 24, 18]);
 
+  const unmountedRef = useRef(false);
   const mediaRecorderRef = useRef<MediaRecorder | null>(null);
   const streamRef = useRef<MediaStream | null>(null);
   const chunksRef = useRef<Blob[]>([]);
@@ -69,13 +72,26 @@ export function VoiceRecorder({
   }, [onTranscript, onStateChange]);
 
   const updateState = useCallback((s: VoiceState) => {
+    if (unmountedRef.current) return;
     setVoiceState(s);
     onStateRef.current?.(s);
   }, []);
 
-  const cleanupStreams = useCallback(() => {
+  const cleanupStreams = useCallback((detachRecorder = false) => {
     if (rafRef.current) cancelAnimationFrame(rafRef.current);
     rafRef.current = null;
+    if (detachRecorder && mediaRecorderRef.current) {
+      try {
+        mediaRecorderRef.current.ondataavailable = null;
+        mediaRecorderRef.current.onstop = null;
+        if (mediaRecorderRef.current.state === 'recording') {
+          mediaRecorderRef.current.stop();
+        }
+      } catch {
+        // ignore
+      }
+      mediaRecorderRef.current = null;
+    }
     if (analyserCtxRef.current) {
       analyserCtxRef.current.close().catch(() => undefined);
       analyserCtxRef.current = null;
@@ -98,7 +114,7 @@ export function VoiceRecorder({
     if (mediaRecorderRef.current && mediaRecorderRef.current.state === 'recording') {
       mediaRecorderRef.current.stop();
     } else {
-      cleanupStreams();
+      cleanupStreams(false);
       speechQueue.setUserRecording(false);
       updateState('idle');
     }
@@ -120,6 +136,11 @@ export function VoiceRecorder({
         audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true },
         video: false,
       });
+      if (unmountedRef.current) {
+        stream.getTracks().forEach((t) => t.stop());
+        speechQueue.setUserRecording(false);
+        return;
+      }
       streamRef.current = stream;
       chunksRef.current = [];
 
@@ -160,12 +181,14 @@ export function VoiceRecorder({
       };
 
       recorder.onstop = async () => {
-        cleanupStreams();
+        cleanupStreams(false);
         speechQueue.setUserRecording(false);
+        if (unmountedRef.current) return;
         speechQueue.playTone('sent');
 
         const fallbackText = browserTranscriptRef.current.trim();
-        const blob = new Blob(chunksRef.current, { type: recorder.mimeType || 'audio/webm' });
+        const resolvedMime = recorder.mimeType || 'audio/webm';
+        const blob = new Blob(chunksRef.current, { type: resolvedMime });
 
         if (!liveSarvamReady) {
           if (fallbackText) {
@@ -188,18 +211,37 @@ export function VoiceRecorder({
           return;
         }
 
+        if (blob.size > MAX_AUDIO_BYTES) {
+          if (fallbackText) {
+            onTranscriptRef.current(fallbackText);
+            updateState('idle');
+            setNote('Recording exceeded 8 MB; used browser transcript.');
+          } else {
+            updateState('idle');
+            setNote('Recording exceeded 8 MB limit — keep answers concise or type below.');
+          }
+          return;
+        }
+
         updateState('processing');
         setNote('Listening finished — sending to Sarvam Saaras v4...');
         try {
+          const ext = resolvedMime.includes('mp4')
+            ? 'mp4'
+            : resolvedMime.includes('ogg')
+              ? 'ogg'
+              : 'webm';
           const fd = new FormData();
-          fd.append('file', blob, 'speech.webm');
+          fd.append('file', blob, `speech.${ext}`);
           fd.append('language', language);
           const res = await fetch('/api/speech/stt', { method: 'POST', body: fd });
+          if (unmountedRef.current) return;
           const json = (await res.json()) as {
             ok: boolean;
             data?: { transcript: string; romanizedTranscript?: string };
             error?: { message: string };
           };
+          if (unmountedRef.current) return;
           const transcript = json.data?.transcript?.trim() || fallbackText;
           if (json.ok && transcript) {
             onTranscriptRef.current(transcript, json.data?.romanizedTranscript);
@@ -214,6 +256,7 @@ export function VoiceRecorder({
             setNote(json.error?.message ?? 'Could not hear clearly — try speaking closer or type below.');
           }
         } catch {
+          if (unmountedRef.current) return;
           if (fallbackText) {
             onTranscriptRef.current(fallbackText);
             updateState('idle');
@@ -238,6 +281,9 @@ export function VoiceRecorder({
         const AudioCtx =
           window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
         const ctx = new AudioCtx();
+        if (ctx.state === 'suspended') {
+          ctx.resume().catch(() => undefined);
+        }
         analyserCtxRef.current = ctx;
         const source = ctx.createMediaStreamSource(stream);
         const analyser = ctx.createAnalyser();
@@ -250,7 +296,7 @@ export function VoiceRecorder({
         const startedAt = lastVoiceAt;
 
         const loop = () => {
-          if (!mediaRecorderRef.current || mediaRecorderRef.current.state !== 'recording') return;
+          if (unmountedRef.current || !mediaRecorderRef.current || mediaRecorderRef.current.state !== 'recording') return;
           analyser.getByteFrequencyData(dataArray);
 
           const nextBars = Array.from({ length: 7 }, (_, i) => {
@@ -286,7 +332,7 @@ export function VoiceRecorder({
       }
     } catch {
       speechQueue.setUserRecording(false);
-      cleanupStreams();
+      cleanupStreams(false);
       updateState('disabled');
       setNote('Microphone blocked or no mic found — check browser site permissions or type below.');
     }
@@ -303,8 +349,10 @@ export function VoiceRecorder({
   }, [autoStart, startRecording]);
 
   useEffect(() => {
+    unmountedRef.current = false;
     return () => {
-      cleanupStreams();
+      unmountedRef.current = true;
+      cleanupStreams(true);
       speechQueue.setUserRecording(false);
     };
   }, [cleanupStreams]);

@@ -43,13 +43,17 @@ function parseOrderKey(line: string, pageHint: number, fallbackIdx: number): [nu
 export function sortQuestionsInOrder<T extends SeparatedQuestionItem>(items: T[]): T[] {
   return [...items]
     .sort((a, b) => {
-      const ordA = typeof a.order === 'number' ? a.order : Number.MAX_SAFE_INTEGER;
-      const ordB = typeof b.order === 'number' ? b.order : Number.MAX_SAFE_INTEGER;
-      if (ordA !== ordB) return ordA - ordB;
-
-      const pageA = typeof a.page === 'number' ? a.page : Number.MAX_SAFE_INTEGER;
-      const pageB = typeof b.page === 'number' ? b.page : Number.MAX_SAFE_INTEGER;
+      const pageA =
+        typeof a.page === 'number' && Number.isFinite(a.page) ? a.page : Number.MAX_SAFE_INTEGER;
+      const pageB =
+        typeof b.page === 'number' && Number.isFinite(b.page) ? b.page : Number.MAX_SAFE_INTEGER;
       if (pageA !== pageB) return pageA - pageB;
+
+      const ordA =
+        typeof a.order === 'number' && Number.isFinite(a.order) ? a.order : Number.MAX_SAFE_INTEGER;
+      const ordB =
+        typeof b.order === 'number' && Number.isFinite(b.order) ? b.order : Number.MAX_SAFE_INTEGER;
+      if (ordA !== ordB) return ordA - ordB;
 
       return 0;
     })
@@ -101,13 +105,14 @@ export function separateQuestionsLocally(
     }
 
     const orderKey = parseOrderKey(rawLine, currentPage, idx);
-    const cleaned = rawLine
-      .replace(/\[Page\s+\d+\]/gi, ' ')
-      .replace(/^\s*(?:\d+\/\d+\/\d+\s*\d*\s*)?/, '')
-      .replace(/^\s*(?:Q\.?\s*\d+[\).:\s-]*|\(\s*[ivxlcdm0-9]+\s*\)\s*|\d+\s*[\).]\s*)/i, '')
-      .replace(/^\[\s*\]\s*/, '')
-      .replace(/\s+\d+\s*$/, '')
-      .trim();
+    const cleaned = stripPaperNoise(
+      rawLine
+        .replace(/\[Page\s+\d+\]/gi, ' ')
+        .replace(/^\s*(?:\d+\/\d+\/\d+\s*\d*\s*)?/, '')
+        .replace(/^\s*(?:Q\.?\s*\d+[\).:\s-]*|\(\s*[ivxlcdm0-9]+\s*\)\s*|\d+\s*[\).]\s*)/i, '')
+        .replace(/^\[\s*\]\s*/, '')
+        .replace(/\s+\d+\s*$/, '')
+    );
 
     if (cleaned.length < 12) return;
     const looksLikeQuestion =
@@ -135,9 +140,9 @@ export function separateQuestionsLocally(
 
   return ordered.map(({ q, page }, idx) => {
     const words = q
-      .replace(/[^a-zA-Z0-9\s]/g, ' ')
+      .replace(/[^\p{L}\p{N}\s-]/gu, ' ')
       .split(/\s+/)
-      .filter((w) => w.length > 4 && !/^(what|which|where|explain|mention|describe|between|following|above)$/i.test(w));
+      .filter((w) => w.length > 3 && !/^(what|which|where|explain|mention|describe|between|following|above)$/i.test(w));
     const inferredTopic = words.slice(0, 2).join(' ') || fallbackTopic;
     return {
       id: `q-${idx + 1}`,
@@ -207,11 +212,11 @@ export function craftOrderedAiStyleQuestionsLocally(
 
   for (const sec of sections) {
     const keywords = sec.body
-      .replace(/[^a-zA-Z0-9\s-]/g, ' ')
+      .replace(/[^\p{L}\p{N}\s-]/gu, ' ')
       .split(/\s+/)
       .filter(
         (w) =>
-          w.length >= 4 &&
+          w.length >= 3 &&
           !/^(will|would|could|should|with|from|this|that|their|there|they|what|which|where|when|whose|whom|explain|mention|describe|between|following|above|question|extract|complete|appropriate|option|given|brackets|basis|lines|page|study|chapter|answer|confusion|newcomer|distinguishing|characteristics|characteristic|reading|measures|measure)$/i.test(
             w
           )

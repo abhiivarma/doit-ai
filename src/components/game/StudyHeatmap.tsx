@@ -12,9 +12,9 @@ export function StudyHeatmap({ cells }: { cells: ActivityDayCell[] }) {
   const colors = ['#141516', '#0E4429', '#006D32', '#26A641', '#39D353'];
 
   return (
-    <div className="rounded-[12px] bg-[#0F1011] border border-[#23252A] p-5 space-y-3">
+    <div className="min-w-0 rounded-[12px] bg-[#0F1011] border border-[#23252A] p-5 space-y-3">
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <div>
+        <div className="min-w-0">
           <h3 className="font-heading text-sm font-semibold text-[#F7F8F8]">
             Study Consistency Heatmap (12 Weeks)
           </h3>
@@ -31,7 +31,7 @@ export function StudyHeatmap({ cells }: { cells: ActivityDayCell[] }) {
         </div>
       </div>
 
-      <div className="overflow-x-auto pb-1">
+      <div className="min-w-0 overflow-x-auto pb-1">
         <div className="inline-flex gap-1.5">
           {weeks.map((week, wIdx) => (
             <div key={wIdx} className="flex flex-col gap-1.5">

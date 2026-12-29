@@ -135,6 +135,13 @@ export const TtsRequestSchema = z.object({
   includeRomanizedCaption: z.boolean().default(true),
 });
 
+export const TranslateRequestSchema = z.object({
+  text: z.string().min(1).max(1200),
+  sourceLanguage: z.union([StudyLanguageSchema, z.literal('auto')]).default('auto'),
+  targetLanguage: StudyLanguageSchema,
+  includeRomanizedCaption: z.boolean().default(true),
+});
+
 export const SessionCompleteRequestSchema = z.object({
   sessionId: z.string().min(1).max(120),
   taskId: z.string().min(1).max(120),

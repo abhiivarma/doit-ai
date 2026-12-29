@@ -136,7 +136,8 @@ export async function extractMaterialLocally(file: File): Promise<LocalExtractio
         .filter((item) => item.str.trim().length > 0);
 
       // Sort items top-to-bottom (higher PDF y = higher on page), then left-to-right so numbered questions stay sequential
-      if (positioned.length > 0 && positioned.every((p) => p.hasCoords)) {
+      const hasCoords = positioned.length > 0 && positioned.every((p) => p.hasCoords);
+      if (hasCoords) {
         positioned.sort((a, b) => {
           const lineA = Math.round(a.y / 6);
           const lineB = Math.round(b.y / 6);
@@ -145,11 +146,32 @@ export async function extractMaterialLocally(file: File): Promise<LocalExtractio
         });
       }
 
-      const joined = positioned
-        .map((item) => item.str)
-        .join(' ')
-        .replace(/\s+/g, ' ')
-        .trim();
+      let joined = '';
+      if (hasCoords && positioned.length > 0) {
+        const lines: string[] = [];
+        let currentLineBucket = Math.round(positioned[0].y / 6);
+        let currentLineTokens: string[] = [];
+        for (const item of positioned) {
+          const bucket = Math.round(item.y / 6);
+          if (bucket !== currentLineBucket) {
+            const lineStr = currentLineTokens.join(' ').replace(/\s+/g, ' ').trim();
+            if (lineStr) lines.push(lineStr);
+            currentLineBucket = bucket;
+            currentLineTokens = [item.str];
+          } else {
+            currentLineTokens.push(item.str);
+          }
+        }
+        const tailStr = currentLineTokens.join(' ').replace(/\s+/g, ' ').trim();
+        if (tailStr) lines.push(tailStr);
+        joined = lines.join('\n').trim();
+      } else {
+        joined = positioned
+          .map((item) => item.str)
+          .join(' ')
+          .replace(/\s+/g, ' ')
+          .trim();
+      }
       pages.push({
         page: i,
         text: joined,

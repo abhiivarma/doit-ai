@@ -14,30 +14,103 @@ import {
 } from '@/lib/server/roomStore';
 import type { LocalRoomRecord } from '@/lib/local/db';
 
+const RoomMemberSchema = z.object({
+  id: z.string().min(1).max(120),
+  alias: z.string().min(1).max(80),
+  ready: z.boolean(),
+  verifiedXp: z.number().min(0).max(1_000_000),
+  isSelf: z.boolean(),
+  status: z.enum(['studying', 'ready', 'idle', 'away']).optional(),
+  activeTopic: z.string().max(240).optional(),
+});
+
+const RoomChatMessageSchema = z.object({
+  id: z.string().min(1).max(120),
+  senderAlias: z.string().min(1).max(80),
+  content: z.string().min(1).max(4000),
+  channel: z.enum(['lounge', 'syllabus-timetable', 'doubts']),
+  kind: z.enum(['chat', 'miko', 'system', 'timetable']).optional(),
+  workedExample: z.string().max(4000).optional(),
+  checkQuestion: z.string().max(1500).optional(),
+  citations: z
+    .array(z.object({ sourceId: z.string().max(80), page: z.number().int().min(1).max(2000) }))
+    .max(20)
+    .optional(),
+  createdAt: z.string().max(64),
+  isSelf: z.boolean().optional(),
+});
+
+const ScheduleSlotSchema = z.object({
+  slotId: z.string().max(120),
+  taskId: z.string().max(120).optional(),
+  title: z.string().max(240),
+  chapterTitle: z.string().max(240).optional(),
+  objective: z.string().max(600),
+  plannedMinutes: z.number().int().min(1).max(600),
+  startTime: z.string().max(20),
+  endTime: z.string().max(20),
+  kind: z.enum(['study', 'revision', 'backlog']).optional(),
+  status: z.enum(['pending', 'in_progress', 'completed', 'skipped']).optional(),
+});
+
+const ScheduleDaySchema = z.object({
+  dayNumber: z.number().int().min(1).max(366),
+  dateIso: z.string().max(32),
+  dayLabel: z.string().max(64),
+  isRevisionDay: z.boolean(),
+  totalMinutes: z.number().int().min(0).max(1440),
+  slots: z.array(ScheduleSlotSchema).max(60),
+});
+
+const TimetableSchema = z.object({
+  courseTitle: z.string().max(200),
+  examDate: z.string().max(32),
+  examTime: z.string().max(20),
+  preferredStartTime: z.string().max(20),
+  dailyStudyMinutes: z.number().int().min(1).max(720),
+  totalDays: z.number().int().min(1).max(366),
+  studyDaysCount: z.number().int().min(0).max(366),
+  revisionReserveDays: z.number().int().min(0).max(60),
+  totalPlannedMinutes: z.number().int().min(0).max(100_000).optional(),
+  remainingLabel: z.string().max(120),
+  generatedAt: z.string().max(64),
+  days: z.array(ScheduleDaySchema).max(366),
+});
+
+const SeparatedQuestionSchema = z.object({
+  id: z.string().max(120),
+  order: z.number().int().min(0).max(1000).optional(),
+  topic: z.string().max(200),
+  question: z.string().max(2000),
+  marks: z.number().nullable().optional(),
+  page: z.number().int().min(1).max(2000).optional(),
+  sourceExcerpt: z.string().max(4000).optional(),
+  difficulty: z.enum(['foundation', 'understanding', 'application']).optional(),
+});
+
 const RoomPayloadSchema = z.object({
   id: z.string().min(2).max(120),
   title: z.string().min(1).max(160),
-  inviteCode: z.string().min(4).max(20),
-  hostAlias: z.string().min(1).max(60),
+  inviteCode: z.string().max(20),
+  hostAlias: z.string().min(1).max(80),
   durationMinutes: z.number().int().min(5).max(180),
   startAt: z.string().nullable(),
   expiresAt: z.string(),
-  members: z.array(z.any()).max(40),
-  messages: z.array(z.any()).max(120).optional(),
-  courseId: z.string().optional(),
-  syllabusTitle: z.string().optional(),
-  syllabusRaw: z.string().optional(),
-  examDate: z.string().optional(),
-  examTime: z.string().optional(),
-  preferredStartTime: z.string().optional(),
-  dailyStudyMinutes: z.number().optional(),
-  scheduleDays: z.array(z.any()).optional(),
-  timetable: z.any().optional(),
-  separatedQuestions: z.array(z.any()).optional(),
+  members: z.array(RoomMemberSchema).max(40),
+  messages: z.array(RoomChatMessageSchema).max(120).optional(),
+  courseId: z.string().max(120).optional(),
+  syllabusTitle: z.string().max(200).optional(),
+  syllabusRaw: z.string().max(50_000).optional(),
+  examDate: z.string().max(32).optional(),
+  examTime: z.string().max(20).optional(),
+  preferredStartTime: z.string().max(20).optional(),
+  dailyStudyMinutes: z.number().int().min(5).max(720).optional(),
+  timetable: TimetableSchema.nullable().optional(),
+  separatedQuestions: z.array(SeparatedQuestionSchema).max(100).optional(),
   timerRunning: z.boolean().optional(),
   timerSecondsLeft: z.number().int().min(0).max(86400).optional(),
-  timerUpdatedAt: z.string().optional(),
-  createdAt: z.string(),
+  timerUpdatedAt: z.string().max(64).optional(),
+  createdAt: z.string().max(64),
 });
 
 const ActionSchema = z.discriminatedUnion('action', [
@@ -59,6 +132,9 @@ const ActionSchema = z.discriminatedUnion('action', [
 
 export async function GET(req: Request) {
   const requestId = getRequestId();
+  if (!checkRateLimit(getActorKey(req), 180)) {
+    return apiFailure('RATE_LIMITED', 'Rate limit exceeded', requestId, 429, true);
+  }
   const { searchParams } = new URL(req.url);
   const id = searchParams.get('id')?.trim();
   const code = searchParams.get('code')?.trim();
