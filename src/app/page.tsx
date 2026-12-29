@@ -720,7 +720,7 @@ export default function WelcomePage() {
               />
               <span className="hidden sm:inline">Sarvam AI · 5 APIs</span>
               <span className="sm:hidden">Sarvam</span>
-              <span className="text-[#3FB950] font-semibold">₹0</span>
+              <span className="text-[#3FB950] font-semibold">₹1000</span>
             </button>
 
             <button
@@ -1227,14 +1227,14 @@ export default function WelcomePage() {
       <Dialog
         open={sarvamModalOpen}
         onClose={() => setSarvamModalOpen(false)}
-        title="Sarvam AI Stack & ₹0 Budget Guardrail"
+        title="Sarvam AI Stack & ₹1000 Budget Guardrail"
         description="5 live Sarvam endpoints wired server-side with automatic Practice Demo fallback."
       >
         <div className="space-y-3">
           <div className="rounded-[10px] bg-[#141516] border border-[#23252A] p-3 flex items-center justify-between text-xs">
             <span className="text-[#8A8F98]">Current Mode</span>
             <span className="font-mono font-semibold text-[#3FB950]">
-              {capabilities.liveSarvamReady ? 'live_sarvam' : 'practice_demo'} · Budget Guard ₹0 (Remaining: ₹{capabilities.remainingInr})
+              {capabilities.liveSarvamReady ? 'live_sarvam' : 'practice_demo'} · Budget Guard ₹1000 (Remaining: ₹{capabilities.remainingInr})
             </span>
           </div>
 

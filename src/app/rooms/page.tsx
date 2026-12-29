@@ -3,13 +3,18 @@
 import { useEffect, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import Link from 'next/link';
-import { Users, Shield, Plus, LogIn, Radio, ArrowRight } from 'lucide-react';
+import { Users, Shield, Plus, LogIn, Radio, ArrowRight, Link2, Check } from 'lucide-react';
 import { AppShell } from '@/components/ui/AppShell';
 import { Button } from '@/components/ui/Button';
 import { useApp } from '@/components/providers/AppProvider';
 import { db, type LocalRoomRecord } from '@/lib/local/db';
 import { createSupabaseBrowserClient } from '@/lib/supabase/browser';
 import { createId } from '@/lib/utils';
+import {
+  buildRoomInviteLink,
+  findRoomByCodeViaRealtime,
+  parseInviteInput,
+} from '@/features/rooms/inviteLink';
 
 function getOrCreateMemberId(fallbackProfileId?: string): string {
   if (typeof window === 'undefined') {
@@ -48,16 +53,6 @@ function saveRoomSelfIdentity(roomId: string, memberId: string, alias: string): 
   }
 }
 
-function parseInviteInput(raw: string): { code: string; directRoomId: string | null } {
-  const trimmed = raw.trim();
-  const roomUrlMatch = trimmed.match(/\/rooms\/([a-zA-Z0-9_-]+)/);
-  if (roomUrlMatch && roomUrlMatch[1]) {
-    return { code: '', directRoomId: roomUrlMatch[1] };
-  }
-  const cleaned = trimmed.replace(/[^a-zA-Z0-9]/g, '').toUpperCase();
-  return { code: cleaned, directRoomId: null };
-}
-
 export default function RoomsLobbyPage() {
   const router = useRouter();
   const { capabilities, profile, pushToast } = useApp();
@@ -69,6 +64,7 @@ export default function RoomsLobbyPage() {
   const [creatingRoom, setCreatingRoom] = useState(false);
   const [joiningRoom, setJoiningRoom] = useState(false);
   const [joinError, setJoinError] = useState<string | null>(null);
+  const [copiedRoomId, setCopiedRoomId] = useState<string | null>(null);
 
   const alias = aliasOverride ?? (profile?.displayName?.trim() || 'StudyBuddy');
   const cloudRoomsReady = capabilities.roomsEnabled && capabilities.supabaseConfigured;
@@ -162,8 +158,14 @@ export default function RoomsLobbyPage() {
             };
             saveRoomSelfIdentity(roomObj.id, cloudUser.id, userAlias);
             await db.rooms.put(roomObj);
-            pushToast({ title: `Cloud room created! Code: ${json.data.inviteCode}`, variant: 'success' });
-            router.push(`/rooms/${json.data.room.id}`);
+            const inviteQuery = new URLSearchParams({
+              code: roomObj.inviteCode,
+              title: roomObj.title,
+              host: roomObj.hostAlias,
+              dur: String(roomObj.durationMinutes),
+            }).toString();
+            pushToast({ title: `Cloud room created! Code: ${json.data.inviteCode}`, description: 'Share the Invite Link or code so friends join instantly.', variant: 'success' });
+            router.push(`/rooms/${json.data.room.id}?${inviteQuery}`);
             return;
           }
         }
@@ -229,14 +231,20 @@ export default function RoomsLobbyPage() {
         // ignore if BroadcastChannel unavailable
       }
 
+      const inviteQuery = new URLSearchParams({
+        code,
+        title: roomTitle,
+        host: userAlias,
+        dur: String(durationMinutes),
+      }).toString();
       pushToast({
         title: `Study room ready! Invite code: ${code}`,
         description: sharedSynced
-          ? 'Share this code with friends so they can join right away.'
-          : 'Created locally — could not reach room sync server yet.',
+          ? 'Share the Invite Link (in the room or URL bar) for instant 1-click joining.'
+          : 'Created locally — share the Invite Link so friends can still join directly.',
         variant: sharedSynced ? 'success' : 'warning',
       });
-      router.push(`/rooms/${roomId}`);
+      router.push(`/rooms/${roomId}?${inviteQuery}`);
     } finally {
       setCreatingRoom(false);
     }
@@ -247,9 +255,9 @@ export default function RoomsLobbyPage() {
     if (joiningRoom) return;
     setJoinError(null);
 
-    const { code, directRoomId } = parseInviteInput(inviteCodeInput);
-    if (directRoomId) {
-      router.push(`/rooms/${encodeURIComponent(directRoomId)}`);
+    const { code, directPath } = parseInviteInput(inviteCodeInput);
+    if (directPath) {
+      router.push(directPath);
       return;
     }
 
@@ -342,7 +350,68 @@ export default function RoomsLobbyPage() {
           return;
         }
       } catch {
-        // fall through to browser IndexedDB check
+        // fall through to Realtime registry & IndexedDB checks
+      }
+
+      // Cross-instance Vercel fix: query open host tabs via Supabase Realtime Broadcast!
+      const realtimeFound = await findRoomByCodeViaRealtime(code, 2400);
+      if (realtimeFound) {
+        const alreadyIn = realtimeFound.members.some((m) => m.id === selfMemberId);
+        const duplicateAlias = realtimeFound.members.some(
+          (m) => m.alias.toLowerCase() === userAlias.toLowerCase() && m.id !== selfMemberId
+        );
+        const resolvedAlias = duplicateAlias
+          ? `${userAlias} #${realtimeFound.members.length + 1}`
+          : userAlias;
+        const joinedRoom: LocalRoomRecord = alreadyIn
+          ? {
+              ...realtimeFound,
+              members: realtimeFound.members.map((m) => ({
+                ...m,
+                isSelf: m.id === selfMemberId,
+              })),
+            }
+          : {
+              ...realtimeFound,
+              members: [
+                ...realtimeFound.members.map((m) => ({ ...m, isSelf: false })),
+                {
+                  id: selfMemberId,
+                  alias: resolvedAlias,
+                  ready: true,
+                  verifiedXp: profile?.totalXp ?? 0,
+                  isSelf: true,
+                  status: 'ready',
+                },
+              ],
+              messages: [
+                ...(realtimeFound.messages ?? []),
+                {
+                  id: createId('msg'),
+                  senderAlias: 'MIKO Room Bot',
+                  content: `${resolvedAlias} joined the study room via invite code ${realtimeFound.inviteCode}!`,
+                  channel: 'lounge' as const,
+                  kind: 'system' as const,
+                  createdAt: new Date().toISOString(),
+                },
+              ].slice(-80),
+            };
+        saveRoomSelfIdentity(joinedRoom.id, selfMemberId, resolvedAlias);
+        await db.rooms.put(joinedRoom);
+        void fetch('/api/rooms/shared', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ action: 'sync', room: joinedRoom }),
+        }).catch(() => undefined);
+        try {
+          const bc = new BroadcastChannel('doit-ai-rooms');
+          bc.postMessage({ type: 'ROOM_UPDATED', room: joinedRoom });
+          bc.close();
+        } catch {
+          // ignore
+        }
+        router.push(`/rooms/${joinedRoom.id}`);
+        return;
       }
 
       // Case-insensitive IndexedDB fallback (and sync back to server so other devices can join too)
@@ -501,19 +570,19 @@ export default function RoomsLobbyPage() {
               </div>
 
               <label className="block text-xs font-medium text-[#F7F8F8]">
-                6-Character Invite Code (or paste link)
+                Invite Code or Shareable Link
                 <input
                   value={inviteCodeInput}
                   onChange={(e) => {
                     setInviteCodeInput(e.target.value);
                     if (joinError) setJoinError(null);
                   }}
-                  placeholder="e.g., A4B9C2"
-                  maxLength={200}
-                  autoCapitalize="characters"
+                  placeholder="Paste link or code (e.g., A4B9C2)"
+                  maxLength={320}
+                  autoCapitalize="none"
                   autoCorrect="off"
                   spellCheck={false}
-                  className="mt-1.5 w-full min-h-[44px] rounded-[8px] bg-[#08090A] border border-[#23252A] px-3 py-2 text-base sm:text-sm font-mono uppercase tracking-widest text-[#F7F8F8]"
+                  className="mt-1.5 w-full min-h-[44px] rounded-[8px] bg-[#08090A] border border-[#23252A] px-3 py-2 text-base sm:text-sm font-mono tracking-wide text-[#F7F8F8]"
                 />
               </label>
 
@@ -526,7 +595,7 @@ export default function RoomsLobbyPage() {
               <div className="rounded-[8px] bg-[#141516] border border-[#23252A] p-3 flex items-start gap-2.5 text-xs text-[#8A8F98]">
                 <Shield className="w-4 h-4 text-[#27A644] shrink-0 mt-0.5" />
                 <span>
-                  Rooms sync by 6-character code across different browsers, incognito windows, and local sessions via the server room store cleanly.
+                  Click a friend&apos;s Zoom-style invite link to join instantly, or enter their 6-character code while their room tab is open.
                 </span>
               </div>
             </div>
@@ -548,21 +617,46 @@ export default function RoomsLobbyPage() {
             </p>
           ) : (
             <div className="grid sm:grid-cols-2 gap-3">
-              {rooms.map((r) => (
-                <Link
-                  key={r.id}
-                  href={`/rooms/${r.id}`}
-                  className="rounded-[8px] bg-[#141516] border border-[#23252A] hover:border-[#D0D6E0] p-3.5 flex items-center justify-between transition"
-                >
-                  <div>
-                    <p className="text-sm font-medium text-[#F7F8F8]">{r.title}</p>
-                    <p className="text-xs text-[#8A8F98] font-mono">
-                      Code: {r.inviteCode} • {r.durationMinutes}m sprint
-                    </p>
+              {rooms.map((r) => {
+                const inviteHref = `/rooms/${encodeURIComponent(r.id)}?code=${encodeURIComponent(r.inviteCode)}&title=${encodeURIComponent(r.title)}&host=${encodeURIComponent(r.hostAlias)}&dur=${r.durationMinutes}`;
+                return (
+                  <div
+                    key={r.id}
+                    className="rounded-[8px] bg-[#141516] border border-[#23252A] hover:border-[#D0D6E0] p-3.5 flex items-center justify-between gap-2 transition"
+                  >
+                    <Link href={inviteHref} className="min-w-0 flex-1">
+                      <p className="text-sm font-medium text-[#F7F8F8] truncate">{r.title}</p>
+                      <p className="text-xs text-[#8A8F98] font-mono">
+                        Code: {r.inviteCode} • {r.durationMinutes}m sprint
+                      </p>
+                    </Link>
+                    <div className="flex items-center gap-1.5 shrink-0">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const link = buildRoomInviteLink(r);
+                          navigator.clipboard?.writeText(link).catch(() => undefined);
+                          setCopiedRoomId(r.id);
+                          pushToast({ title: 'Invite link copied!', description: 'Share it with friends to join in 1 click.', variant: 'success' });
+                          setTimeout(() => setCopiedRoomId((prev) => (prev === r.id ? null : prev)), 1800);
+                        }}
+                        title="Copy shareable invite link"
+                        className="px-2 py-1 rounded-[6px] bg-[#0F1011] hover:bg-[#1E2025] border border-[#23252A] text-[11px] text-[#D0D6E0] inline-flex items-center gap-1 cursor-pointer transition"
+                      >
+                        {copiedRoomId === r.id ? (
+                          <Check className="w-3.5 h-3.5 text-[#27A644]" />
+                        ) : (
+                          <Link2 className="w-3.5 h-3.5" />
+                        )}
+                        <span className="hidden sm:inline">{copiedRoomId === r.id ? 'Copied' : 'Link'}</span>
+                      </button>
+                      <Link href={inviteHref} aria-label={`Open ${r.title}`} className="p-1 text-[#D0D6E0] hover:text-white">
+                        <ArrowRight className="w-4 h-4" />
+                      </Link>
+                    </div>
                   </div>
-                  <ArrowRight className="w-4 h-4 text-[#D0D6E0]" />
-                </Link>
-              ))}
+                );
+              })}
             </div>
           )}
         </section>

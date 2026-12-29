@@ -23,6 +23,7 @@ import {
   Bot,
   Volume2,
   VolumeX,
+  Link2,
 } from 'lucide-react';
 import { AppShell } from '@/components/ui/AppShell';
 import { Button } from '@/components/ui/Button';
@@ -38,7 +39,14 @@ import { detectConversationalCheck } from '@/features/miko/wakeWord';
 import { sfx } from '@/features/miko/sfx';
 import { speechQueue } from '@/features/miko/speechQueue';
 import { db, GUEST_OWNER_ID, type LocalRoomRecord, type RoomChatMessage } from '@/lib/local/db';
+import { createSupabaseBrowserClient } from '@/lib/supabase/browser';
 import { createId } from '@/lib/utils';
+import {
+  buildFallbackRoomFromQuery,
+  buildRoomInviteLink,
+  ROOM_REGISTRY_CHANNEL,
+  ROOM_SYNC_CHANNEL_PREFIX,
+} from '@/features/rooms/inviteLink';
 import type { Topic, StudyTask } from '@/lib/contracts/entities';
 
 type RoomChannel = 'lounge' | 'syllabus-timetable' | 'exam-schedule';
@@ -54,6 +62,8 @@ export default function RoomDetailPage() {
   const [running, setRunning] = useState(false);
   const [secondsLeft, setSecondsLeft] = useState(25 * 60);
   const [copied, setCopied] = useState(false);
+  const [linkCopied, setLinkCopied] = useState(false);
+  const roomSyncChannelRef = useRef<{ send: (msg: { type: 'broadcast'; event: string; payload: unknown }) => Promise<unknown> } | null>(null);
 
   // Discord Lounge Chat & Live In-Room AI Co-Study Companion
   const [chatInput, setChatInput] = useState('');
@@ -239,7 +249,45 @@ export default function RoomDetailPage() {
               await db.rooms.put(normalized);
               hydrateRoomState(normalized);
             } else {
-              setLoadingRoom(false);
+              // Zoom-style invite link fallback: if this Vercel serverless instance has an empty /tmp store,
+              // reconstruct the room directly from the signed URL params so clicking a friend's link ALWAYS works!
+              const fallbackAlias = profile?.displayName?.trim() || 'Guest';
+              const linkRoom =
+                typeof window !== 'undefined'
+                  ? buildFallbackRoomFromQuery(
+                      roomId,
+                      new URLSearchParams(window.location.search),
+                      selfMemberIdRef.current,
+                      fallbackAlias
+                    )
+                  : null;
+              if (linkRoom) {
+                try {
+                  window.sessionStorage.setItem(
+                    `doit-ai:room-self:${roomId}`,
+                    JSON.stringify({ memberId: selfMemberIdRef.current, alias: fallbackAlias })
+                  );
+                } catch {
+                  // ignore
+                }
+                const normalized = applyLocalIdentity(linkRoom);
+                await db.rooms.put(normalized);
+                hydrateRoomState(normalized);
+                void fetch('/api/rooms/shared', {
+                  method: 'POST',
+                  headers: { 'Content-Type': 'application/json' },
+                  body: JSON.stringify({ action: 'sync', room: normalized }),
+                }).catch(() => undefined);
+                if (roomSyncChannelRef.current) {
+                  void roomSyncChannelRef.current.send({
+                    type: 'broadcast',
+                    event: 'room-sync',
+                    payload: { room: normalized },
+                  });
+                }
+              } else {
+                setLoadingRoom(false);
+              }
             }
           })
           .catch(() => setLoadingRoom(false));
@@ -302,9 +350,85 @@ export default function RoomDetailPage() {
       bc = null;
     }
 
+    // Supabase Realtime Room Registry + Sync (makes 6-char codes & chat/members work across ALL Vercel instances!)
+    const supa = createSupabaseBrowserClient();
+    const syncChannel = supa
+      ? supa.channel(`${ROOM_SYNC_CHANNEL_PREFIX}${roomId}`, {
+          config: { broadcast: { self: false } },
+        })
+      : null;
+    if (syncChannel) {
+      roomSyncChannelRef.current = syncChannel;
+      syncChannel
+        .on('broadcast', { event: 'room-sync' }, async (ev) => {
+          const payload = ev?.payload as { room?: LocalRoomRecord } | undefined;
+          if (!payload?.room || payload.room.id !== roomId) return;
+          const incoming = payload.room;
+          const cur = roomRef.current;
+          // Union members & messages so concurrent joins/chats never overwrite each other
+          const memberMap = new Map<string, LocalRoomRecord['members'][number]>();
+          for (const m of cur?.members ?? []) memberMap.set(m.id, m);
+          for (const m of incoming.members ?? []) memberMap.set(m.id, m);
+          const msgMap = new Map<string, NonNullable<LocalRoomRecord['messages']>[number]>();
+          for (const msg of cur?.messages ?? []) msgMap.set(msg.id, msg);
+          for (const msg of incoming.messages ?? []) msgMap.set(msg.id, msg);
+          const merged: LocalRoomRecord = {
+            ...(cur ?? {}),
+            ...incoming,
+            members: Array.from(memberMap.values()),
+            messages: Array.from(msgMap.values())
+              .sort((a, b) => a.createdAt.localeCompare(b.createdAt))
+              .slice(-80),
+          };
+          const normalized = applyLocalIdentity(merged);
+          syncSharedTimerFromRoom(normalized);
+          await db.rooms.put(normalized).catch(() => undefined);
+          setRoom(normalized);
+          roomRef.current = normalized;
+        })
+        .subscribe();
+    }
+
+    const registryChannel = supa
+      ? supa.channel(ROOM_REGISTRY_CHANNEL, {
+          config: { broadcast: { self: false } },
+        })
+      : null;
+    if (registryChannel) {
+      registryChannel
+        .on('broadcast', { event: 'find-code' }, (ev) => {
+          const payload = ev?.payload as { code?: string; replyId?: string } | undefined;
+          const cur = roomRef.current;
+          if (!payload?.code || !payload?.replyId || !cur) return;
+          if (cur.inviteCode.trim().toUpperCase() === payload.code.trim().toUpperCase()) {
+            void registryChannel.send({
+              type: 'broadcast',
+              event: 'room-reply',
+              payload: { replyId: payload.replyId, room: cur },
+            });
+          }
+        })
+        .subscribe();
+    }
+
     return () => {
       clearInterval(pollId);
       bc?.close();
+      roomSyncChannelRef.current = null;
+      if (supa && syncChannel) {
+        try {
+          void supa.removeChannel(syncChannel);
+        } catch {
+          // ignore
+        }
+      }
+      if (supa && registryChannel) {
+        try {
+          void supa.removeChannel(registryChannel);
+        } catch {
+          // ignore
+        }
+      }
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [roomId]);
@@ -352,6 +476,17 @@ export default function RoomDetailPage() {
       bc.close();
     } catch {
       // ignore if BroadcastChannel unavailable
+    }
+    try {
+      if (roomSyncChannelRef.current) {
+        void roomSyncChannelRef.current.send({
+          type: 'broadcast',
+          event: 'room-sync',
+          payload: { room: updated },
+        });
+      }
+    } catch {
+      // ignore Realtime error
     }
     void fetch('/api/rooms/shared', {
       method: 'POST',
@@ -723,6 +858,20 @@ export default function RoomDetailPage() {
     navigator.clipboard?.writeText(room.inviteCode).catch(() => undefined);
     setCopied(true);
     setTimeout(() => setCopied(false), 1800);
+  };
+
+  const copyInviteLink = () => {
+    if (!room) return;
+    sfx.play('click');
+    const url = buildRoomInviteLink(room);
+    navigator.clipboard?.writeText(url).catch(() => undefined);
+    setLinkCopied(true);
+    pushToast({
+      title: 'Shareable invite link copied!',
+      description: 'Send it to your friend — clicking it joins this room automatically.',
+      variant: 'success',
+    });
+    setTimeout(() => setLinkCopied(false), 2000);
   };
 
   const generateRoomScheduleFromText = async (
@@ -1117,6 +1266,15 @@ export default function RoomDetailPage() {
                     </button>
                   </div>
                 </div>
+                <button
+                  type="button"
+                  onClick={copyInviteLink}
+                  data-testid="copy-invite-link-btn"
+                  className="mt-1.5 w-full inline-flex items-center justify-center gap-1.5 px-2.5 py-1.5 rounded-[7px] bg-[#5865F2]/20 hover:bg-[#5865F2]/30 border border-[#5865F2]/50 text-[11px] font-semibold text-[#E0E7FF] transition cursor-pointer"
+                >
+                  {linkCopied ? <Check className="w-3.5 h-3.5 text-[#3FB950]" /> : <Link2 className="w-3.5 h-3.5 text-[#9AA5F6]" />}
+                  {linkCopied ? 'Invite Link Copied!' : 'Copy Invite Link'}
+                </button>
               </div>
 
               {/* Channels */}
