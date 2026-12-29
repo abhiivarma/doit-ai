@@ -57,14 +57,26 @@ export function Robot({
 
     if (rootRef.current) {
       const sleepy = Boolean(live && live.sleepy > 0.5);
-      const floatAmp = reducedMotion || state === 'sleeping' || state === 'taking_a_break' || sleepy ? 0.015 : 0.075;
-      const baseY = state === 'taking_a_break' || state === 'sleeping' || sleepy ? -0.14 : 0.06;
+      const floatAmp =
+        reducedMotion || state === 'sleeping' || state === 'taking_a_break' || sleepy
+          ? 0.015
+          : state === 'floating'
+            ? 0.115
+            : 0.075;
+      const baseY =
+        state === 'taking_a_break' || state === 'sleeping' || sleepy
+          ? -0.14
+          : state === 'floating'
+            ? 0.14
+            : 0.06;
       const celebrateHop =
         !reducedMotion && (state === 'celebrating' || state === 'victory_dance')
           ? Math.abs(Math.sin(t * 6.5)) * 0.2
-          : 0;
+          : !reducedMotion && state === 'encouraging'
+            ? Math.abs(Math.sin(t * 3.8)) * 0.06
+            : 0;
       const pokeBounce = !reducedMotion && live ? Math.sin(live.poke * Math.PI) * 0.14 : 0;
-      const targetY = baseY + Math.sin(t * 2.15) * floatAmp + celebrateHop + pokeBounce;
+      const targetY = baseY + Math.sin(t * (state === 'floating' ? 1.7 : 2.15)) * floatAmp + celebrateHop + pokeBounce;
       rootRef.current.position.y = THREE.MathUtils.lerp(rootRef.current.position.y, targetY, dt * 7);
 
       if (!reducedMotion && (state === 'celebrating' || state === 'victory_dance')) {
@@ -75,7 +87,9 @@ export function Robot({
             ? -0.28
             : state === 'looking_right'
               ? 0.28
-              : THREE.MathUtils.clamp(liveGazeX * 0.34, -0.34, 0.34);
+              : state === 'floating' && !reducedMotion
+                ? Math.sin(t * 1.1) * 0.12
+                : THREE.MathUtils.clamp(liveGazeX * 0.34, -0.34, 0.34);
         rootRef.current.rotation.y = THREE.MathUtils.lerp(rootRef.current.rotation.y, targetYaw, dt * 9);
       }
     }
@@ -84,9 +98,11 @@ export function Robot({
       const targetPitch =
         state === 'reading' || state === 'looking_down' || state === 'writing'
           ? 0.22
-          : state === 'listening'
-            ? 0.08 + (reducedMotion ? 0 : Math.sin(t * 4) * 0.03)
-            : THREE.MathUtils.clamp(-liveGazeY * 0.2, -0.22, 0.22);
+          : state === 'encouraging'
+            ? 0.06 + (reducedMotion ? 0 : Math.sin(t * 4.5) * 0.06)
+            : state === 'listening'
+              ? 0.08 + (reducedMotion ? 0 : Math.sin(t * 4) * 0.03)
+              : THREE.MathUtils.clamp(-liveGazeY * 0.2, -0.22, 0.22);
 
       const shakeRoll = live && live.dizzy > 0.2 && !reducedMotion ? Math.sin(t * 26) * 0.14 * live.dizzy : 0;
       const targetRoll =
@@ -94,7 +110,9 @@ export function Robot({
           ? 0.18
           : state === 'thinking'
             ? -0.11
-            : THREE.MathUtils.clamp(-liveGazeX * 0.08, -0.12, 0.12)) + shakeRoll;
+            : state === 'encouraging'
+              ? -0.06
+              : THREE.MathUtils.clamp(-liveGazeX * 0.08, -0.12, 0.12)) + shakeRoll;
 
       headGroupRef.current.rotation.x = THREE.MathUtils.lerp(headGroupRef.current.rotation.x, targetPitch, dt * 10);
       headGroupRef.current.rotation.z = THREE.MathUtils.lerp(headGroupRef.current.rotation.z, targetRoll, dt * 10);

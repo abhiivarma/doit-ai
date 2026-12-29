@@ -22,7 +22,8 @@
   --text-primary: #f7f8f8;
   --text-muted: #d0d6e0;
   --text-secondary: #8a8f98;
-  --text-tertiary: #62666d;
+  --text-tertiary: #8594aa;
+  --placeholder-readable: #8594aa;
   --border-subtle: #23252a;
   --border-strong: #34343a;
   --border-tertiary: #3e3e44;
@@ -45,13 +46,17 @@ body {
   color: var(--text-primary);
   font-family: var(--font-inter), "Noto Sans Telugu", system-ui, -apple-system, sans-serif;
   font-feature-settings: "calt", "kern", "liga", "ss03";
-  overflow-x: hidden;
+  overflow-x: clip;
   -webkit-font-smoothing: antialiased;
 }
 
 .font-heading {
   font-family: var(--font-sora), "Noto Sans Telugu", system-ui, sans-serif;
   letter-spacing: -0.025em;
+}
+
+.text-balance {
+  text-wrap: balance;
 }
 
 .font-timer {
@@ -125,33 +130,12 @@ body {
   animation: none !important;
 }
 
-/* Lenis smooth scroll base rules (touch stays native) */
-html.lenis,
-html.lenis body {
-  height: auto;
-}
-
-.lenis.lenis-smooth {
+.reduced-motion *,
+.reduced-motion *::before,
+.reduced-motion *::after {
+  transition-duration: 0.01ms !important;
+  animation-duration: 0.01ms !important;
   scroll-behavior: auto !important;
-}
-
-.lenis.lenis-smooth [data-lenis-prevent] {
-  overscroll-behavior: contain;
-}
-
-.lenis.lenis-stopped {
-  overflow: hidden;
-}
-
-/* GPU-accelerated scroll-linked micro-choreography (transform & opacity only) */
-.miko-scroll-anchor {
-  transform: translate3d(0, calc(var(--scroll-y, 0) * 0.045px), 0);
-  will-change: transform;
-}
-
-.hero-parallax-subtle {
-  transform: translate3d(0, calc(var(--scroll-y, 0) * -0.025px), 0);
-  will-change: transform;
 }
 
 .scroll-reveal {
@@ -169,23 +153,11 @@ html.lenis body {
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .miko-scroll-anchor,
-  .hero-parallax-subtle {
-    transform: none !important;
-    will-change: auto;
-  }
-
   .scroll-reveal {
     opacity: 1 !important;
     transform: none !important;
     transition: none !important;
   }
-}
-
-.reduced-motion .miko-scroll-anchor,
-.reduced-motion .hero-parallax-subtle {
-  transform: none !important;
-  will-change: auto;
 }
 
 .reduced-motion .scroll-reveal {

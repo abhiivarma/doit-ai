@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from 'react';
 import Link from 'next/link';
-import { Map, Swords } from 'lucide-react';
+import { Lock, Map, Swords } from 'lucide-react';
 import { AppShell } from '@/components/ui/AppShell';
 import { Button } from '@/components/ui/Button';
 import { ChapterRoadmap } from '@/components/game/ChapterRoadmap';
@@ -14,21 +14,45 @@ export default function RoadmapPage() {
   const [courses, setCourses] = useState<Course[]>([]);
   const [tasks, setTasks] = useState<StudyTask[]>([]);
   const [selectedCourseId, setSelectedCourseId] = useState<string>('');
+  const [loaded, setLoaded] = useState(false);
 
   useEffect(() => {
+    let active = true;
     async function load() {
-      await seedChemistryDemo();
-      const [c, t] = await Promise.all([db.courses.toArray(), db.tasks.orderBy('orderIndex').toArray()]);
-      setCourses(c);
-      setTasks(t);
-      const preferred = resolveActiveCourse(c);
-      if (preferred) setSelectedCourseId(preferred.id);
+      try {
+        await seedChemistryDemo();
+        const [c, t] = await Promise.all([db.courses.toArray(), db.tasks.orderBy('orderIndex').toArray()]);
+        if (!active) return;
+        setCourses(c);
+        setTasks(t);
+        const preferred = resolveActiveCourse(c);
+        if (preferred) setSelectedCourseId(preferred.id);
+      } finally {
+        if (active) setLoaded(true);
+      }
     }
     load();
+    return () => {
+      active = false;
+    };
   }, []);
 
-  const visibleTasks = tasks.filter((t) => !selectedCourseId || t.courseId === selectedCourseId);
-  const bossTask = visibleTasks.find((t) => t.isBossChallenge);
+  const activeCourse = courses.find((c) => c.id === selectedCourseId) ?? resolveActiveCourse(courses);
+  const visibleTasks = activeCourse
+    ? tasks
+        .filter((t) => t.courseId === activeCourse.id)
+        .sort((a, b) => a.orderIndex - b.orderIndex)
+    : [];
+  const bossTask =
+    visibleTasks.find((t) => t.isBossChallenge && t.status !== 'completed') ??
+    visibleTasks.find((t) => t.isBossChallenge);
+  const bossIndex = bossTask ? visibleTasks.findIndex((t) => t.id === bossTask.id) : -1;
+  const bossLocked = Boolean(
+    bossTask &&
+      bossTask.status !== 'completed' &&
+      bossIndex > 0 &&
+      visibleTasks.slice(0, bossIndex).some((t) => t.status !== 'completed')
+  );
 
   return (
     <AppShell>
@@ -42,16 +66,21 @@ export default function RoadmapPage() {
             <h1 className="font-heading text-2xl font-semibold text-[#F7F8F8] mt-1">
               Chapter Learning Roadmap
             </h1>
+            {activeCourse && (
+              <p className="text-xs text-[#8A8F98] mt-0.5">{activeCourse.title}</p>
+            )}
           </div>
 
           {courses.length > 1 && (
             <select
-              value={selectedCourseId}
+              aria-label="Select course roadmap"
+              value={activeCourse?.id ?? ''}
               onChange={(e) => {
                 setSelectedCourseId(e.target.value);
                 setSavedActiveCourseId(e.target.value);
               }}
-              className="rounded-[8px] bg-[#0F1011] border border-[#23252A] px-3 py-2 text-xs text-[#F7F8F8]"
+              style={{ colorScheme: 'dark' }}
+              className="rounded-[8px] bg-[#0F1011] border border-[#23252A] px-3 py-2 text-xs text-[#F7F8F8] max-w-full"
             >
               {courses.map((c) => (
                 <option key={c.id} value={c.id}>
@@ -62,23 +91,48 @@ export default function RoadmapPage() {
           )}
         </header>
 
-        <ChapterRoadmap tasks={visibleTasks} />
+        {loaded && visibleTasks.length === 0 ? (
+          <div className="rounded-[12px] bg-[#0F1011] border border-[#23252A] p-6 text-center space-y-3">
+            <p className="text-sm text-[#8A8F98]">
+              No roadmap tasks found for this course yet. Upload a syllabus or add study blocks to build your mastery path.
+            </p>
+            <div className="flex justify-center gap-2">
+              <Link href="/plan">
+                <Button variant="mint" size="sm">Create Course Plan</Button>
+              </Link>
+              <Link href="/onboarding">
+                <Button variant="secondary" size="sm">Open Setup Wizard</Button>
+              </Link>
+            </div>
+          </div>
+        ) : (
+          <ChapterRoadmap tasks={visibleTasks} />
+        )}
 
         {bossTask && (
           <div className="rounded-[12px] bg-[#0F1011] border border-[#E3B341]/45 p-5 flex flex-wrap items-center justify-between gap-4">
-            <div className="space-y-1">
+            <div className="space-y-1 min-w-0">
               <div className="flex items-center gap-2 text-xs font-game font-bold text-[#E3B341]">
                 <Swords className="w-4 h-4" />
                 CHAPTER BOSS BATTLE
               </div>
               <p className="text-sm font-semibold text-[#F7F8F8]">{bossTask.title}</p>
               <p className="text-xs text-[#8A8F98]">
-                Complete prior chapter levels to unlock the final synthesis verification challenge.
+                {bossLocked
+                  ? 'Complete all prior chapter levels above to unlock the final synthesis verification challenge.'
+                  : 'All prior chapter levels complete — challenge the final synthesis verification!'}
               </p>
             </div>
-            <Link href={`/recall/${bossTask.id}`}>
-              <Button variant="gold">Challenge Boss</Button>
-            </Link>
+            {bossLocked ? (
+              <Button variant="secondary" disabled>
+                <Lock className="w-3.5 h-3.5" />
+                Complete Prior Levels to Unlock
+              </Button>
+            ) : (
+              <Link href={`/recall/${bossTask.id}`}>
+                <Button variant="gold">Challenge Boss</Button>
+              </Link>
+            )}
           </div>
         )}
       </div>

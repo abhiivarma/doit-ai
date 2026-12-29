@@ -33,32 +33,44 @@ export async function POST(req: Request) {
     return apiFailure('INVALID_INPUT', parsed.error.issues[0]?.message ?? 'Invalid TTS input', requestId, 400);
   }
 
+  const { text, language, speaker, pace, includeRomanizedCaption } = parsed.data;
+  const cleanText = text.trim();
+  if (!cleanText) {
+    return apiFailure('INVALID_INPUT', 'Text for speech cannot be empty', requestId, 400);
+  }
+
   const snap = budgetGuard.getSnapshot();
   if (!snap.aiEnabled || !snap.hasKey) {
     return apiFailure('NO_CREDITS', 'Live Sarvam TTS not enabled (Practice Demo mode).', requestId, 503, false);
   }
 
-  const { text, language, speaker, pace, includeRomanizedCaption } = parsed.data;
   const targetLang = toSarvamTtsLanguage(language);
+  const explicitPace =
+    body && typeof body === 'object' && 'pace' in body && (body as Record<string, unknown>).pace !== undefined
+      ? pace
+      : undefined;
 
   try {
     const { audioBuffer } = await callSarvamTts({
-      text,
+      text: cleanText,
       languageCode: targetLang,
       speaker,
-      pace,
+      pace: explicitPace,
       requestId,
     });
 
     let romanizedCaption = '';
-    if (includeRomanizedCaption && targetLang === 'te-IN') {
+    if (includeRomanizedCaption && targetLang !== 'en-IN') {
       try {
         romanizedCaption = await callSarvamTransliterate({
-          input: text,
+          input: cleanText.slice(0, 950),
+          sourceLanguageCode: targetLang,
           requestId: `${requestId}_tr`,
         });
       } catch {
-        romanizedCaption = toBasicRomanizedTelugu(text);
+        if (targetLang === 'te-IN') {
+          romanizedCaption = toBasicRomanizedTelugu(cleanText);
+        }
       }
     }
 

@@ -3,6 +3,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import type { SupabaseClient } from '@supabase/supabase-js';
 import type { LocalRoomRecord } from '@/lib/local/db';
 import { createSupabaseAdminClient } from '@/lib/supabase/server';
 
@@ -74,13 +75,14 @@ export function upsertSharedRoom(room: LocalRoomRecord): LocalRoomRecord {
   const store = getGlobalStore();
   const existing = store.byId[room.id];
 
-  // Union members by id so concurrent timer/chat syncs never accidentally drop a newly joined browser
+  // Union members by id so concurrent timer/chat syncs never drop a newly joined browser,
+  // and NEVER persist client-sent isSelf=true on the shared server store.
   const mergedMembersMap = new Map<string, LocalRoomRecord['members'][number]>();
   for (const m of existing?.members ?? []) {
-    mergedMembersMap.set(m.id, m);
+    mergedMembersMap.set(m.id, { ...m, isSelf: false });
   }
   for (const m of room.members ?? []) {
-    mergedMembersMap.set(m.id, m);
+    mergedMembersMap.set(m.id, { ...m, isSelf: false });
   }
 
   // Union messages by id so concurrent chat/timetable messages never get lost
@@ -95,12 +97,47 @@ export function upsertSharedRoom(room: LocalRoomRecord): LocalRoomRecord {
     .sort((a, b) => a.createdAt.localeCompare(b.createdAt))
     .slice(-80);
 
+  // Guard timer fields so a stale chat/status sync never overwrites a newer timer state
+  const keepExistingTimer = Boolean(
+    existing?.timerUpdatedAt &&
+      (!room.timerUpdatedAt || room.timerUpdatedAt < existing.timerUpdatedAt)
+  );
+
+  // Guard timetable fields against stale overwrites
+  const keepExistingTimetable = Boolean(
+    existing?.timetable?.generatedAt &&
+      (!room.timetable?.generatedAt || room.timetable.generatedAt < existing.timetable.generatedAt)
+  );
+
+  const resolvedInviteCode =
+    room.inviteCode.trim().toUpperCase() || existing?.inviteCode?.trim().toUpperCase() || '';
+
   const normalized: LocalRoomRecord = {
     ...(existing ?? {}),
     ...room,
-    inviteCode: room.inviteCode.trim().toUpperCase(),
+    inviteCode: resolvedInviteCode,
     members: Array.from(mergedMembersMap.values()),
     messages: mergedMessages,
+    ...(keepExistingTimer
+      ? {
+          timerRunning: existing?.timerRunning,
+          timerSecondsLeft: existing?.timerSecondsLeft,
+          timerUpdatedAt: existing?.timerUpdatedAt,
+        }
+      : {}),
+    ...(keepExistingTimetable
+      ? {
+          courseId: existing?.courseId,
+          syllabusTitle: existing?.syllabusTitle,
+          syllabusRaw: existing?.syllabusRaw,
+          examDate: existing?.examDate,
+          examTime: existing?.examTime,
+          preferredStartTime: existing?.preferredStartTime,
+          dailyStudyMinutes: existing?.dailyStudyMinutes,
+          timetable: existing?.timetable,
+          separatedQuestions: existing?.separatedQuestions,
+        }
+      : {}),
   };
   store.byId[normalized.id] = normalized;
   persistStore(store);
@@ -159,7 +196,7 @@ export function joinSharedRoomByCode(code: string, alias: string, memberId?: str
         alias: resolvedAlias,
         ready: true,
         verifiedXp: 0,
-        isSelf: true,
+        isSelf: false,
         status: 'ready',
       },
     ],
@@ -203,10 +240,8 @@ function buildLocalRoomFromSupabase(
   inviteCodeOverride?: string
 ): LocalRoomRecord {
   const cached = getSharedRoomById(row.id);
-  const resolvedCode =
-    inviteCodeOverride?.trim().toUpperCase() ||
-    cached?.inviteCode ||
-    row.id.replace(/-/g, '').slice(0, 6).toUpperCase();
+  // Never fabricate a bogus invite code from row.id (it fails SHA-256 invite_digest checks)
+  const resolvedCode = inviteCodeOverride?.trim().toUpperCase() || cached?.inviteCode || '';
 
   const members: LocalRoomRecord['members'] = memberRows.map((m) => {
     const cachedMember = cached?.members.find((cm) => cm.id === m.user_id);
@@ -320,7 +355,10 @@ export async function hydrateSharedRoomFromSupabaseByCode(
   return joinIfMissing ? joinSharedRoomByCode(cleanCode, alias, memberId) : findSharedRoomByCode(cleanCode);
 }
 
-export async function getSupabaseRoomsForUser(userId: string): Promise<LocalRoomRecord[]> {
+export async function getSupabaseRoomsForUser(
+  userId: string,
+  userClient?: SupabaseClient | null
+): Promise<LocalRoomRecord[]> {
   const resultsById = new Map<string, LocalRoomRecord>();
   const store = getGlobalStore();
   const nowMs = Date.now();
@@ -332,16 +370,16 @@ export async function getSupabaseRoomsForUser(userId: string): Promise<LocalRoom
     }
   }
 
-  const admin = createSupabaseAdminClient();
-  if (admin) {
+  const dbClient = createSupabaseAdminClient() ?? userClient ?? null;
+  if (dbClient) {
     const nowIso = new Date().toISOString();
     const [{ data: hostedRows }, { data: membershipRows }] = await Promise.all([
-      admin
+      dbClient
         .from('rooms')
         .select('id, host_id, title, expires_at, start_at, duration_minutes, created_at')
         .eq('host_id', userId)
         .gt('expires_at', nowIso),
-      admin.from('room_members').select('room_id').eq('user_id', userId),
+      dbClient.from('room_members').select('room_id').eq('user_id', userId),
     ]);
 
     const memberIds = ((membershipRows ?? []) as Array<{ room_id: string }>).map((r) => r.room_id);
@@ -350,7 +388,7 @@ export async function getSupabaseRoomsForUser(userId: string): Promise<LocalRoom
 
     let extraRows: SupabaseRoomRow[] = [];
     if (missingIds.length > 0) {
-      const { data } = await admin
+      const { data } = await dbClient
         .from('rooms')
         .select('id, host_id, title, expires_at, start_at, duration_minutes, created_at')
         .in('id', missingIds)
@@ -360,7 +398,7 @@ export async function getSupabaseRoomsForUser(userId: string): Promise<LocalRoom
 
     const allRows = [...((hostedRows ?? []) as SupabaseRoomRow[]), ...extraRows];
     if (allRows.length > 0) {
-      const { data: allMembers } = await admin
+      const { data: allMembers } = await dbClient
         .from('room_members')
         .select('room_id, user_id, alias, ready, verified_xp')
         .in(

@@ -122,10 +122,16 @@ export function evaluatePracticeDemoAnswer(params: {
     typeof params.question.correctOptionIndex === 'number' &&
     params.question.options
   ) {
-    const expectedText = params.question.options[params.question.correctOptionIndex]?.toLowerCase() ?? '';
+    const expectedText = (params.question.options[params.question.correctOptionIndex] ?? '')
+      .trim()
+      .toLowerCase();
+    const trimmedAnswer = cleaned.trim();
+    const optionLetters = ['a', 'b', 'c', 'd'];
+    const expectedLetter = optionLetters[params.question.correctOptionIndex];
     const isCorrect =
-      cleaned === String(params.question.correctOptionIndex) ||
-      (expectedText && cleaned.includes(expectedText));
+      trimmedAnswer === String(params.question.correctOptionIndex) ||
+      (Boolean(expectedLetter) && trimmedAnswer === expectedLetter) ||
+      (Boolean(expectedText) && trimmedAnswer === expectedText);
 
     const criteria: CriterionEvaluation[] = params.question.rubric.map((r) => ({
       id: r.id,

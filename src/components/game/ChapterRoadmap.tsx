@@ -12,9 +12,9 @@ export function ChapterRoadmap({ tasks }: { tasks: StudyTask[] }) {
     <div className="space-y-4">
       {sorted.map((task, idx) => {
         const done = task.status === 'completed';
-        const prevDone = idx === 0 || sorted[idx - 1].status === 'completed';
-        const locked = Boolean(task.isBossChallenge && !prevDone && !done);
-        const accuracy = task.lastRecallAccuracy ?? (done ? 100 : 0);
+        const allPriorDone = idx === 0 || sorted.slice(0, idx).every((t) => t.status === 'completed');
+        const locked = Boolean(task.isBossChallenge && !allPriorDone && !done);
+        const accuracy = task.lastRecallAccuracy ?? (done && task.lastVerificationMode ? 100 : 0);
 
         return (
           <div key={task.id} className="relative flex items-center gap-4">
@@ -44,7 +44,7 @@ export function ChapterRoadmap({ tasks }: { tasks: StudyTask[] }) {
             </div>
 
             <div
-              className={`flex-1 rounded-[12px] border p-4 transition ${
+              className={`flex-1 min-w-0 rounded-[12px] border p-4 transition ${
                 task.isBossChallenge
                   ? 'bg-[#141516] border-[#E3B341]/45'
                   : done
@@ -54,7 +54,7 @@ export function ChapterRoadmap({ tasks }: { tasks: StudyTask[] }) {
             >
               <div className="flex flex-wrap items-center justify-between gap-3">
                 <div className="space-y-1 min-w-0">
-                  <div className="flex items-center gap-2">
+                  <div className="flex flex-wrap items-center gap-2">
                     <span className="text-[11px] font-semibold uppercase tracking-wider text-[#D0D6E0]">
                       {task.chapterTitle}
                     </span>
@@ -77,6 +77,12 @@ export function ChapterRoadmap({ tasks }: { tasks: StudyTask[] }) {
                   <p className="text-xs text-[#8A8F98]">
                     {task.plannedMinutes} min • {task.completionEvidence}
                   </p>
+                  {locked && (
+                    <p className="text-[11px] text-[#E3B341] inline-flex items-center gap-1 pt-0.5">
+                      <Lock className="w-3 h-3" />
+                      Complete all prior chapter levels to unlock
+                    </p>
+                  )}
                 </div>
 
                 {!locked && (

@@ -19,9 +19,13 @@ export function apiFailure(
   status = 400,
   retryable = false
 ) {
+  const headers: Record<string, string> = {};
+  if (status === 429 || code === 'RATE_LIMITED') {
+    headers['Retry-After'] = '60';
+  }
   return NextResponse.json(
     { ok: false, error: { code, message, retryable }, requestId },
-    { status }
+    { status, headers }
   );
 }
 
@@ -29,9 +33,14 @@ export function apiFailure(
  * Rejects unauthorized cross-origin state-changing requests.
  */
 export function verifySameOrigin(req: Request): boolean {
+  const secFetchSite = req.headers.get('sec-fetch-site');
+  if (secFetchSite === 'cross-site') {
+    return false;
+  }
   const origin = req.headers.get('origin');
   if (!origin) return true; // direct server/curl/test invocation without Origin header
-  const host = req.headers.get('host');
+  const forwardedHost = req.headers.get('x-forwarded-host')?.split(',')[0]?.trim();
+  const host = forwardedHost || req.headers.get('host');
   if (!host) return false;
   try {
     const parsedOrigin = new URL(origin);
@@ -42,10 +51,20 @@ export function verifySameOrigin(req: Request): boolean {
 }
 
 /**
- * Lightweight sliding-window rate limiter per client key.
+ * Lightweight fixed-window rate limiter per client key with expired-bucket pruning.
  */
 export function checkRateLimit(actorKey: string, maxRequests = 30, windowMs = 60_000): boolean {
   const now = Date.now();
+  if (buckets.size > 200) {
+    for (const [k, v] of buckets) {
+      if (now > v.windowResetMs) {
+        buckets.delete(k);
+      }
+    }
+    if (buckets.size > 5000) {
+      buckets.clear();
+    }
+  }
   const bucket = buckets.get(actorKey);
   if (!bucket || now > bucket.windowResetMs) {
     buckets.set(actorKey, { count: 1, windowResetMs: now + windowMs });
@@ -59,8 +78,12 @@ export function checkRateLimit(actorKey: string, maxRequests = 30, windowMs = 60
 }
 
 export function getActorKey(req: Request, scope?: string): string {
+  const trustedIp =
+    req.headers.get('x-vercel-forwarded-for')?.split(',')[0]?.trim() ||
+    req.headers.get('cf-connecting-ip')?.trim() ||
+    req.headers.get('x-real-ip')?.trim();
   const fwd = req.headers.get('x-forwarded-for');
-  const ip = fwd ? fwd.split(',')[0].trim() : req.headers.get('x-real-ip') || 'local-guest';
+  const ip = trustedIp || (fwd ? fwd.split(',')[0].trim() : 'local-guest');
   let routeScope = scope ?? '';
   if (!routeScope) {
     try {

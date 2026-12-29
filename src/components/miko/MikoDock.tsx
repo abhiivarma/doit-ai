@@ -10,7 +10,7 @@ import { MikoCaption } from './Caption';
 
 const LazyMikoCanvas = dynamic(() => import('./MikoCanvas').then((m) => m.MikoCanvas), {
   ssr: false,
-  loading: () => <StaticMiko state="idle" size={132} />,
+  loading: () => <StaticMiko state="idle" size={138} />,
 });
 
 export interface MikoDockProps {
@@ -56,19 +56,70 @@ export function MikoDock({
   centered = false,
   size = 138,
 }: MikoDockProps) {
+  const dockRef = useRef<HTMLDivElement>(null);
   const [offset, setOffset] = useState<{ x: number; y: number }>({ x: 0, y: 0 });
-  const dragStartRef = useRef<{ px: number; py: number; ox: number; oy: number; moved: boolean } | null>(null);
+  const offsetRef = useRef(offset);
+  const dragStartRef = useRef<{
+    px: number;
+    py: number;
+    ox: number;
+    oy: number;
+    minX: number;
+    maxX: number;
+    minY: number;
+    maxY: number;
+    moved: boolean;
+  } | null>(null);
   const [dragging, setDragging] = useState(false);
 
-  const onPointerDown = (e: React.PointerEvent) => {
+  useEffect(() => {
+    offsetRef.current = offset;
+  }, [offset]);
+
+  const computeDragBounds = useCallback((currentOffset: { x: number; y: number }) => {
+    const rect = dockRef.current?.getBoundingClientRect();
+    if (!rect || typeof window === 'undefined') {
+      return {
+        minX: -Math.max(120, (typeof window !== 'undefined' ? window.innerWidth : 400) - 180),
+        maxX: 16,
+        minY: -Math.max(120, (typeof window !== 'undefined' ? window.innerHeight : 700) - 220),
+        maxY: 16,
+      };
+    }
+    const baseLeft = rect.left - currentOffset.x;
+    const baseRight = rect.right - currentOffset.x;
+    const baseTop = rect.top - currentOffset.y;
+    const baseBottom = rect.bottom - currentOffset.y;
+    const pad = 8;
+    const rawMinX = pad - baseLeft;
+    const rawMaxX = window.innerWidth - pad - baseRight;
+    const rawMinY = pad - baseTop;
+    const rawMaxY = window.innerHeight - pad - baseBottom;
+    return {
+      minX: Math.min(rawMinX, 0),
+      maxX: Math.max(rawMaxX, 0),
+      minY: Math.min(rawMinY, 0),
+      maxY: Math.max(rawMaxY, 0),
+    };
+  }, []);
+
+  const onPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
     if (!draggable || centered) return;
     if ((e.target as HTMLElement).closest('button')) return;
+    const cur = offsetRef.current;
+    const bounds = computeDragBounds(cur);
+    try {
+      e.currentTarget.setPointerCapture(e.pointerId);
+    } catch {
+      // ignore unsupported capture
+    }
     setDragging(true);
     dragStartRef.current = {
       px: e.clientX,
       py: e.clientY,
-      ox: offset.x,
-      oy: offset.y,
+      ox: cur.x,
+      oy: cur.y,
+      ...bounds,
       moved: false,
     };
   };
@@ -76,14 +127,15 @@ export function MikoDock({
   useEffect(() => {
     if (!dragging) return;
     const handleMove = (e: PointerEvent) => {
-      if (!dragStartRef.current) return;
-      const dx = e.clientX - dragStartRef.current.px;
-      const dy = e.clientY - dragStartRef.current.py;
+      const ds = dragStartRef.current;
+      if (!ds) return;
+      const dx = e.clientX - ds.px;
+      const dy = e.clientY - ds.py;
       if (Math.abs(dx) > 4 || Math.abs(dy) > 4) {
-        dragStartRef.current.moved = true;
+        ds.moved = true;
       }
-      const nextX = Math.max(-window.innerWidth + 160, Math.min(20, dragStartRef.current.ox + dx));
-      const nextY = Math.max(-window.innerHeight + 200, Math.min(20, dragStartRef.current.oy + dy));
+      const nextX = Math.max(ds.minX, Math.min(ds.maxX, ds.ox + dx));
+      const nextY = Math.max(ds.minY, Math.min(ds.maxY, ds.oy + dy));
       setOffset({ x: nextX, y: nextY });
     };
     const handleUp = () => {
@@ -92,11 +144,30 @@ export function MikoDock({
     };
     window.addEventListener('pointermove', handleMove);
     window.addEventListener('pointerup', handleUp);
+    window.addEventListener('pointercancel', handleUp);
     return () => {
       window.removeEventListener('pointermove', handleMove);
       window.removeEventListener('pointerup', handleUp);
+      window.removeEventListener('pointercancel', handleUp);
     };
   }, [dragging]);
+
+  // Re-clamp dock within viewport if window resizes or caption width changes
+  useEffect(() => {
+    if (centered) return;
+    const clampToViewport = () => {
+      const cur = offsetRef.current;
+      if (cur.x === 0 && cur.y === 0) return;
+      const bounds = computeDragBounds(cur);
+      const nextX = Math.max(bounds.minX, Math.min(bounds.maxX, cur.x));
+      const nextY = Math.max(bounds.minY, Math.min(bounds.maxY, cur.y));
+      if (nextX !== cur.x || nextY !== cur.y) {
+        setOffset({ x: nextX, y: nextY });
+      }
+    };
+    window.addEventListener('resize', clampToViewport);
+    return () => window.removeEventListener('resize', clampToViewport);
+  }, [centered, computeDragBounds]);
 
   const resetPosition = useCallback(() => {
     setOffset({ x: 0, y: 0 });
@@ -134,9 +205,10 @@ export function MikoDock({
   // with subtle translucent hover/action pills appearing outside without boxing MIKO.
   return (
     <div
+      ref={dockRef}
       onPointerDown={onPointerDown}
       style={{ transform: `translate3d(${offset.x}px, ${offset.y}px, 0)` }}
-      className={`fixed bottom-28 right-2 sm:bottom-20 sm:right-4 z-30 flex flex-col items-end gap-1.5 group bg-transparent scale-[0.76] sm:scale-100 origin-bottom-right ${
+      className={`fixed bottom-28 right-2 sm:bottom-20 sm:right-4 z-30 flex flex-col items-end gap-1.5 group bg-transparent touch-none scale-[0.76] sm:scale-100 origin-bottom-right ${
         draggable ? 'cursor-grab active:cursor-grabbing' : ''
       }`}
     >

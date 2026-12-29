@@ -7,6 +7,7 @@ export interface RawVisionFrameSignal {
   headYawDeg: number; // negative = left, positive = right
   detectedObjects: Array<{ label: string; score: number }>;
   detectorHealthy: boolean;
+  objectCheckRan?: boolean;
 }
 
 export interface SmoothedVisionDecision {
@@ -55,7 +56,7 @@ export class TemporalVisionClassifier {
       if (!recent[i].faceDetected) trailingMissing += 1;
       else break;
     }
-    const anyFaceRecently = faceHits.length > 0 && trailingMissing < 4 && signal.faceDetected;
+    const anyFaceRecently = faceHits.length > 0 && trailingMissing < 4;
 
     if (signal.faceDetected) {
       this.lastPresentAtMs = signal.timestampMs;
@@ -68,7 +69,7 @@ export class TemporalVisionClassifier {
 
     const absenceDurationSec = anyFaceRecently
       ? 0
-      : Math.max(0, Math.round((signal.timestampMs - this.lastPresentAtMs) / 1000));
+      : Math.max(0, Math.floor((signal.timestampMs - this.lastPresentAtMs) / 1000));
 
     // Average head pose smoothly across visible face frames
     const avgYaw =
@@ -84,15 +85,16 @@ export class TemporalVisionClassifier {
     const clampedGazeX = Math.max(-1, Math.min(1, -avgYaw / 25));
     const clampedGazeY = Math.max(-1, Math.min(1, -avgPitch / 25));
 
-    // Check sustained object detections (at least 2 recent hits OR strong single >= 0.62)
-    const phoneHits = recent.filter((s) =>
+    // Evaluate object detections ONLY on frames where the object detector actually ran
+    const objectCheckedFrames = recent.filter((s) => s.objectCheckRan !== false);
+    const phoneHits = objectCheckedFrames.filter((s) =>
       s.detectedObjects.some((o) => o.label === 'cell phone' && o.score >= 0.45)
     );
-    const strongPhone = signal.detectedObjects.some(
-      (o) => o.label === 'cell phone' && o.score >= 0.62
-    );
+    const strongPhone =
+      signal.objectCheckRan !== false &&
+      signal.detectedObjects.some((o) => o.label === 'cell phone' && o.score >= 0.62);
 
-    const bookHits = recent.filter((s) =>
+    const bookHits = objectCheckedFrames.filter((s) =>
       s.detectedObjects.some((o) => o.label === 'book' && o.score >= 0.4)
     );
 

@@ -37,6 +37,7 @@ export function PresenceCameraPanel({
   const streamRef = useRef<MediaStream | null>(null);
   const runtimeRef = useRef<VisionRuntimeHandles | null>(null);
   const classifierRef = useRef<TemporalVisionClassifier>(new TemporalVisionClassifier());
+  const errorHoldRef = useRef<string | null>(null);
 
   // Keep latest callbacks in refs so toggling/signal identity changes never kill the camera stream
   const onSignalRef = useRef(onSignal);
@@ -61,6 +62,8 @@ export function PresenceCameraPanel({
 
   // Manage webcam lifecycle cleanly without parent callback dependency churn
   useEffect(() => {
+    let cancelled = false;
+
     if (!enabled || isBreak) {
       stopMediaStream(streamRef.current);
       streamRef.current = null;
@@ -69,18 +72,56 @@ export function PresenceCameraPanel({
       }
       runtimeRef.current?.dispose();
       runtimeRef.current = null;
+      const heldError = errorHoldRef.current;
       queueMicrotask(() => {
+        if (cancelled) return;
         setCurrentObs('camera_off');
         onSignalRef.current({ observation: 'camera_off', absenceDurationSec: 0, gazeX: 0, gazeY: 0 });
-        setStatusNote(isBreak ? 'Camera paused automatically for your break.' : 'Local presence check is off.');
+        setStatusNote(
+          heldError ??
+            (isBreak ? 'Camera paused automatically for your break.' : 'Local presence check is off.')
+        );
       });
-      return;
+      return () => {
+        cancelled = true;
+      };
     }
 
-    let cancelled = false;
-    let timerId: ReturnType<typeof setInterval> | null = null;
+    errorHoldRef.current = null;
+    const abortCtrl = new AbortController();
+    let timerId: ReturnType<typeof setTimeout> | null = null;
     let localStream: MediaStream | null = null;
     let tickCount = 0;
+
+    function scheduleNextTick() {
+      if (cancelled) return;
+      timerId = setTimeout(() => {
+        if (cancelled) return;
+        const video = videoRef.current;
+        const runtime = runtimeRef.current;
+        if (
+          video &&
+          runtime &&
+          video.readyState >= 2 &&
+          video.videoWidth > 0 &&
+          video.videoHeight > 0 &&
+          !document.hidden
+        ) {
+          tickCount += 1;
+          const runObj = tickCount % 5 === 0;
+          const raw = runtime.detectFrame(video, performance.now(), runObj);
+          const decision = classifierRef.current.push(raw);
+          setCurrentObs(decision.observation);
+          onSignalRef.current({
+            observation: decision.observation,
+            absenceDurationSec: decision.absenceDurationSec,
+            gazeX: decision.clampedGazeX,
+            gazeY: decision.clampedGazeY,
+          });
+        }
+        scheduleNextTick();
+      }, 220);
+    }
 
     async function boot() {
       setStatusNote('Starting local camera preview...');
@@ -90,7 +131,9 @@ export function PresenceCameraPanel({
         return;
       }
       if (!cam.ok || !cam.stream) {
-        setStatusNote(cam.errorMessage ?? 'Camera unavailable — timer continues normally.');
+        const msg = cam.errorMessage ?? 'Camera unavailable — timer continues normally.';
+        errorHoldRef.current = msg;
+        setStatusNote(msg);
         onToggleRef.current(false);
         return;
       }
@@ -105,7 +148,7 @@ export function PresenceCameraPanel({
       setStatusNote('Live local camera active. Loading on-device MediaPipe face/book check...');
 
       classifierRef.current.reset(performance.now());
-      const runtime = await createLocalVisionRuntime();
+      const runtime = await createLocalVisionRuntime({ signal: abortCtrl.signal });
       if (cancelled) {
         runtime.dispose();
         return;
@@ -123,30 +166,21 @@ export function PresenceCameraPanel({
           : 'On-device Face presence active (object check offline).'
       );
 
-      timerId = setInterval(() => {
-        if (!videoRef.current || videoRef.current.readyState < 2 || !runtimeRef.current) return;
-        tickCount += 1;
-        const runObj = tickCount % 5 === 0;
-        const raw = runtimeRef.current.detectFrame(videoRef.current, performance.now(), runObj);
-        const decision = classifierRef.current.push(raw);
-        setCurrentObs(decision.observation);
-        onSignalRef.current({
-          observation: decision.observation,
-          absenceDurationSec: decision.absenceDurationSec,
-          gazeX: decision.clampedGazeX,
-          gazeY: decision.clampedGazeY,
-        });
-      }, 220);
+      scheduleNextTick();
     }
 
     boot();
 
     return () => {
       cancelled = true;
-      if (timerId) clearInterval(timerId);
+      abortCtrl.abort();
+      if (timerId) clearTimeout(timerId);
       stopMediaStream(localStream);
       if (streamRef.current === localStream) {
         streamRef.current = null;
+      }
+      if (videoRef.current) {
+        videoRef.current.srcObject = null;
       }
       runtimeRef.current?.dispose();
       runtimeRef.current = null;
@@ -156,43 +190,62 @@ export function PresenceCameraPanel({
   if (compact) {
     if (!enabled) return null;
     return (
-      <div className="fixed bottom-20 left-4 z-30 rounded-[12px] bg-[#0F1011]/95 border border-[#23252A] p-2 shadow-xl flex items-center gap-3 max-w-[280px]">
-        <div className="relative rounded-[8px] overflow-hidden bg-[#08090A] border border-[#23252A] w-24 h-18 shrink-0">
-          <video
-            ref={bindVideoElement}
-            autoPlay
-            muted
-            playsInline
-            className={`w-full h-full object-cover scale-x-[-1] ${showPreview ? 'block' : 'hidden'}`}
-          />
-          {!showPreview && (
-            <div className="w-full h-full flex items-center justify-center text-[10px] text-[#8A8F98]">
-              Hidden
+      <div className="fixed bottom-20 left-4 z-30 rounded-[12px] bg-[#0F1011]/95 border border-[#23252A] p-2 shadow-xl space-y-2 max-w-[290px]">
+        <div className="flex items-center gap-3">
+          <div className="relative rounded-[8px] overflow-hidden bg-[#08090A] border border-[#23252A] w-24 h-18 shrink-0">
+            <video
+              ref={bindVideoElement}
+              autoPlay
+              muted
+              playsInline
+              className={`w-full h-full object-cover scale-x-[-1] ${
+                showPreview ? 'block' : 'w-0 h-0 opacity-0 pointer-events-none absolute'
+              }`}
+            />
+            {!showPreview && (
+              <div className="w-full h-full flex items-center justify-center text-[10px] text-[#8A8F98]">
+                Hidden
+              </div>
+            )}
+          </div>
+          <div className="min-w-0 space-y-1">
+            <div className="flex items-center gap-1.5 text-[10px] font-medium text-[#27A644]">
+              <span className="w-1.5 h-1.5 rounded-full bg-[#27A644] animate-pulse" />
+              <span className="truncate">{currentObs.replace(/_/g, ' ')}</span>
             </div>
-          )}
-        </div>
-        <div className="min-w-0 space-y-1">
-          <div className="flex items-center gap-1.5 text-[10px] font-medium text-[#27A644]">
-            <span className="w-1.5 h-1.5 rounded-full bg-[#27A644] animate-pulse" />
-            <span className="truncate">{currentObs.replace(/_/g, ' ')}</span>
-          </div>
-          <div className="flex items-center gap-1.5">
-            <button
-              type="button"
-              onClick={() => setShowPreview((p) => !p)}
-              className="text-[10px] px-2 py-0.5 rounded bg-[#141516] border border-[#23252A] text-[#8A8F98] hover:text-[#F7F8F8]"
-            >
-              {showPreview ? 'Hide' : 'Show'}
-            </button>
-            <button
-              type="button"
-              onClick={() => onToggleCamera(false)}
-              className="text-[10px] px-2 py-0.5 rounded bg-[#F85149]/15 border border-[#F85149]/35 text-[#FF7B72]"
-            >
-              Off
-            </button>
+            <div className="flex items-center gap-1.5">
+              <button
+                type="button"
+                onClick={() => setShowPreview((p) => !p)}
+                className="text-[10px] px-2 py-0.5 rounded bg-[#141516] border border-[#23252A] text-[#8A8F98] hover:text-[#F7F8F8]"
+              >
+                {showPreview ? 'Hide' : 'Show'}
+              </button>
+              <button
+                type="button"
+                onClick={() => onToggleCamera(false)}
+                className="text-[10px] px-2 py-0.5 rounded bg-[#F85149]/15 border border-[#F85149]/35 text-[#FF7B72]"
+              >
+                Off
+              </button>
+            </div>
           </div>
         </div>
+        {phoneSuspected && (
+          <div className="rounded-[8px] bg-[#D29922]/12 border border-[#D29922]/40 px-2 py-1.5 flex items-center justify-between gap-2 text-[11px]">
+            <span className="inline-flex items-center gap-1 text-[#F0B45C]">
+              <Smartphone className="w-3 h-3 shrink-0" />
+              Phone visible?
+            </span>
+            <button
+              type="button"
+              onClick={onAllowPhone}
+              className="px-2 py-0.5 rounded bg-[#141516] border border-[#23252A] text-[#F7F8F8] hover:border-[#27A644]/50 shrink-0"
+            >
+              Using for study
+            </button>
+          </div>
+        )}
       </div>
     );
   }
@@ -240,7 +293,7 @@ export function PresenceCameraPanel({
         <div className="flex flex-col sm:flex-row gap-3 items-start">
           <div
             className={`relative rounded-[10px] overflow-hidden bg-[#08090A] border border-[#23252A] w-52 h-36 shrink-0 ${
-              showPreview ? 'block' : 'hidden'
+              showPreview ? 'block' : 'sr-only'
             }`}
           >
             <video

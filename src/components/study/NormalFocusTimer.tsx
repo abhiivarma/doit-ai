@@ -270,7 +270,7 @@ export function NormalFocusTimer({ ownerId }: { ownerId?: string | null }) {
                 applyMinutes(parsed);
               }
             }}
-            className="w-16 rounded-[7px] bg-[#08090A] border border-white/[0.14] focus:border-[#3FB950] focus:outline-none px-2 py-1 text-xs font-mono tabular-nums text-[#F7F8F8] text-center"
+            className="w-16 rounded-[7px] bg-[#08090A] border border-white/[0.14] focus:border-[#3FB950] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#3FB950] px-2 py-1 text-xs font-mono tabular-nums text-[#F7F8F8] text-center"
           />
           <span className="text-[10px] font-mono text-[#8A8F98]">m</span>
 

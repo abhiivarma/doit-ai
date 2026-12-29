@@ -43,7 +43,7 @@ class ServerBudgetGuard {
   }
 
   public estimateUpperBoundInr(
-    op: 'chat' | 'stt' | 'tts' | 'transliterate' | 'doc_ai',
+    op: 'chat' | 'stt' | 'tts' | 'transliterate' | 'translate' | 'text_lid' | 'doc_ai',
     units: { inputChars?: number; maxOutputTokens?: number; audioSeconds?: number; pages?: number }
   ): number {
     switch (op) {
@@ -68,6 +68,13 @@ class ServerBudgetGuard {
       case 'transliterate': {
         return 0.001;
       }
+      case 'translate': {
+        const chars = Math.max(20, units.inputChars ?? 200);
+        return Number(((chars / 1000) * 0.5).toFixed(4));
+      }
+      case 'text_lid': {
+        return 0.0005;
+      }
       case 'doc_ai': {
         return Number(((units.pages ?? 1) * SARVAM_RATES_INR.docAiPerPageBasic).toFixed(4));
       }
@@ -86,15 +93,18 @@ class ServerBudgetGuard {
     const cfg = this.getConfig();
     if (!cfg.aiEnabled) return { allowed: false, reason: 'AI_DISABLED' };
     if (!cfg.hasKey) return { allowed: false, reason: 'NO_KEY' };
-    if (cfg.limitInr <= 0 || this.spentInr + this.reservedInr + upperBoundInr > cfg.limitInr) {
+    const existing = this.reservations.get(reservationId) ?? 0;
+    const netReserved = Math.max(0, this.reservedInr - existing);
+    if (cfg.limitInr <= 0 || this.spentInr + netReserved + upperBoundInr > cfg.limitInr) {
       return { allowed: false, reason: 'NO_CREDITS' };
     }
-    this.reservedInr += upperBoundInr;
+    this.reservedInr = netReserved + upperBoundInr;
     this.reservations.set(reservationId, upperBoundInr);
     return { allowed: true };
   }
 
   public reconcile(reservationId: string, actualInr: number): void {
+    if (!this.reservations.has(reservationId)) return;
     const reserved = this.reservations.get(reservationId) ?? 0;
     this.reservations.delete(reservationId);
     this.reservedInr = Math.max(0, this.reservedInr - reserved);
@@ -103,6 +113,7 @@ class ServerBudgetGuard {
   }
 
   public release(reservationId: string): void {
+    if (!this.reservations.has(reservationId)) return;
     const reserved = this.reservations.get(reservationId) ?? 0;
     this.reservations.delete(reservationId);
     this.reservedInr = Math.max(0, this.reservedInr - reserved);
@@ -115,4 +126,6 @@ class ServerBudgetGuard {
   }
 }
 
-export const budgetGuard = new ServerBudgetGuard();
+const globalForBudget = globalThis as unknown as { __doitAiBudgetGuard?: ServerBudgetGuard };
+export const budgetGuard =
+  globalForBudget.__doitAiBudgetGuard ?? (globalForBudget.__doitAiBudgetGuard = new ServerBudgetGuard());

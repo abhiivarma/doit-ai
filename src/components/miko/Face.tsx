@@ -37,7 +37,11 @@ export function MikoFace({ state, eyeColor, gazeX, gazeY, liveRef, reducedMotion
   const blinkTimerRef = useRef(0);
 
   const isHappy =
-    state === 'smiling' || state === 'greeting' || state === 'celebrating' || state === 'victory_dance';
+    state === 'smiling' ||
+    state === 'greeting' ||
+    state === 'celebrating' ||
+    state === 'victory_dance' ||
+    state === 'encouraging';
 
   useFrame((_, delta) => {
     const dt = Math.min(delta, 0.05);
@@ -132,7 +136,9 @@ export function MikoFace({ state, eyeColor, gazeX, gazeY, liveRef, reducedMotion
         state === 'listening' ||
         state === 'smiling' ||
         state === 'greeting' ||
-        state === 'celebrating';
+        state === 'celebrating' ||
+        state === 'victory_dance' ||
+        state === 'encouraging';
     }
   });
 
@@ -191,19 +197,17 @@ export function MikoFace({ state, eyeColor, gazeX, gazeY, liveRef, reducedMotion
           </mesh>
         </group>
 
-        {/* Subtle warm cheeks when happy / celebrating */}
-        {isHappy && (
-          <>
-            <mesh position={[-0.27, -0.09, -0.02]}>
-              <sphereGeometry args={[0.036, 12, 12]} />
-              <meshBasicMaterial color="#FF7B72" transparent opacity={0.45} />
-            </mesh>
-            <mesh position={[0.27, -0.09, -0.02]}>
-              <sphereGeometry args={[0.036, 12, 12]} />
-              <meshBasicMaterial color="#FF7B72" transparent opacity={0.45} />
-            </mesh>
-          </>
-        )}
+        {/* Subtle warm cheeks when happy / celebrating / encouraging (toggled via visible to avoid GPU remount) */}
+        <group visible={isHappy}>
+          <mesh position={[-0.27, -0.09, -0.02]}>
+            <sphereGeometry args={[0.036, 12, 12]} />
+            <meshBasicMaterial color="#FF7B72" transparent opacity={0.45} />
+          </mesh>
+          <mesh position={[0.27, -0.09, -0.02]}>
+            <sphereGeometry args={[0.036, 12, 12]} />
+            <meshBasicMaterial color="#FF7B72" transparent opacity={0.45} />
+          </mesh>
+        </group>
       </group>
 
       {/* Expressive animated 3-dot voice waveform / smile */}

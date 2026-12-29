@@ -1,6 +1,6 @@
 'use client';
 
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import {
   Settings as SettingsIcon,
   ShieldCheck,
@@ -13,41 +13,88 @@ import {
 import { AppShell } from '@/components/ui/AppShell';
 import { Button } from '@/components/ui/Button';
 import { useApp } from '@/components/providers/AppProvider';
+import { CHEMISTRY_COURSE_ID } from '@/fixtures/chemistry';
+import { setSavedActiveCourseId } from '@/lib/local/activeCourse';
 import {
   exportAllLocalData,
   resetAllLocalData,
   seedChemistryDemo,
 } from '@/lib/local/db';
 import { STUDY_LANGUAGE_OPTIONS } from '@/lib/i18n/languages';
+import { getMikoGreeting } from '@/features/miko/phrases';
+import { speechQueue } from '@/features/miko/speechQueue';
+import { clearSprintState } from '@/features/session/day1Sprint';
 import type { CoachingTone, StudyLanguage } from '@/lib/contracts/entities';
 
 export default function SettingsPage() {
-  const { profile, capabilities, updateProfile, updatePreferences, refreshProfile, pushToast } =
+  const { profile, loading, capabilities, updateProfile, updatePreferences, refreshProfile, pushToast } =
     useApp();
   const [confirmReset, setConfirmReset] = useState(false);
+  const [testedLangPreview, setTestedLangPreview] = useState<{ label: string; text: string; romanized?: string } | null>(null);
+
+  useEffect(() => {
+    return () => {
+      speechQueue.stopAll();
+    };
+  }, []);
 
   const handleExport = async () => {
-    const data = await exportAllLocalData();
-    const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = `doit-ai-export-${new Date().toISOString().slice(0, 10)}.json`;
-    a.click();
-    URL.revokeObjectURL(url);
-    pushToast({ title: 'Exported study records JSON', variant: 'success' });
+    try {
+      const data = await exportAllLocalData();
+      const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `doit-ai-export-${new Date().toISOString().slice(0, 10)}.json`;
+      a.click();
+      URL.revokeObjectURL(url);
+      pushToast({ title: 'Exported study records JSON', variant: 'success' });
+    } catch (err) {
+      pushToast({
+        title: 'Export failed',
+        description: err instanceof Error ? err.message : 'Could not export local records.',
+        variant: 'warning',
+      });
+    }
   };
 
   const handleResetLocal = async () => {
-    await resetAllLocalData();
-    await seedChemistryDemo();
-    await refreshProfile();
-    setConfirmReset(false);
-    pushToast({
-      title: 'Local guest workspace reset',
-      description: 'Fresh Chemistry sample restored with clean progress.',
-      variant: 'info',
-    });
+    try {
+      speechQueue.stopAll();
+      await resetAllLocalData();
+      clearSprintState();
+      if (typeof window !== 'undefined') {
+        try {
+          window.localStorage.removeItem('doit_always_on_voice');
+          const keysToRemove: string[] = [];
+          for (let i = 0; i < window.localStorage.length; i += 1) {
+            const k = window.localStorage.key(i);
+            if (k && (k.startsWith('doit-ai:room-') || k === 'doit-ai:active-course')) {
+              keysToRemove.push(k);
+            }
+          }
+          keysToRemove.forEach((k) => window.localStorage.removeItem(k));
+        } catch {
+          // ignore storage restriction
+        }
+      }
+      await seedChemistryDemo();
+      setSavedActiveCourseId(CHEMISTRY_COURSE_ID);
+      await refreshProfile();
+      setTestedLangPreview(null);
+      setConfirmReset(false);
+      pushToast({
+        title: 'Local guest workspace reset',
+        description: 'Fresh Chemistry sample restored with clean progress.',
+        variant: 'info',
+      });
+    } catch (err) {
+      pushToast({
+        title: 'Reset failed',
+        description: err instanceof Error ? err.message : 'Could not reset local workspace.',
+        variant: 'warning',
+      });
+    }
   };
 
   return (
@@ -77,7 +124,7 @@ export default function SettingsPage() {
                 value={profile?.displayName ?? ''}
                 onChange={(e) => updateProfile({ displayName: e.target.value })}
                 placeholder="Optional name (e.g. Abhi)"
-                className="mt-1.5 w-full rounded-[8px] bg-[#08090A] border border-[#23252A] px-3 py-2 text-sm text-[#F7F8F8]"
+                className="mt-1.5 w-full rounded-[8px] bg-[#08090A] border border-[#23252A] px-3 py-2 text-sm text-[#F7F8F8] placeholder:text-[#8594AA]"
               />
             </label>
 
@@ -104,6 +151,7 @@ export default function SettingsPage() {
                 onChange={(e) =>
                   updatePreferences({ coachingTone: e.target.value as CoachingTone })
                 }
+                style={{ colorScheme: 'dark' }}
                 className="mt-1.5 w-full rounded-[8px] bg-[#08090A] border border-[#23252A] px-3 py-2 text-sm text-[#F7F8F8]"
               >
                 <option value="gentle">Gentle &amp; Calm</option>
@@ -129,7 +177,7 @@ export default function SettingsPage() {
                 onChange={(e) => updatePreferences({ romanizedTeluguCaptions: e.target.checked })}
                 className="accent-[#27A644]"
               />
-              Show Romanized Telugu captions alongside Telugu script
+              Show Romanized phonetic captions alongside Indian regional scripts
             </label>
 
             <label className="flex items-center gap-2.5 cursor-pointer">
@@ -184,9 +232,10 @@ export default function SettingsPage() {
             <input
               type="checkbox"
               aria-label="Enable accelerated demo presence thresholds"
+              disabled={loading}
               checked={profile?.preferences.demoPresenceThresholds ?? false}
               onChange={(e) => updatePreferences({ demoPresenceThresholds: e.target.checked })}
-              className="accent-[#E3B341] w-4 h-4 cursor-pointer"
+              className="accent-[#E3B341] w-4 h-4 cursor-pointer disabled:opacity-50"
             />
           </div>
           <p className="text-xs text-[#8A8F98]">
@@ -194,19 +243,112 @@ export default function SettingsPage() {
           </p>
         </section>
 
-        {/* System Status & Cost Guard */}
-        <section className="rounded-[12px] bg-[#0F1011] border border-[#23252A] p-5 space-y-2 text-xs">
-          <h2 className="font-heading text-sm font-semibold text-[#F7F8F8] flex items-center gap-2">
-            <Cpu className="w-4 h-4 text-[#27A644]" />
-            Sarvam Integration &amp; ₹0 Budget Guard
-          </h2>
-          <p className="text-[#8A8F98]">
-            Active Mode:{' '}
-            <strong className="text-[#F7F8F8]">
-              {capabilities.liveSarvamReady ? 'Live Sarvam' : 'Practice Demo (Local Deterministic)'}
-            </strong>{' '}
-            • Configured Budget Cap: ₹{capabilities.remainingInr} remaining
-          </p>
+        {/* System Status & Cost Guard + 7 Sarvam APIs + 10 Indian Languages Matrix */}
+        <section className="rounded-[12px] bg-[#0F1011] border border-[#23252A] p-5 space-y-3 text-xs">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h2 className="font-heading text-sm font-semibold text-[#F7F8F8] flex items-center gap-2">
+              <Cpu className="w-4 h-4 text-[#27A644]" />
+              Sarvam AI Stack (7 Integrated APIs) &amp; ₹0 Budget Guard
+            </h2>
+            <span className="text-[#8A8F98]">
+              Active Mode:{' '}
+              <strong className="text-[#F7F8F8]">
+                {capabilities.liveSarvamReady ? 'Live Sarvam' : 'Practice Demo (Local Deterministic)'}
+              </strong>{' '}
+              • ₹{capabilities.remainingInr} remaining
+            </span>
+          </div>
+
+          <div className="flex flex-wrap gap-1.5">
+            {[
+              'Sarvam 105B Chat (/v2/chat/completions)',
+              'Saaras v4 STT (/speech-to-text)',
+              'Bulbul v3 TTS (/text-to-speech)',
+              'Document AI (/doc-ai/v1/job/parse)',
+              'Mayura v1 Translate (/translate)',
+              'Transliterate (/transliterate)',
+              'Language ID (/text-lid)',
+            ].map((prod) => (
+              <span
+                key={prod}
+                className="px-2.5 py-1 rounded-full bg-[#141516] border border-[#23252A] text-[11px] text-[#D0D6E0]"
+              >
+                {prod}
+              </span>
+            ))}
+          </div>
+
+          <div className="pt-2 border-t border-[#23252A] space-y-2">
+            <p className="font-medium text-[#D0D6E0]">
+              10 Indian Regional Languages + English &amp; Tenglish (Click any language to switch &amp; preview Sarvam voice):
+            </p>
+            <div className="flex flex-wrap gap-1.5">
+              {STUDY_LANGUAGE_OPTIONS.map((langOpt) => {
+                const active = profile?.language === langOpt.id;
+                return (
+                  <button
+                    key={langOpt.id}
+                    type="button"
+                    onClick={() => {
+                      speechQueue.unlockAudio();
+                      void updateProfile({ language: langOpt.id });
+                      const greeting = getMikoGreeting({
+                        displayName: profile?.displayName,
+                        language: langOpt.id,
+                        coachingTone: profile?.preferences.coachingTone ?? 'gentle',
+                      });
+                      setTestedLangPreview({
+                        label: `${langOpt.label} (${langOpt.nativeLabel})`,
+                        text: greeting.text,
+                        romanized: greeting.romanizedCaption,
+                      });
+                      if (profile?.preferences.muted || profile?.preferences.textOnlyMode) {
+                        pushToast({
+                          title: `Switched to ${langOpt.label}`,
+                          description: profile.preferences.muted
+                            ? 'Speech audio is currently muted above — caption preview updated.'
+                            : 'Text-only mode is active — caption preview updated.',
+                          variant: 'info',
+                        });
+                        return;
+                      }
+                      speechQueue.configure({
+                        muted: profile?.preferences.muted ?? false,
+                        volume: profile?.preferences.volume ?? 0.85,
+                        textOnly: profile?.preferences.textOnlyMode ?? false,
+                        voiceIdEn: profile?.preferences.voiceIdEn ?? 'priya',
+                        voiceIdTe: profile?.preferences.voiceIdTe ?? 'kavya',
+                      });
+                      speechQueue.speak({
+                        id: `lang-test-${langOpt.id}-${Date.now()}`,
+                        priority: 2,
+                        speaker: langOpt.defaultSpeaker,
+                        text: greeting.text,
+                        romanizedCaption: greeting.romanizedCaption,
+                        language: langOpt.id,
+                      });
+                    }}
+                    className={`px-2.5 py-1 rounded-[7px] border text-[11px] font-medium transition cursor-pointer ${
+                      active
+                        ? 'bg-[#5E6AD2]/25 border-[#5E6AD2] text-[#F7F8F8]'
+                        : 'bg-[#141516] border-[#23252A] text-[#D0D6E0] hover:border-[#34343A]'
+                    }`}
+                  >
+                    {langOpt.label} · {langOpt.nativeLabel}
+                  </button>
+                );
+              })}
+            </div>
+            {testedLangPreview && (
+              <div className="rounded-[8px] bg-[#08090A] border border-[#23252A] p-3 space-y-1">
+                <p className="text-[11px] font-semibold text-[#9AA5F6]">{testedLangPreview.label}</p>
+                <p className="text-sm text-[#F7F8F8]">{testedLangPreview.text}</p>
+                {testedLangPreview.romanized && (
+                  <p className="text-xs text-[#8A8F98] italic">Romanized: {testedLangPreview.romanized}</p>
+                )}
+              </div>
+            )}
+          </div>
         </section>
 
         {/* Privacy, Export & Reset */}

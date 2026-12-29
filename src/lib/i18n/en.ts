@@ -21,7 +21,7 @@ export const EN_STRINGS = {
   recalibrate: 'Recalibrate',
   resetPosition: 'Reset position',
   selfReportedBadge: 'Self-reported',
-  mikoAwayDefault: 'Ekkadiki vellav? Come on, let us finish this!',
+  mikoAwayDefault: 'Where did you step away? Come on, let us finish this!',
   mikoStartDefault: "Let's finish just this question.",
   mikoPhoneDefault: 'Using that for the lesson?',
   mikoWelcomeBack: 'Welcome back. Ready?',

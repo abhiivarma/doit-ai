@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useCallback, useEffect, useReducer, useRef, useState } from 'react';
+import React, { Component, useCallback, useEffect, useReducer, useRef, useState } from 'react';
 import { useParams, useRouter } from 'next/navigation';
 import {
   Sparkles,
@@ -13,9 +13,12 @@ import {
   AlertTriangle,
   SlidersHorizontal,
   ShieldAlert,
+  Smartphone,
+  RotateCcw,
 } from 'lucide-react';
 import { AppShell } from '@/components/ui/AppShell';
 import { Button } from '@/components/ui/Button';
+import { Dialog } from '@/components/ui/Dialog';
 import { EnvironmentCanvas, ENVIRONMENT_METADATA } from '@/components/study/EnvironmentCanvas';
 import { StudyTimerDisplay } from '@/components/study/Timer';
 import { FocusStatusBar } from '@/components/study/FocusStatus';
@@ -29,6 +32,7 @@ import { MikoDock } from '@/components/miko/MikoDock';
 import { useApp } from '@/components/providers/AppProvider';
 import { resolveActiveCourse } from '@/lib/local/activeCourse';
 import { db, GUEST_OWNER_ID, seedChemistryDemo } from '@/lib/local/db';
+import { CHEMISTRY_CHUNKS, CHEMISTRY_TASKS } from '@/fixtures/chemistry';
 import {
   INITIAL_SESSION_MACHINE_STATE,
   sessionReducer,
@@ -48,7 +52,8 @@ import {
   getMikoStrictExitPrompt,
   getMikoWakeAckPrompt,
 } from '@/features/miko/phrases';
-import { detectRequestedLanguageSwitch } from '@/lib/i18n/languages';
+import { detectRequestedLanguageSwitch, STUDY_LANGUAGE_OPTIONS } from '@/lib/i18n/languages';
+import { toBasicRomanizedTelugu } from '@/lib/i18n/teLatin';
 import { detectConversationalCheck } from '@/features/miko/wakeWord';
 import { speechQueue } from '@/features/miko/speechQueue';
 import { sfx } from '@/features/miko/sfx';
@@ -59,12 +64,230 @@ import type {
   MaterialChunk,
   SessionMode,
   StudyEnvironmentId,
+  StudyLanguage,
+  StudySessionRecord,
   StudyTask,
   VisionObservationState,
   WhiteboardOp,
 } from '@/lib/contracts/entities';
 
 const currentEpochMs = () => Date.now();
+const CROSS_TAB_LOCK_KEY = 'doit_ai_active_session_lock_v1';
+
+class StudyWorkspaceErrorBoundary extends Component<
+  { children: React.ReactNode; onReset?: () => void },
+  { hasError: boolean }
+> {
+  state = { hasError: false };
+
+  static getDerivedStateFromError(): { hasError: boolean } {
+    return { hasError: true };
+  }
+
+  render() {
+    if (this.state.hasError) {
+      return (
+        <div className="rounded-[12px] bg-[#0F1011] border border-[#23252A] p-5 text-sm space-y-3">
+          <div className="flex items-center gap-2 text-[#F0B45C] font-semibold">
+            <AlertTriangle className="w-4 h-4 shrink-0" />
+            <span>Panel recovered safely</span>
+          </div>
+          <p className="text-xs text-[#8A8F98]">
+            Your study timer and notes remain safely saved. Click below to restore this panel.
+          </p>
+          <Button
+            size="sm"
+            variant="secondary"
+            onClick={() => {
+              this.setState({ hasError: false });
+              this.props.onReset?.();
+            }}
+          >
+            <RotateCcw className="w-3.5 h-3.5" />
+            Restore Panel
+          </Button>
+        </div>
+      );
+    }
+    return this.props.children;
+  }
+}
+
+function buildLocalTeachFallback(params: {
+  task: StudyTask;
+  chunks: MaterialChunk[];
+  targetLang: StudyLanguage;
+  questionText: string;
+}): {
+  explanation: string;
+  workedExample: string;
+  checkQuestion: string;
+  citations: Array<{ sourceId: string; page: number; excerpt: string }>;
+  romanizedCaption?: string;
+  whiteboardOps: WhiteboardOp[];
+} {
+  const { task, chunks, targetLang, questionText } = params;
+  const primary = chunks[0];
+  const hay = `${task.title} ${task.chapterTitle} ${task.objective} ${primary?.title ?? ''} ${primary?.excerpt ?? ''} ${questionText}`.toLowerCase();
+  const isChemKinetics =
+    Boolean(primary?.sourceCode.startsWith('CK')) ||
+    hay.includes('kinetics') ||
+    hay.includes('first-order') ||
+    hay.includes('half-life');
+  const isLigand =
+    Boolean(primary?.sourceCode.startsWith('CC')) ||
+    hay.includes('ligand') ||
+    hay.includes('coordination');
+  const isPython =
+    Boolean(primary?.sourceCode.startsWith('PY')) ||
+    hay.includes('python') ||
+    hay.includes('default argument');
+
+  const citations = chunks.slice(0, 2).map((c) => ({
+    sourceId: c.sourceCode,
+    page: c.page,
+    excerpt: c.excerpt,
+  }));
+  const citeSuffix = primary ? ` [${primary.sourceCode} p.${primary.page}]` : '';
+
+  if (isChemKinetics) {
+    const explanation =
+      targetLang === 'te-IN'
+        ? `మొదటి క్రమ క్షయం (First-order decay) లో రేటు గాఢతకు అనులోమానుపాతంలో ఉంటుంది: −d[A]/dt = k[A]. అందువల్ల అర్ధాయువు t½ = ln(2)/k ప్రారంభ గాఢత [A]₀ పై ఆధారపడదు${citeSuffix}.`
+        : targetLang === 'mixed-te-en'
+          ? `First-order decay lo rate [A] ki directly proportional: −d[A]/dt = k[A]. Integrate cheste ln([A]₀/[A]ₜ) = kt vastundi, and half-life t½ = ln(2)/k kabatti [A]₀ meeda depend avvadu${citeSuffix}.`
+          : `For first-order decay, rate is directly proportional to [A]: −d[A]/dt = k[A]. Integrating gives ln([A]₀/[A]ₜ) = kt, so at [A]ₜ = [A]₀/2 the [A]₀ cancels out, leaving t½ = ln(2)/k${citeSuffix}.`;
+    const workedExample =
+      targetLang === 'te-IN'
+        ? 'ఉదాహరణ: k = 0.0693 s⁻¹ అయితే, t½ = 0.693 / 0.0693 = 10 s — [A]₀ ను 1 M నుండి 2 M కు పెంచినా t½ 10 s గానే ఉంటుంది.'
+        : 'If k = 0.0693 s⁻¹, then t½ = 0.693 / 0.0693 = 10 s — even if you double [A]₀ from 1 M to 2 M, t½ stays 10 s.';
+    const checkQuestion =
+      targetLang === 'te-IN'
+        ? '[A]₀ రెట్టింపు చేసినా మొదటి క్రమ అర్ధాయువు ఎందుకు మారదో ఏ సమీకరణం చూపిస్తుంది?'
+        : 'Which equation shows why doubling [A]₀ leaves first-order half-life unchanged?';
+
+    return {
+      explanation,
+      workedExample,
+      checkQuestion,
+      citations,
+      romanizedCaption:
+        targetLang === 'te-IN' || targetLang === 'mixed-te-en'
+          ? toBasicRomanizedTelugu(explanation)
+          : undefined,
+      whiteboardOps: [
+        {
+          id: 'wb-ck-1',
+          type: 'text',
+          x: 36,
+          y: 36,
+          content:
+            targetLang === 'te-IN'
+              ? '1. మొదటి క్రమ రేటు నియమం (Differential Rate Law)'
+              : '1. Differential Rate Law',
+          color: '#0F172A',
+          stepIndex: 0,
+        },
+        {
+          id: 'wb-ck-2',
+          type: 'formula',
+          x: 36,
+          y: 74,
+          content: '-\\frac{d[A]}{dt} = k[A]',
+          color: '#27A644',
+          stepIndex: 0,
+        },
+        {
+          id: 'wb-ck-3',
+          type: 'formula',
+          x: 36,
+          y: 145,
+          content: '\\ln\\left(\\frac{[A]_0}{[A]_t}\\right) = kt',
+          color: '#0F172A',
+          stepIndex: 1,
+        },
+        {
+          id: 'wb-ck-4',
+          type: 'highlight',
+          x: 36,
+          y: 220,
+          content:
+            targetLang === 'te-IN'
+              ? '[A]ₜ = [A]₀ / 2 వద్ద ⇒ t½ = ln(2) / k (ప్రారంభ గాఢత [A]₀ పై ఆధారపడదు)'
+              : 'Set [A]ₜ = [A]₀ / 2 ⇒ t½ = ln(2) / k (independent of [A]₀)',
+          color: '#FBBF24',
+          stepIndex: 2,
+        },
+      ],
+    };
+  }
+
+  if (isLigand) {
+    const explanation =
+      targetLang === 'te-IN'
+        ? `లిగాండ్ (Ligand) తన ఎలక్ట్రాన్ జతను కేంద్ర లోహ అయాన్‌కు దానం చేసి కోఆర్డినేట్ బంధాన్ని ఏర్పరుస్తుంది. దాత అణువుల సంఖ్య ఆధారంగా మోనోడెంటేట్ (NH₃, Cl⁻), బైడెంటేట్ (en), పాలీడెంటేట్ (EDTA⁴⁻) గా వర్గీకరిస్తారు${citeSuffix}.`
+        : `A ligand donates one or more electron pairs to a central metal atom or ion via coordinate covalent bonds: monodentate (NH₃, Cl⁻), bidentate (en, C₂O₄²⁻), and polydentate (EDTA⁴⁻)${citeSuffix}.`;
+    return {
+      explanation,
+      workedExample: 'In [Co(NH₃)₆]³⁺, each NH₃ donates 1 lone pair from N (monodentate), giving coordination number 6.',
+      checkQuestion: 'Why is ethylenediamine (en) classified as a bidentate ligand rather than monodentate?',
+      citations,
+      romanizedCaption: targetLang === 'te-IN' ? toBasicRomanizedTelugu(explanation) : undefined,
+      whiteboardOps: [
+        { id: 'wb-lg-1', type: 'shape', x: 40, y: 40, content: 'Ligand (Electron-Pair Donor) ──▶ Central Metal Ion', stepIndex: 0 },
+        { id: 'wb-lg-2', type: 'text', x: 40, y: 110, content: 'Monodentate (1 donor): NH₃, Cl⁻, H₂O', stepIndex: 1 },
+        { id: 'wb-lg-3', type: 'highlight', x: 40, y: 165, content: 'Bidentate (2 donors): ethylenediamine (en), oxalate', stepIndex: 2 },
+      ],
+    };
+  }
+
+  if (isPython) {
+    const explanation =
+      targetLang === 'te-IN'
+        ? `Python లో default arguments ఫంక్షన్ define అయినప్పుడే (def వద్ద) ఒకేసారి evaluate అవుతాయి, ప్రతి call కి కాదు. అందువల్ల mutable list [] అన్ని calls మధ్య share అవుతుంది${citeSuffix}.`
+        : `Python evaluates default arguments once at function definition time (def), NOT per call. A mutable default list [] stays shared across calls${citeSuffix}.`;
+    return {
+      explanation,
+      workedExample: 'Use `def add(val, items=None): items = [] if items is None else items` to avoid shared state.',
+      checkQuestion: 'What changes if we replace `items=[]` with `items=None` and initialize inside the function?',
+      citations,
+      romanizedCaption: targetLang === 'te-IN' ? toBasicRomanizedTelugu(explanation) : undefined,
+      whiteboardOps: [
+        { id: 'wb-py-1', type: 'text', x: 40, y: 40, content: 'def append_item(val, items=[]):  # evaluated ONCE at def', stepIndex: 0 },
+        { id: 'wb-py-2', type: 'highlight', x: 40, y: 100, content: 'Call 1 ("a") -> ["a"]   |   Call 2 ("b") -> ["a", "b"]', stepIndex: 1 },
+      ],
+    };
+  }
+
+  const cleanSnippet = (primary?.excerpt || task.objective || task.title)
+    .replace(/\[Page\s+\d+\]/gi, '')
+    .trim()
+    .slice(0, 180);
+  const explanation =
+    targetLang === 'te-IN'
+      ? `${task.title}: ${cleanSnippet}. ఈ ప్రధాన నియమాన్ని దశలవారీగా ఉదాహరణతో అర్థం చేసుకుని, చివరగా ఒక చిన్న ప్రశ్నతో సరిచూద్దాం${citeSuffix}.`
+      : `In ${task.title}, focus on the core rule: ${cleanSnippet}. Walk through one example step by step, then verify with a short recall check${citeSuffix}.`;
+
+  return {
+    explanation,
+    workedExample: `Apply the core rule of ${task.chapterTitle || task.title} to one concrete step-by-step example.`,
+    checkQuestion: `In your own words, what is the main principle of ${task.title}?`,
+    citations,
+    romanizedCaption: targetLang === 'te-IN' ? toBasicRomanizedTelugu(explanation) : undefined,
+    whiteboardOps: [
+      { id: 'wb-gen-1', type: 'text', x: 36, y: 36, content: task.title.slice(0, 140), stepIndex: 0 },
+      { id: 'wb-gen-2', type: 'highlight', x: 36, y: 96, content: cleanSnippet || task.title, stepIndex: 1 },
+      {
+        id: 'wb-gen-3',
+        type: 'shape',
+        x: 36,
+        y: 162,
+        content: `Check: Summarize ${task.chapterTitle || task.title} in your own words`,
+        stepIndex: 2,
+      },
+    ],
+  };
+}
 
 export default function StudyRoomPage() {
   const params = useParams<{ id: string }>();
@@ -77,7 +300,7 @@ export default function StudyRoomPage() {
   const [sessionState, dispatch] = useReducer(sessionReducer, INITIAL_SESSION_MACHINE_STATE);
 
   const [activeTab, setActiveTab] = useState<'source' | 'notes' | 'whiteboard' | 'camera'>('source');
-  const [selectedMode, setSelectedMode] = useState<SessionMode>('planned');
+  const selectedMode: SessionMode = sessionState.mode;
   const [customMinutes, setCustomMinutes] = useState(15);
   const [cameraEnabled, setCameraEnabled] = useState(false);
   const [gaze, setGaze] = useState<{ x: number; y: number }>({ x: 0, y: 0 });
@@ -87,7 +310,13 @@ export default function StudyRoomPage() {
   const [tabLockConflict, setTabLockConflict] = useState(false);
   const [alwaysOnVoice, setAlwaysOnVoice] = useState(true);
   const [mikoSpeaking, setMikoSpeaking] = useState(false);
+  const [askDialogOpen, setAskDialogOpen] = useState(false);
   const [doubtQuery, setDoubtQuery] = useState('');
+  const [activeSourceCite, setActiveSourceCite] = useState<{
+    code: string;
+    page?: number;
+    key: number;
+  } | null>(null);
   const [tutorAnswer, setTutorAnswer] = useState<{
     explanation: string;
     workedExample: string;
@@ -96,17 +325,44 @@ export default function StudyRoomPage() {
   } | null>(null);
   const [whiteboardOps, setWhiteboardOps] = useState<WhiteboardOp[]>([]);
   const [askingTutor, setAskingTutor] = useState(false);
-  const [autoResumeTick, setAutoResumeTick] = useState<number>(3);
-  const autoResumeCountdown = sessionState.cancelableAutoResumeReady ? autoResumeTick : null;
+  const [autoResumeTickState, setAutoResumeTickState] = useState<{ revision: number; tick: number } | null>(null);
+  const autoResumeCountdown = sessionState.cancelableAutoResumeReady
+    ? autoResumeTickState && autoResumeTickState.revision === sessionState.revision
+      ? autoResumeTickState.tick
+      : 3
+    : null;
 
+  const mountedRef = useRef<boolean>(true);
   const tabIdRef = useRef<string>(createTabId());
+  const tabLockHolderRef = useRef<string | null>(null);
+  const tabLockConflictRef = useRef<boolean>(false);
+  const sessionStateRef = useRef(sessionState);
   const sessionIdRef = useRef<string>(createId('sess'));
+  const askAbortRef = useRef<AbortController | null>(null);
+  const askRequestSeqRef = useRef<number>(0);
   const lastAwayAlertAtRef = useRef<number>(0);
   const awayShoutActiveRef = useRef<boolean>(false);
   const cameraUserOffRef = useRef<boolean>(false);
   const enteredFullscreenRef = useRef<boolean>(false);
   const fullscreenExitAlertRef = useRef<boolean>(false);
   const lastWelcomeBackAtRef = useRef<number>(0);
+
+  const speakSafely = useCallback((item: Parameters<typeof speechQueue.speak>[0]) => {
+    void speechQueue.speak(item).catch(() => undefined);
+  }, []);
+
+  const clearFullscreenAlert = useCallback(() => {
+    fullscreenExitAlertRef.current = false;
+    setFullscreenExitAlert(false);
+  }, []);
+
+  useEffect(() => {
+    sessionStateRef.current = sessionState;
+  }, [sessionState]);
+
+  useEffect(() => {
+    tabLockConflictRef.current = tabLockConflict;
+  }, [tabLockConflict]);
 
   const demoThresholds = profile?.preferences.demoPresenceThresholds ?? false;
   const thresholdCueSec = demoThresholds ? 2 : 3;
@@ -115,47 +371,77 @@ export default function StudyRoomPage() {
 
   // Load task, source chunks, and initialize session reducer
   useEffect(() => {
+    mountedRef.current = true;
     let mounted = true;
     async function load() {
-      await seedChemistryDemo();
-      const [allCourses, allTasks, allChunks] = await Promise.all([
-        db.courses.toArray(),
-        db.tasks.orderBy('orderIndex').toArray(),
-        db.chunks.toArray(),
-      ]);
-      let foundTask = taskIdParam !== 'next' ? allTasks.find((t) => t.id === taskIdParam) : undefined;
-      if (!foundTask) {
-        const preferredCourse = resolveActiveCourse(allCourses);
-        const courseTasks = preferredCourse
-          ? allTasks.filter((t) => t.courseId === preferredCourse.id)
-          : allTasks;
-        foundTask =
-          courseTasks.find((t) => t.status !== 'completed') ??
-          courseTasks[0] ??
-          allTasks.find((t) => t.status !== 'completed') ??
-          allTasks[0];
-      }
-      if (!foundTask || !mounted) return;
-      setTask(foundTask);
+      let foundTask: StudyTask | undefined;
+      let grounded: MaterialChunk[] = [];
+      let existingSess: StudySessionRecord | undefined;
 
-      const grounded = retrieveGroundedChunks(allChunks, foundTask);
+      try {
+        await seedChemistryDemo();
+        const [allCourses, allTasks, allChunks] = await Promise.all([
+          db.courses.toArray(),
+          db.tasks.orderBy('orderIndex').toArray(),
+          db.chunks.toArray(),
+        ]);
+        foundTask = taskIdParam !== 'next' ? allTasks.find((t) => t.id === taskIdParam) : undefined;
+        if (!foundTask) {
+          const preferredCourse = resolveActiveCourse(allCourses);
+          const courseTasks = preferredCourse
+            ? allTasks.filter((t) => t.courseId === preferredCourse.id)
+            : allTasks;
+          foundTask =
+            courseTasks.find((t) => t.status !== 'completed') ??
+            courseTasks[0] ??
+            allTasks.find((t) => t.status !== 'completed') ??
+            allTasks[0];
+        }
+        if (foundTask) {
+          grounded = retrieveGroundedChunks(allChunks, foundTask);
+          existingSess = await db.sessions
+            .where('taskId')
+            .equals(foundTask.id)
+            .filter((s) => s.state !== 'ended')
+            .first();
+        }
+      } catch {
+        // Fallback safely if IndexedDB is unavailable in restricted frames
+      }
+
+      if (!foundTask) {
+        const nowIso = new Date().toISOString();
+        const fallbackTpl = CHEMISTRY_TASKS[1] ?? CHEMISTRY_TASKS[0];
+        foundTask = {
+          ...fallbackTpl,
+          ownerId: GUEST_OWNER_ID,
+          createdAt: nowIso,
+          updatedAt: nowIso,
+        };
+        grounded = CHEMISTRY_CHUNKS.map((c) => ({
+          ...c,
+          ownerId: GUEST_OWNER_ID,
+          createdAt: nowIso,
+        }));
+      }
+
+      if (!mounted) return;
+      setTask(foundTask);
       setChunks(grounded);
 
       const plannedMin = foundTask.plannedMinutes || 15;
-      setCustomMinutes(plannedMin);
-
-      // Check for crash/reload recovery on an existing unfinished session for this task
-      const existingSess = await db.sessions
-        .where('taskId')
-        .equals(foundTask.id)
-        .filter((s) => s.state !== 'ended')
-        .first();
+      const recoveredCustomMinutes =
+        existingSess?.mode === 'countdown' && existingSess.plannedSeconds >= 60
+          ? Math.round(existingSess.plannedSeconds / 60)
+          : plannedMin;
+      setCustomMinutes(recoveredCustomMinutes);
 
       const nowMs = Date.now();
       const sid = existingSess?.id ?? sessionIdRef.current;
       sessionIdRef.current = sid;
 
       const lock = acquireCrossTabLock(sid, tabIdRef.current, nowMs);
+      tabLockHolderRef.current = lock.holderTabId;
       if (!lock.acquired) {
         setTabLockConflict(true);
       }
@@ -189,13 +475,46 @@ export default function StudyRoomPage() {
         language: profile?.language ?? 'en-IN',
         coachingTone: profile?.preferences.coachingTone ?? 'gentle',
       });
-      setMikoCaption(greeting.text);
+      setMikoCaption(
+        greeting.romanizedCaption ? `${greeting.text} (${greeting.romanizedCaption})` : greeting.text
+      );
     }
-    load();
+    void load();
 
     const currentTabId = tabIdRef.current;
+    const onPageHide = () => {
+      releaseCrossTabLock(currentTabId);
+    };
+    const onStorage = (ev: StorageEvent) => {
+      if (ev.key !== CROSS_TAB_LOCK_KEY || !ev.newValue) return;
+      try {
+        const payload = JSON.parse(ev.newValue) as { tabId?: string; expiresAtMs?: number };
+        if (
+          payload.tabId &&
+          payload.tabId !== currentTabId &&
+          typeof payload.expiresAtMs === 'number' &&
+          payload.expiresAtMs > Date.now()
+        ) {
+          tabLockHolderRef.current = payload.tabId;
+          setTabLockConflict(true);
+          dispatch({
+            type: 'MANUAL_PAUSE',
+            payload: { nowMs: Date.now(), reason: 'Session opened in another browser tab.' },
+          });
+        }
+      } catch {
+        // ignore malformed lock
+      }
+    };
+    window.addEventListener('pagehide', onPageHide);
+    window.addEventListener('storage', onStorage);
+
     return () => {
       mounted = false;
+      mountedRef.current = false;
+      askAbortRef.current?.abort();
+      window.removeEventListener('pagehide', onPageHide);
+      window.removeEventListener('storage', onStorage);
       releaseCrossTabLock(currentTabId);
       speechQueue.stopAll();
     };
@@ -210,8 +529,12 @@ export default function StudyRoomPage() {
       textOnly: profile?.preferences.textOnlyMode ?? false,
       voiceIdEn: profile?.preferences.voiceIdEn ?? 'priya',
       voiceIdTe: profile?.preferences.voiceIdTe ?? 'kavya',
-      onCaption: (cap) => setMikoCaption(cap),
-      onSpeakingState: (spk) => setMikoSpeaking(spk),
+      onCaption: (cap) => {
+        if (mountedRef.current) setMikoCaption(cap);
+      },
+      onSpeakingState: (spk) => {
+        if (mountedRef.current) setMikoSpeaking(spk);
+      },
     });
   }, [
     profile?.preferences.muted,
@@ -226,14 +549,18 @@ export default function StudyRoomPage() {
     const id = setInterval(() => {
       const nowMs = Date.now();
       dispatch({ type: 'TICK', payload: { nowMs } });
-      renewCrossTabLock(sessionState.sessionId, tabIdRef.current, nowMs);
+      if (sessionState.sessionId && !tabLockConflictRef.current) {
+        renewCrossTabLock(sessionState.sessionId, tabIdRef.current, nowMs);
+      }
     }, 1000);
     return () => clearInterval(id);
   }, [sessionState.sessionId]);
 
+  const activePersistBucket = Math.floor(sessionState.activeSeconds / 5);
+
   // Persist session snapshots on key transitions and every 5 seconds active
   useEffect(() => {
-    if (!sessionState.sessionId || !sessionState.taskId) return;
+    if (!sessionState.sessionId || !sessionState.taskId || tabLockConflict) return;
     db.sessions
       .put({
         id: sessionState.sessionId,
@@ -259,6 +586,8 @@ export default function StudyRoomPage() {
     sessionState.taskId,
     sessionState.state,
     sessionState.revision,
+    activePersistBucket,
+    tabLockConflict,
     sessionState.activeSeconds,
     sessionState.mode,
     sessionState.plannedSeconds,
@@ -285,7 +614,7 @@ export default function StudyRoomPage() {
     if (checkpoint) {
       dispatch({ type: 'MARK_CHECKPOINT_ANNOUNCED', payload: { minuteMark: checkpoint.minuteMark } });
       pushToast({ title: 'Study Checkpoint', description: checkpoint.message, variant: 'info' });
-      speechQueue.speak({
+      speakSafely({
         id: `chk-${checkpoint.minuteMark}`,
         priority: 4,
         text: checkpoint.message,
@@ -300,13 +629,13 @@ export default function StudyRoomPage() {
     profile?.displayName,
     profile?.language,
     pushToast,
+    speakSafely,
   ]);
 
   const handleFullscreenRestored = useCallback(() => {
     enteredFullscreenRef.current = true;
     const wasAlerting = fullscreenExitAlertRef.current;
-    fullscreenExitAlertRef.current = false;
-    setFullscreenExitAlert(false);
+    clearFullscreenAlert();
 
     if (wasAlerting) {
       const now = Date.now();
@@ -321,7 +650,7 @@ export default function StudyRoomPage() {
           language: profile?.language ?? 'en-IN',
           coachingTone: profile?.preferences.coachingTone ?? 'gentle',
         });
-        speechQueue.speak({
+        speakSafely({
           id: `fs-return-${now}`,
           priority: 1,
           text: returnLine.text,
@@ -330,20 +659,20 @@ export default function StudyRoomPage() {
         });
       }
     }
-  }, [profile?.displayName, profile?.language, profile?.preferences]);
+  }, [clearFullscreenAlert, profile?.displayName, profile?.language, profile?.preferences, speakSafely]);
 
   // Strict mode fullscreen + visibilitychange deduplication + repeating red shout loop
   useEffect(() => {
     const triggerStrictVoiceShout = () => {
       fullscreenExitAlertRef.current = true;
       setFullscreenExitAlert(true);
-      speechQueue.playTone('alert');
       const alertLine = getMikoStrictExitPrompt({
         displayName: profile?.displayName,
         language: profile?.language ?? 'en-IN',
         coachingTone: profile?.preferences.coachingTone ?? 'energetic',
       });
-      speechQueue.speak({
+      // speechQueue.speak with priority 3 automatically plays the alert siren once when unmuted
+      speakSafely({
         id: `strict-${Date.now()}`,
         priority: 3,
         text: alertLine.text,
@@ -364,9 +693,10 @@ export default function StudyRoomPage() {
         handleFullscreenRestored();
         return;
       }
+      const curState = sessionStateRef.current.state;
       if (
         enteredFullscreenRef.current &&
-        (sessionState.state === 'focusing' || sessionState.state === 'checking')
+        (curState === 'focusing' || curState === 'checking')
       ) {
         enteredFullscreenRef.current = false;
         dispatch({
@@ -378,10 +708,11 @@ export default function StudyRoomPage() {
     };
 
     const onVisibilityChange = () => {
+      const curState = sessionStateRef.current.state;
       if (
         document.visibilityState === 'hidden' &&
         (profile?.preferences.strictFullscreen || enteredFullscreenRef.current) &&
-        (sessionState.state === 'focusing' || sessionState.state === 'checking')
+        (curState === 'focusing' || curState === 'checking')
       ) {
         dispatch({
           type: 'STRICT_INTERRUPTION',
@@ -402,10 +733,9 @@ export default function StudyRoomPage() {
     profile?.displayName,
     profile?.language,
     profile?.preferences.coachingTone,
-    profile?.preferences.mikoName,
     profile?.preferences.strictFullscreen,
     pushToast,
-    sessionState.state,
+    speakSafely,
   ]);
 
   // Continuous 7s "Come on, come on!" voice + siren repeat while red fullscreen-exit alert is active
@@ -414,13 +744,12 @@ export default function StudyRoomPage() {
       return;
     }
     const id = setInterval(() => {
-      sfx.play('shout');
       const alertLine = getMikoStrictExitPrompt({
         displayName: profile?.displayName,
         language: profile?.language ?? 'en-IN',
         coachingTone: profile?.preferences.coachingTone ?? 'energetic',
       });
-      speechQueue.speak({
+      speakSafely({
         id: `strict-rep-${Date.now()}`,
         priority: 3,
         text: alertLine.text,
@@ -436,6 +765,7 @@ export default function StudyRoomPage() {
     profile?.preferences.coachingTone,
     sessionState.pauseReason,
     sessionState.state,
+    speakSafely,
   ]);
 
   // 3-second cancelable auto-resume countdown when presence returns after absence
@@ -443,18 +773,20 @@ export default function StudyRoomPage() {
     if (!sessionState.cancelableAutoResumeReady) {
       return;
     }
+    const activeRevision = sessionState.revision;
     let remaining = 3;
     const id = setInterval(() => {
       remaining -= 1;
       if (remaining <= 0) {
         clearInterval(id);
+        setAutoResumeTickState(null);
         dispatch({ type: 'RESUME_FOCUS', payload: { nowMs: Date.now() } });
       } else {
-        setAutoResumeTick(remaining);
+        setAutoResumeTickState({ revision: activeRevision, tick: remaining });
       }
     }, 1000);
     return () => clearInterval(id);
-  }, [sessionState.cancelableAutoResumeReady]);
+  }, [sessionState.cancelableAutoResumeReady, sessionState.revision]);
 
   const handleVisionSignal = useCallback(
     (sig: {
@@ -475,25 +807,30 @@ export default function StudyRoomPage() {
         },
       });
 
+      const cur = sessionStateRef.current;
+      const inPresenceMonitoredPhase =
+        cur.state === 'focusing' ||
+        cur.state === 'checking' ||
+        (cur.state === 'paused' && cur.pauseReason === 'absence');
+
       if (
         sig.observation === 'away' &&
         sig.absenceDurationSec >= thresholdVoiceSec &&
-        sessionState.state !== 'break' &&
-        sessionState.state !== 'ended' &&
-        sessionState.pauseReason !== 'manual'
+        inPresenceMonitoredPhase &&
+        !fullscreenExitAlertRef.current
       ) {
         const now = Date.now();
+        if (now < cur.alertCooldownUntilMs) return;
         // Shout at 3s absence and continuously repeat every 8s while nobody is in front of camera
         if (now - lastAwayAlertAtRef.current >= 8_000) {
           lastAwayAlertAtRef.current = now;
           awayShoutActiveRef.current = true;
-          sfx.play('shout');
           const prompt = getMikoAwayPrompt({
             displayName: profile?.displayName,
             language: profile?.language ?? 'en-IN',
             coachingTone: profile?.preferences.coachingTone ?? 'energetic',
           });
-          speechQueue.speak({
+          speakSafely({
             id: `away-${now}`,
             priority: 3,
             text: prompt.text,
@@ -525,7 +862,7 @@ export default function StudyRoomPage() {
             coachingTone: profile?.preferences.coachingTone ?? 'gentle',
             context: 'desk',
           });
-          speechQueue.speak({
+          speakSafely({
             id: `desk-return-${Date.now()}`,
             priority: 2,
             text: returnLine.text,
@@ -541,8 +878,7 @@ export default function StudyRoomPage() {
     [
       profile,
       pushToast,
-      sessionState.pauseReason,
-      sessionState.state,
+      speakSafely,
       thresholdCueSec,
       thresholdPauseSec,
       thresholdVoiceSec,
@@ -561,6 +897,11 @@ export default function StudyRoomPage() {
         await document.exitFullscreen();
       }
     } catch {
+      if (fullscreenExitAlertRef.current) {
+        clearFullscreenAlert();
+        speechQueue.interrupt();
+        dispatch({ type: 'RESUME_FOCUS', payload: { nowMs: Date.now() } });
+      }
       pushToast({
         title: 'Fullscreen unavailable here',
         description: 'Continuing cleanly in normal browser mode.',
@@ -580,10 +921,47 @@ export default function StudyRoomPage() {
     }
   }, []);
 
+  const profileLanguage = profile?.language ?? 'en-IN';
+  const profileMuted = profile?.preferences.muted ?? false;
+  const romanizedTeluguCaptions = profile?.preferences.romanizedTeluguCaptions ?? true;
+
+  const handleToggleAutoMic = useCallback(
+    (announceWhenEnabled = false) => {
+      speechQueue.unlockAudio();
+      const next = !alwaysOnVoice;
+      setAlwaysOnVoice(next);
+      try {
+        window.localStorage.setItem('doit_always_on_voice', next ? '1' : '0');
+      } catch {
+        // ignore
+      }
+      if (next && announceWhenEnabled) {
+        if (profileMuted) {
+          void updatePreferences({ muted: false }).catch(() => undefined);
+        }
+        speechQueue.playTone('listening');
+        speakSafely({
+          id: `wake-enable-${Date.now()}`,
+          priority: 3,
+          text: 'Automated hands-free mic is active! Just speak aloud anytime and I will answer automatically.',
+          language: profileLanguage,
+        });
+      }
+    },
+    [alwaysOnVoice, profileLanguage, profileMuted, speakSafely, updatePreferences]
+  );
+
   const handleStartOrResume = async () => {
+    if (tabLockConflict) {
+      pushToast({
+        title: 'Session active in another tab',
+        description: 'Click "Use this tab" above before starting or resuming here.',
+        variant: 'warning',
+      });
+      return;
+    }
     speechQueue.unlockAudio();
     sfx.play('start');
-    setFullscreenExitAlert(false);
     if (!cameraUserOffRef.current) {
       setCameraEnabled(true);
     }
@@ -594,14 +972,16 @@ export default function StudyRoomPage() {
         await document.documentElement.requestFullscreen();
         fsActive = Boolean(document.fullscreenElement);
         if (fsActive) {
-          enteredFullscreenRef.current = true;
+          handleFullscreenRestored();
           setIsFullscreen(true);
         }
       } catch {
         fsRefused = true;
+        clearFullscreenAlert();
+        speechQueue.interrupt();
       }
     } else {
-      enteredFullscreenRef.current = true;
+      handleFullscreenRestored();
     }
 
     if (sessionState.state === 'ready') {
@@ -614,7 +994,7 @@ export default function StudyRoomPage() {
         language: profile?.language ?? 'en-IN',
         coachingTone: profile?.preferences.coachingTone ?? 'gentle',
       });
-      speechQueue.speak({
+      speakSafely({
         id: 'start-msg',
         priority: 4,
         text: greet.text,
@@ -629,31 +1009,80 @@ export default function StudyRoomPage() {
   const handleFinishTopic = () => {
     sfx.play('complete');
     setCameraEnabled(false);
+    clearFullscreenAlert();
+    awayShoutActiveRef.current = false;
+    speechQueue.stopAll();
+    if (typeof document !== 'undefined' && document.fullscreenElement) {
+      document.exitFullscreen().catch(() => undefined);
+    }
     dispatch({ type: 'FINISH_TOPIC', payload: { nowMs: Date.now() } });
     router.push(`/recall/${task?.id ?? taskIdParam}?session=${sessionState.sessionId}`);
   };
 
   const handleAskMikoSubmit = useCallback(
-    async (langOverride?: 'te-IN', spokenQuestion?: string) => {
+    async (langOverride?: StudyLanguage, spokenQuestion?: string) => {
       if (!task) return;
       speechQueue.unlockAudio();
       const queryText = (spokenQuestion ?? doubtQuery).trim() || `Explain ${task.title} clearly with a worked example`;
       if (spokenQuestion) setDoubtQuery(spokenQuestion);
       const requestedLang = detectRequestedLanguageSwitch(queryText);
-      const targetLang = langOverride ?? requestedLang ?? profile?.language ?? 'en-IN';
-      if (requestedLang && requestedLang !== profile?.language) {
-        void updateProfile({ language: requestedLang });
+      const targetLang = langOverride ?? requestedLang ?? profileLanguage;
+      if (requestedLang && requestedLang !== profileLanguage) {
+        void updateProfile({ language: requestedLang }).catch(() => undefined);
       }
+
+      askAbortRef.current?.abort();
+      const controller = new AbortController();
+      askAbortRef.current = controller;
+      const reqSeq = ++askRequestSeqRef.current;
+
+      const fallback = buildLocalTeachFallback({
+        task,
+        chunks,
+        targetLang,
+        questionText: queryText,
+      });
+
+      const applyTeachResult = (data: typeof fallback) => {
+        if (!mountedRef.current || reqSeq !== askRequestSeqRef.current) return;
+        const resolvedOps = data.whiteboardOps.length > 0 ? data.whiteboardOps : fallback.whiteboardOps;
+        setTutorAnswer({
+          explanation: data.explanation,
+          workedExample: data.workedExample,
+          checkQuestion: data.checkQuestion,
+          citations: data.citations,
+        });
+        setWhiteboardOps(resolvedOps);
+        speakSafely({
+          id: `teach-${Date.now()}`,
+          priority: 2,
+          text: data.explanation,
+          romanizedCaption: data.romanizedCaption,
+          language: targetLang,
+        });
+      };
+
+      // Fast deterministic local path when offline or task has no source chunks (API requires >=1 chunk)
+      if (!online || chunks.length === 0) {
+        applyTeachResult(fallback);
+        return;
+      }
+
       setAskingTutor(true);
+      const timeoutId = setTimeout(() => {
+        controller.abort();
+      }, 9_500);
+
       try {
         const res = await fetch('/api/teach', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
+          signal: controller.signal,
           body: JSON.stringify({
             question: queryText,
             topicTitle: task.title,
             language: targetLang,
-            romanizedCaptions: profile?.preferences.romanizedTeluguCaptions ?? true,
+            romanizedCaptions: romanizedTeluguCaptions,
             chunks: chunks.slice(0, 4).map((c) => ({
               sourceId: c.sourceCode,
               page: c.page,
@@ -661,6 +1090,10 @@ export default function StudyRoomPage() {
             })),
           }),
         });
+        if (!res.ok) {
+          applyTeachResult(fallback);
+          return;
+        }
         const json = (await res.json()) as {
           ok: boolean;
           data?: {
@@ -672,43 +1105,62 @@ export default function StudyRoomPage() {
             whiteboardOps?: WhiteboardOp[];
           };
         };
-        if (json.ok && json.data) {
-          setTutorAnswer(json.data);
-          if (json.data.whiteboardOps && json.data.whiteboardOps.length > 0) {
-            setWhiteboardOps(json.data.whiteboardOps);
-          }
-          speechQueue.speak({
-            id: `teach-${Date.now()}`,
-            priority: 2,
-            text: json.data.explanation,
+        if (json.ok && json.data && json.data.explanation?.trim()) {
+          applyTeachResult({
+            explanation: json.data.explanation,
+            workedExample: json.data.workedExample ?? '',
+            checkQuestion: json.data.checkQuestion ?? '',
+            citations: json.data.citations ?? fallback.citations,
             romanizedCaption: json.data.romanizedCaption,
-            language: targetLang,
+            whiteboardOps:
+              json.data.whiteboardOps && json.data.whiteboardOps.length > 0
+                ? json.data.whiteboardOps
+                : fallback.whiteboardOps,
           });
+        } else {
+          applyTeachResult(fallback);
         }
+      } catch {
+        // Fallback cleanly if network is offline, aborted on slow server (>9.5s), or fails
+        applyTeachResult(fallback);
       } finally {
-        setAskingTutor(false);
+        clearTimeout(timeoutId);
+        if (askAbortRef.current === controller) {
+          askAbortRef.current = null;
+        }
+        if (mountedRef.current && reqSeq === askRequestSeqRef.current) {
+          setAskingTutor(false);
+        }
       }
     },
-    [chunks, doubtQuery, profile?.language, profile?.preferences.romanizedTeluguCaptions, task, updateProfile]
+    [
+      chunks,
+      doubtQuery,
+      online,
+      profileLanguage,
+      romanizedTeluguCaptions,
+      speakSafely,
+      task,
+      updateProfile,
+    ]
   );
 
   const { status: wakeStatus, lastHeard } = useWakeWordListener({
     enabled: alwaysOnVoice && sessionState.state !== 'break' && sessionState.state !== 'ended',
     directListen: true,
-    suspended: mikoSpeaking || askingTutor,
+    suspended: mikoSpeaking || askingTutor || askDialogOpen || fullscreenExitAlert,
     mikoName: profile?.preferences.mikoName ?? 'MIKO',
     language: profile?.language ?? 'en-IN',
     onWake: ({ trailingQuery, isAgreementCheck }) => {
       speechQueue.unlockAudio();
-      if (profile?.preferences.muted) {
-        updatePreferences({ muted: false });
+      if (!profile?.preferences.muted) {
+        speechQueue.playTone('listening');
       }
-      speechQueue.playTone('listening');
 
       if (trailingQuery && !isAgreementCheck) {
         const hearing = detectConversationalCheck(trailingQuery, profile?.preferences.mikoName ?? 'MIKO');
         if (hearing.matched) {
-          speechQueue.speak({
+          speakSafely({
             id: `hear-${Date.now()}`,
             priority: 2,
             text: hearing.replyText,
@@ -726,7 +1178,7 @@ export default function StudyRoomPage() {
         coachingTone: profile?.preferences.coachingTone ?? 'energetic',
         agreed: isAgreementCheck,
       });
-      speechQueue.speak({
+      speakSafely({
         id: `wake-${Date.now()}`,
         priority: 2,
         text: ack.text,
@@ -746,7 +1198,7 @@ export default function StudyRoomPage() {
   const mikoPose = deriveMikoStateFromContext({
     sessionState: sessionState.state,
     vision: sessionState.visionObservation,
-    isListening: alwaysOnVoice || wakeStatus === 'awaiting_question' || wakeStatus === 'listening',
+    isListening: wakeStatus === 'awaiting_question',
     isSpeaking: mikoSpeaking,
     isThinking: askingTutor,
     phoneSuspected: sessionState.phoneSuspected,
@@ -756,26 +1208,41 @@ export default function StudyRoomPage() {
 
   const handleModeSwitch = useCallback(
     (m: SessionMode) => {
-      setSelectedMode(m);
+      sfx.play('tab');
+      const plannedMin = task?.plannedMinutes || 15;
       const secs =
         m === 'pomodoro'
           ? 25 * 60
           : m === 'stopwatch'
             ? 0
-            : customMinutes * 60;
+            : m === 'countdown'
+              ? customMinutes * 60
+              : plannedMin * 60;
+      const nowMs = currentEpochMs();
+      if (!sessionState.sessionId) {
+        dispatch({
+          type: 'INIT_SESSION',
+          payload: {
+            sessionId: createId('sess'),
+            ownerId: profile?.id ?? GUEST_OWNER_ID,
+            taskId: task?.id ?? taskIdParam,
+            mode: m,
+            plannedSeconds: secs,
+            nowMs,
+          },
+        });
+        return;
+      }
       dispatch({
-        type: 'INIT_SESSION',
+        type: 'SWITCH_MODE',
         payload: {
-          sessionId: sessionState.sessionId || createId('sess'),
-          ownerId: profile?.id ?? GUEST_OWNER_ID,
-          taskId: task?.id ?? taskIdParam,
           mode: m,
           plannedSeconds: secs,
-          nowMs: currentEpochMs(),
+          nowMs,
         },
       });
     },
-    [customMinutes, profile?.id, sessionState.sessionId, task?.id, taskIdParam]
+    [customMinutes, profile?.id, sessionState.sessionId, task?.id, task?.plannedMinutes, taskIdParam]
   );
 
   return (
@@ -794,7 +1261,7 @@ export default function StudyRoomPage() {
             <div className="flex flex-wrap items-center gap-2 text-xs text-[#8A8F98]">
               <span className="font-semibold text-[#D0D6E0]">{task?.chapterTitle ?? 'Study Session'}</span>
               <span>•</span>
-              <span className="truncate max-w-md text-[#F7F8F8] font-medium">{task?.title ?? 'Loading task...'}</span>
+              <span className="truncate max-w-full sm:max-w-md text-[#F7F8F8] font-medium">{task?.title ?? 'Loading task...'}</span>
             </div>
             <div className="flex flex-wrap items-center gap-2">
               <FocusStatusBar
@@ -815,7 +1282,7 @@ export default function StudyRoomPage() {
                   type="button"
                   onClick={() => {
                     speechQueue.unlockAudio();
-                    updatePreferences({ muted: false });
+                    void updatePreferences({ muted: false }).catch(() => undefined);
                     speechQueue.playTone('listening');
                   }}
                   className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-[#F85149]/15 border border-[#F85149]/45 text-[11px] font-semibold text-[#FF7B72] hover:bg-[#F85149]/25 transition"
@@ -870,8 +1337,8 @@ export default function StudyRoomPage() {
                   size="sm"
                   variant="secondary"
                   onClick={() => {
-                    fullscreenExitAlertRef.current = false;
-                    setFullscreenExitAlert(false);
+                    clearFullscreenAlert();
+                    awayShoutActiveRef.current = false;
                     speechQueue.interrupt();
                     dispatch({ type: 'MANUAL_PAUSE', payload: { nowMs: Date.now() } });
                   }}
@@ -893,8 +1360,14 @@ export default function StudyRoomPage() {
                 size="sm"
                 variant="secondary"
                 onClick={() => {
-                  acquireCrossTabLock(sessionState.sessionId, tabIdRef.current, Date.now());
-                  setTabLockConflict(false);
+                  if (tabLockHolderRef.current) {
+                    releaseCrossTabLock(tabLockHolderRef.current);
+                  }
+                  const lock = acquireCrossTabLock(sessionState.sessionId, tabIdRef.current, Date.now());
+                  tabLockHolderRef.current = lock.holderTabId;
+                  if (lock.acquired) {
+                    setTabLockConflict(false);
+                  }
                 }}
               >
                 Use this tab
@@ -902,13 +1375,35 @@ export default function StudyRoomPage() {
             </div>
           )}
 
-          {sessionState.bannerMessage && (
+          {(sessionState.bannerMessage || sessionState.phoneSuspected) && (
             <div className="rounded-[10px] bg-[#141516]/95 border border-[#D29922]/40 px-4 py-3 flex flex-wrap items-center justify-between gap-3 text-xs">
               <span className="text-[#F0B45C] flex items-center gap-2">
-                <AlertTriangle className="w-4 h-4 shrink-0" />
-                {sessionState.bannerMessage}
+                {sessionState.phoneSuspected ? (
+                  <Smartphone className="w-4 h-4 shrink-0" />
+                ) : (
+                  <AlertTriangle className="w-4 h-4 shrink-0" />
+                )}
+                {sessionState.bannerMessage ?? 'Phone visible — using it for study?'}
               </span>
               <div className="flex flex-wrap gap-2">
+                {sessionState.phoneSuspected && (
+                  <>
+                    <Button
+                      size="sm"
+                      variant="secondary"
+                      onClick={() => dispatch({ type: 'ALLOW_PHONE_FOR_TASK', payload: { nowMs: Date.now() } })}
+                    >
+                      Using for study
+                    </Button>
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      onClick={() => dispatch({ type: 'DISMISS_PHONE_ALERT', payload: { nowMs: Date.now() } })}
+                    >
+                      Dismiss
+                    </Button>
+                  </>
+                )}
                 {sessionState.state === 'checking' && (
                   <Button
                     size="sm"
@@ -923,6 +1418,7 @@ export default function StudyRoomPage() {
                     size="sm"
                     variant="secondary"
                     onClick={() => {
+                      setAutoResumeTickState(null);
                       dispatch({ type: 'MANUAL_PAUSE', payload: { nowMs: Date.now(), reason: 'Auto-resume canceled by learner' } });
                     }}
                   >
@@ -949,16 +1445,17 @@ export default function StudyRoomPage() {
 
           {/* Mode & Environment Controls Strip */}
           <div className="flex flex-wrap items-center justify-between gap-3 rounded-[10px] bg-[#0F1011]/90 border border-[#23252A] px-3.5 py-2">
-            <div className="flex flex-wrap items-center gap-1.5">
+            <div className="flex flex-wrap items-center gap-1.5" role="group" aria-label="Study timer mode">
               {(['planned', 'pomodoro', 'countdown', 'stopwatch'] as SessionMode[]).map((m) => (
                 <button
                   key={m}
                   type="button"
+                  aria-pressed={selectedMode === m}
                   onClick={() => handleModeSwitch(m)}
-                  className={`px-3 py-1.5 rounded-[7px] text-xs font-medium capitalize transition ${
+                  className={`cursor-pointer px-3 py-1.5 rounded-[7px] border text-xs font-medium capitalize transition focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#5E6AD2] ${
                     selectedMode === m
-                      ? 'bg-[#18191A] text-[#F7F8F8] border border-[#23252A]'
-                      : 'bg-transparent text-[#8A8F98] hover:text-[#F7F8F8]'
+                      ? 'bg-[#18191A] text-[#F7F8F8] border-[#34343A] shadow-xs'
+                      : 'border-transparent bg-transparent text-[#8A8F98] hover:text-[#F7F8F8] hover:bg-[#18191A]/50'
                   }`}
                 >
                   {m}
@@ -966,29 +1463,45 @@ export default function StudyRoomPage() {
               ))}
               {selectedMode === 'countdown' && (
                 <select
+                  aria-label="Countdown minutes"
                   value={customMinutes}
                   onChange={(e) => {
                     const mins = Number(e.target.value);
                     setCustomMinutes(mins);
+                    sfx.play('tab');
+                    const nowMs = currentEpochMs();
+                    if (!sessionState.sessionId) {
+                      dispatch({
+                        type: 'INIT_SESSION',
+                        payload: {
+                          sessionId: createId('sess'),
+                          ownerId: profile?.id ?? GUEST_OWNER_ID,
+                          taskId: task?.id ?? taskIdParam,
+                          mode: 'countdown',
+                          plannedSeconds: mins * 60,
+                          nowMs,
+                        },
+                      });
+                      return;
+                    }
                     dispatch({
-                      type: 'INIT_SESSION',
+                      type: 'SWITCH_MODE',
                       payload: {
-                        sessionId: sessionState.sessionId,
-                        ownerId: profile?.id ?? GUEST_OWNER_ID,
-                        taskId: task?.id ?? taskIdParam,
                         mode: 'countdown',
                         plannedSeconds: mins * 60,
-                        nowMs: Date.now(),
+                        nowMs,
                       },
                     });
                   }}
-                  className="rounded-[7px] bg-[#08090A] border border-[#23252A] px-2 py-1 text-xs text-[#F7F8F8]"
+                  className="cursor-pointer rounded-[7px] bg-[#08090A] border border-[#23252A] px-2 py-1 text-xs text-[#F7F8F8] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#5E6AD2]"
                 >
-                  {[5, 10, 15, 25, 30, 45].map((m) => (
-                    <option key={m} value={m}>
-                      {m} min
-                    </option>
-                  ))}
+                  {Array.from(new Set([5, 10, 15, 20, 25, 30, 45, 60, customMinutes]))
+                    .sort((a, b) => a - b)
+                    .map((m) => (
+                      <option key={m} value={m}>
+                        {m} min
+                      </option>
+                    ))}
                 </select>
               )}
             </div>
@@ -1017,28 +1530,7 @@ export default function StudyRoomPage() {
 
               <button
                 type="button"
-                onClick={() => {
-                  speechQueue.unlockAudio();
-                  if (profile?.preferences.muted) {
-                    updatePreferences({ muted: false });
-                  }
-                  const next = !alwaysOnVoice;
-                  setAlwaysOnVoice(next);
-                  try {
-                    window.localStorage.setItem('doit_always_on_voice', next ? '1' : '0');
-                  } catch {
-                    // ignore
-                  }
-                  if (next) {
-                    speechQueue.playTone('listening');
-                    speechQueue.speak({
-                      id: `wake-enable-${Date.now()}`,
-                      priority: 3,
-                      text: `Automated hands-free mic is active! Just speak aloud anytime and I will answer automatically.`,
-                      language: profile?.language ?? 'en-IN',
-                    });
-                  }
-                }}
+                onClick={() => handleToggleAutoMic(true)}
                 className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-[7px] border text-xs font-medium transition ${
                   alwaysOnVoice
                     ? 'bg-[#1F6FEB]/20 border-[#5E6AD2]/50 text-[#D0D6E0]'
@@ -1051,13 +1543,31 @@ export default function StudyRoomPage() {
                   : 'Automated Mic: Off'}
               </button>
 
-              <label className="inline-flex items-center gap-1.5 text-xs text-[#8A8F98]">
-                <SlidersHorizontal className="w-3.5 h-3.5 text-[#D0D6E0]" />
+              <select
+                aria-label="Study room language"
+                value={profileLanguage}
+                onChange={(e) => {
+                  speechQueue.unlockAudio();
+                  const nextLang = e.target.value as StudyLanguage;
+                  void updateProfile({ language: nextLang }).catch(() => undefined);
+                }}
+                style={{ colorScheme: 'dark' }}
+                className="max-w-full rounded-[7px] bg-[#08090A] border border-[#23252A] px-2 py-1 text-xs text-[#F7F8F8]"
+              >
+                {STUDY_LANGUAGE_OPTIONS.map((l) => (
+                  <option key={l.id} value={l.id}>
+                    {l.label} ({l.nativeLabel})
+                  </option>
+                ))}
+              </select>
+
+              <label className="inline-flex items-center gap-1.5 text-xs text-[#8A8F98] max-w-full">
+                <SlidersHorizontal className="w-3.5 h-3.5 text-[#D0D6E0] shrink-0" />
                 <select
                   value={profile?.preferences.studyEnvironment ?? 'midnight-bedroom'}
-                  onChange={(e) => setStudyEnvironment(e.target.value as StudyEnvironmentId)}
+                  onChange={(e) => void setStudyEnvironment(e.target.value as StudyEnvironmentId).catch(() => undefined)}
                   aria-label="Select study environment"
-                  className="rounded-[7px] bg-[#08090A] border border-[#23252A] px-2.5 py-1 text-xs text-[#F7F8F8]"
+                  className="max-w-full rounded-[7px] bg-[#08090A] border border-[#23252A] px-2.5 py-1 text-xs text-[#F7F8F8]"
                 >
                   {Object.entries(ENVIRONMENT_METADATA).map(([id, meta]) => (
                     <option key={id} value={id}>
@@ -1074,10 +1584,10 @@ export default function StudyRoomPage() {
                   onChange={(e) => {
                     const checked = e.target.checked;
                     speechQueue.unlockAudio();
-                    updatePreferences({ strictFullscreen: checked });
+                    void updatePreferences({ strictFullscreen: checked }).catch(() => undefined);
                     if (checked) {
                       speechQueue.playTone('listening');
-                      speechQueue.speak({
+                      speakSafely({
                         id: `strict-on-${Date.now()}`,
                         priority: 3,
                         text: 'Strict focus is active! I will call you out if you exit fullscreen or leave your desk.',
@@ -1124,7 +1634,14 @@ export default function StudyRoomPage() {
 
           {activeTab === 'source' && (
             <div className="space-y-4">
-              <SourceViewer chunks={chunks} />
+              <StudyWorkspaceErrorBoundary>
+                <SourceViewer
+                  chunks={chunks}
+                  activeSourceCode={activeSourceCite?.code}
+                  activePage={activeSourceCite?.page}
+                  activeSelectionKey={activeSourceCite?.key}
+                />
+              </StudyWorkspaceErrorBoundary>
 
               {/* Auto-Synthesized Lesson Syllabus & Conceptual Questions */}
               <div className="rounded-[12px] bg-[#0F1011] border border-[#23252A] p-4 space-y-3">
@@ -1146,7 +1663,7 @@ export default function StudyRoomPage() {
                       <button
                         key={gq.id}
                         type="button"
-                        onClick={() => handleAskMikoSubmit(undefined, gq.question)}
+                        onClick={() => void handleAskMikoSubmit(undefined, gq.question)}
                         className="text-left rounded-[9px] bg-[#141516] border border-[#23252A] hover:border-[#5E6AD2]/60 p-3 space-y-1 transition cursor-pointer"
                       >
                         <span className="text-[11px] font-semibold text-[#9AA5F6]">
@@ -1169,34 +1686,63 @@ export default function StudyRoomPage() {
                     <p className="text-[#94A3B8]">
                       <strong>Check:</strong> {tutorAnswer.checkQuestion}
                     </p>
+                    {tutorAnswer.citations.length > 0 && (
+                      <div className="flex flex-wrap gap-1.5 pt-1">
+                        {tutorAnswer.citations.map((c, idx) => (
+                          <button
+                            key={`${c.sourceId}-${c.page}-${idx}`}
+                            type="button"
+                            onClick={() =>
+                              setActiveSourceCite({ code: c.sourceId, page: c.page, key: Date.now() })
+                            }
+                            className="px-2 py-0.5 rounded bg-[#08090A] border border-[#23252A] text-[11px] text-[#27A644] hover:border-[#27A644]/50"
+                          >
+                            [{c.sourceId} p.{c.page}]
+                          </button>
+                        ))}
+                      </div>
+                    )}
                   </div>
                 )}
 
-                <div className="flex flex-col sm:flex-row gap-2 pt-1">
+                <form
+                  onSubmit={(e) => {
+                    e.preventDefault();
+                    void handleAskMikoSubmit();
+                  }}
+                  className="flex flex-col sm:flex-row gap-2 pt-1"
+                >
                   <input
                     value={doubtQuery}
                     onChange={(e) => setDoubtQuery(e.target.value)}
                     placeholder="Or type any quick doubt here..."
-                    className="flex-1 rounded-[8px] bg-[#08090A] border border-[#23252A] px-3 py-1.5 text-xs text-[#F7F8F8] placeholder:text-[#62666D]"
+                    className="flex-1 min-w-0 rounded-[8px] bg-[#08090A] border border-[#23252A] px-3 py-1.5 text-xs text-[#F7F8F8] placeholder:text-[#8594AA]"
                   />
-                  <Button size="sm" variant="secondary" onClick={() => handleAskMikoSubmit()} disabled={askingTutor}>
+                  <Button type="submit" size="sm" variant="secondary" disabled={askingTutor}>
                     <Sparkles className="w-3.5 h-3.5" />
                     {askingTutor ? 'Explaining...' : 'Explain'}
                   </Button>
-                </div>
+                </form>
               </div>
             </div>
           )}
-          {activeTab === 'notes' && task && (
-            <DigitalNotebook key={task.id} taskId={task.id} initialNotes={task.notesMarkdown ?? ''} />
+          {task && (
+            <div className={activeTab === 'notes' ? 'block' : 'hidden'}>
+              <StudyWorkspaceErrorBoundary>
+                <DigitalNotebook key={task.id} taskId={task.id} initialNotes={task.notesMarkdown ?? ''} />
+              </StudyWorkspaceErrorBoundary>
+            </div>
           )}
-          {activeTab === 'whiteboard' && (
-            <Whiteboard
-              key={whiteboardOps.map((o) => o.id).join(',')}
-              ops={whiteboardOps}
-              onAskTelugu={() => handleAskMikoSubmit('te-IN')}
-            />
-          )}
+          <div className={activeTab === 'whiteboard' ? 'block' : 'hidden'}>
+            <StudyWorkspaceErrorBoundary>
+              <Whiteboard
+                key={task?.id ?? 'whiteboard'}
+                ops={whiteboardOps}
+                explaining={askingTutor}
+                onAskTelugu={() => void handleAskMikoSubmit('te-IN')}
+              />
+            </StudyWorkspaceErrorBoundary>
+          </div>
           {/* Keep PresenceCameraPanel mounted across ALL tabs so camera stays live continuously */}
           <PresenceCameraPanel
             enabled={cameraEnabled}
@@ -1227,7 +1773,8 @@ export default function StudyRoomPage() {
           lowPowerMode={profile?.preferences.lowPowerMode}
           reducedMotion={profile?.preferences.reducedMotion}
           muted={profile?.preferences.muted}
-          onToggleMute={() => updatePreferences({ muted: !(profile?.preferences.muted ?? false) })}
+          onToggleMute={() => void updatePreferences({ muted: !(profile?.preferences.muted ?? false) }).catch(() => undefined)}
+          onAskMiko={() => setAskDialogOpen(true)}
         />
 
         {/* Bottom Docked Study Controls */}
@@ -1235,25 +1782,20 @@ export default function StudyRoomPage() {
           state={sessionState.state}
           isFullscreen={isFullscreen}
           autoMicEnabled={alwaysOnVoice}
-          onToggleAutoMic={() => {
-            speechQueue.unlockAudio();
-            const next = !alwaysOnVoice;
-            setAlwaysOnVoice(next);
-            try {
-              window.localStorage.setItem('doit_always_on_voice', next ? '1' : '0');
-            } catch {
-              // ignore
-            }
-          }}
+          onToggleAutoMic={() => handleToggleAutoMic(false)}
           onStartOrResume={handleStartOrResume}
           onPause={() => {
             sfx.play('pause');
-            setFullscreenExitAlert(false);
+            clearFullscreenAlert();
+            awayShoutActiveRef.current = false;
+            speechQueue.interrupt();
             dispatch({ type: 'MANUAL_PAUSE', payload: { nowMs: Date.now() } });
           }}
           onBreak={() => {
             sfx.play('break');
-            setFullscreenExitAlert(false);
+            clearFullscreenAlert();
+            awayShoutActiveRef.current = false;
+            speechQueue.interrupt();
             dispatch({
               type: 'START_BREAK',
               payload: { nowMs: Date.now(), breakSeconds: 5 * 60 },
@@ -1269,13 +1811,99 @@ export default function StudyRoomPage() {
           onFinishTopic={handleFinishTopic}
           onToggleFullscreen={handleToggleFullscreen}
           onExit={() => {
-            setFullscreenExitAlert(false);
+            clearFullscreenAlert();
+            awayShoutActiveRef.current = false;
+            speechQueue.stopAll();
             setCameraEnabled(false);
+            if (typeof document !== 'undefined' && document.fullscreenElement) {
+              document.exitFullscreen().catch(() => undefined);
+            }
             dispatch({ type: 'END_SESSION', payload: { nowMs: Date.now() } });
             router.push('/today');
           }}
         />
       </div>
+
+      {/* Ask MIKO Modal (accessible from any Study Room tab via floating MIKO dock) */}
+      <Dialog
+        open={askDialogOpen}
+        onClose={() => setAskDialogOpen(false)}
+        title={`Ask ${profile?.preferences.mikoName ?? 'MIKO'} (Grounded Voice & Whiteboard)`}
+        description="Ask a question from any tab — MIKO explains clearly, renders visual steps on the AI Whiteboard, and speaks aloud."
+        maxWidthClass="max-w-2xl"
+      >
+        <div className="space-y-4">
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              void handleAskMikoSubmit();
+            }}
+            className="flex flex-col sm:flex-row gap-2"
+          >
+            <input
+              value={doubtQuery}
+              onChange={(e) => setDoubtQuery(e.target.value)}
+              placeholder="Ask a doubt from your study material..."
+              className="flex-1 min-w-0 rounded-[8px] bg-[#08090A] border border-[#23252A] px-3 py-2 text-sm text-[#F7F8F8] placeholder:text-[#8594AA]"
+            />
+            <Button type="submit" variant="mint" disabled={askingTutor}>
+              <Sparkles className="w-4 h-4" />
+              {askingTutor ? 'Thinking...' : 'Explain'}
+            </Button>
+            <Button
+              type="button"
+              variant="secondary"
+              onClick={() => void handleAskMikoSubmit('te-IN')}
+              disabled={askingTutor}
+            >
+              Telugu
+            </Button>
+          </form>
+
+          {tutorAnswer && (
+            <div className="rounded-[10px] bg-[#141516] border border-[#23252A] p-4 space-y-3 text-sm">
+              <p className="text-[#F7F8F8] leading-relaxed">{tutorAnswer.explanation}</p>
+              {tutorAnswer.workedExample && (
+                <div className="rounded-[8px] bg-[#0F1011] border border-[#23252A] p-3 text-xs text-[#27A644]">
+                  <strong>Worked Example:</strong> <span className="text-[#D0D6E0]">{tutorAnswer.workedExample}</span>
+                </div>
+              )}
+              <p className="text-xs text-[#D0D6E0]">
+                <strong>Quick Check:</strong> {tutorAnswer.checkQuestion}
+              </p>
+              {tutorAnswer.citations.length > 0 && (
+                <div className="pt-2 border-t border-[#23252A] flex flex-wrap items-center gap-1.5 text-[11px] text-[#8A8F98]">
+                  <span>Cited:</span>
+                  {tutorAnswer.citations.map((c, idx) => (
+                    <button
+                      key={`${c.sourceId}-${c.page}-${idx}`}
+                      type="button"
+                      onClick={() => {
+                        setActiveSourceCite({ code: c.sourceId, page: c.page, key: Date.now() });
+                        setAskDialogOpen(false);
+                        setActiveTab('source');
+                      }}
+                      className="px-2 py-0.5 rounded bg-[#08090A] border border-[#23252A] text-[#27A644] hover:border-[#27A644]/50"
+                    >
+                      [{c.sourceId} p.{c.page}]
+                    </button>
+                  ))}
+                </div>
+              )}
+              <Button
+                size="sm"
+                variant="mint"
+                onClick={() => {
+                  setAskDialogOpen(false);
+                  setActiveTab('whiteboard');
+                }}
+              >
+                Open Visual Steps on AI Whiteboard
+              </Button>
+            </div>
+          )}
+        </div>
+      </Dialog>
     </AppShell>
   );
 }

@@ -59,6 +59,18 @@ export function MikoHands({
     } else if (state === 'celebrating' || state === 'victory_dance') {
       ly = 0.32 + (reducedMotion ? 0 : Math.sin(t * 10) * 0.16);
       ry = 0.32 + (reducedMotion ? 0 : Math.cos(t * 10) * 0.16);
+    } else if (state === 'encouraging') {
+      lx = -0.58;
+      ly = -0.08 + (reducedMotion ? 0 : Math.sin(t * 6) * 0.09);
+      lz = 0.34;
+      rx = 0.58;
+      ry = -0.08 + (reducedMotion ? 0 : Math.sin(t * 6) * 0.09);
+      rz = 0.34;
+    } else if (state === 'floating') {
+      lx = -0.78;
+      ly = -0.22 + (reducedMotion ? 0 : Math.sin(t * 1.8) * 0.08);
+      rx = 0.78;
+      ry = -0.22 + (reducedMotion ? 0 : Math.cos(t * 1.8) * 0.08);
     } else if (state === 'taking_a_break' || state === 'sleeping' || (live && live.sleepy > 0.5)) {
       lx = -0.52;
       ly = -0.56;

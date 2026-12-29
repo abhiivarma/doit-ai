@@ -81,4 +81,28 @@ describe('Monotonic Clock & Checkpoints', () => {
     const reopened = ensureOpenSegment(closed, 8000);
     expect(reopened).toHaveLength(2);
   });
+
+  it('switches timer mode cleanly without discarding active elapsed study time', () => {
+    let state = sessionReducer(INITIAL_SESSION_MACHINE_STATE, {
+      type: 'INIT_SESSION',
+      payload: { sessionId: 's1', ownerId: 'g', taskId: 't1', mode: 'planned', plannedSeconds: 1200, nowMs: 1000 },
+    });
+    state = sessionReducer(state, { type: 'SWITCH_MODE', payload: { mode: 'pomodoro', plannedSeconds: 1500, nowMs: 2000 } });
+    expect(state.state).toBe('ready');
+    expect(state.mode).toBe('pomodoro');
+    expect(state.plannedSeconds).toBe(1500);
+    expect(state.breakPlannedSeconds).toBe(300);
+
+    state = sessionReducer(state, { type: 'START_FOCUS', payload: { nowMs: 3000 } });
+    state = sessionReducer(state, { type: 'TICK', payload: { nowMs: 33_000 } });
+    expect(state.activeSeconds).toBe(30);
+
+    state = sessionReducer(state, { type: 'SWITCH_MODE', payload: { mode: 'stopwatch', plannedSeconds: 0, nowMs: 34_000 } });
+    expect(state.state).toBe('focusing');
+    expect(state.mode).toBe('stopwatch');
+    expect(state.plannedSeconds).toBe(0);
+    expect(state.activeSeconds).toBe(30);
+    expect(state.segments).toHaveLength(1);
+    expect(state.timerExpiredPromptOpen).toBe(false);
+  });
 });

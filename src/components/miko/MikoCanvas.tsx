@@ -1,6 +1,6 @@
 'use client';
 
-import React, { Component, Suspense, useEffect, useState, type MutableRefObject } from 'react';
+import React, { Component, Suspense, useEffect, useRef, useState, type MutableRefObject } from 'react';
 import { Canvas } from '@react-three/fiber';
 import type { MikoAnimationState } from '@/lib/contracts/entities';
 import type { MikoLiveRef } from './Face';
@@ -56,6 +56,7 @@ export function MikoCanvas({
   className = '',
 }: MikoCanvasProps) {
   const [webglSupported, setWebglSupported] = useState<boolean>(true);
+  const contextLostCleanupRef = useRef<(() => void) | null>(null);
 
   useEffect(() => {
     let active = true;
@@ -65,12 +66,17 @@ export function MikoCanvas({
         const canvas = document.createElement('canvas');
         const gl = canvas.getContext('webgl2') || canvas.getContext('webgl');
         setWebglSupported(Boolean(gl));
+        if (gl) {
+          gl.getExtension('WEBGL_lose_context')?.loseContext();
+        }
       } catch {
         setWebglSupported(false);
       }
     });
     return () => {
       active = false;
+      contextLostCleanupRef.current?.();
+      contextLostCleanupRef.current = null;
     };
   }, []);
 
@@ -101,15 +107,20 @@ export function MikoCanvas({
         <Suspense fallback={fallback}>
           <Canvas
             dpr={[1, 1.5]}
+            frameloop={reducedMotion ? 'demand' : 'always'}
             camera={{ position: [0, 0.08, 3.75], fov: 36 }}
             gl={{ antialias: true, alpha: true, powerPreference: 'low-power' }}
             style={{ background: 'transparent' }}
             onCreated={({ gl }) => {
               gl.setClearColor(0x000000, 0);
-              gl.domElement.addEventListener('webglcontextlost', (e) => {
+              const handleLost = (e: Event) => {
                 e.preventDefault();
                 setWebglSupported(false);
-              });
+              };
+              gl.domElement.addEventListener('webglcontextlost', handleLost);
+              contextLostCleanupRef.current = () => {
+                gl.domElement.removeEventListener('webglcontextlost', handleLost);
+              };
             }}
           >
             <hemisphereLight args={['#FFFFFF', '#161B22', 0.95]} />

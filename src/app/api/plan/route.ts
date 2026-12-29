@@ -1,4 +1,5 @@
 import { PlanRequestSchema } from '@/lib/contracts/api';
+import { getStudyLanguageMeta } from '@/lib/i18n/languages';
 import { sanitizeUntrustedText } from '@/features/learning/rubric';
 import { budgetGuard } from '@/lib/server/budget';
 import {
@@ -43,36 +44,63 @@ export async function POST(req: Request) {
   }
 
   const { goal, dailyMinutes, language, chunks } = parsed.data;
-  const safeChunks = chunks.map((c) => ({
-    sourceId: c.sourceId,
-    page: c.page,
-    excerpt: sanitizeUntrustedText(c.excerpt),
-  }));
+  const cleanGoal = sanitizeUntrustedText(goal).trim();
+  if (cleanGoal.length < 2) {
+    return apiFailure('INVALID_INPUT', 'Study goal must not be empty', requestId, 400);
+  }
+
+  const safeChunks = chunks
+    .map((c) => ({
+      sourceId: c.sourceId.trim(),
+      page: c.page,
+      title: c.title?.trim(),
+      excerpt: sanitizeUntrustedText(c.excerpt).trim(),
+    }))
+    .filter((c) => c.sourceId.length > 0 && c.excerpt.length >= 5);
+
+  if (safeChunks.length === 0) {
+    return apiFailure('INVALID_INPUT', 'At least one non-empty source excerpt is required', requestId, 400);
+  }
 
   const snap = budgetGuard.getSnapshot();
   if (snap.aiEnabled && snap.hasKey && snap.remainingInr > 0.05) {
     try {
-      const userPrompt = JSON.stringify({ goal, dailyMinutes, language, chunks: safeChunks });
+      const langMeta = getStudyLanguageMeta(language);
+      const userPrompt = [
+        `Study Goal: ${cleanGoal}`,
+        `Daily Study Minutes: ${dailyMinutes}`,
+        `Target Language: ${langMeta.label} (${langMeta.nativeLabel}, code: ${language})`,
+        `Source Excerpts:\n${safeChunks
+          .map((c) => `[sourceId: ${c.sourceId}, page: ${c.page}${c.title ? `, title: ${c.title}` : ''}] ${c.excerpt}`)
+          .join('\n')}`,
+      ].join('\n\n');
+
       const res = await callSarvamChat({
         systemPrompt: PLANNER_SYSTEM_PROMPT,
         userPrompt,
         maxTokens: 750,
+        reasoningEffort: 'low',
+        jsonObject: true,
         requestId,
       });
 
-      const structured = extractJsonBlock<{ tasks?: PlannedTaskOut[] }>(res.content);
-      if (structured?.tasks && Array.isArray(structured.tasks) && structured.tasks.length > 0) {
+      const structured = extractJsonBlock<{ tasks?: PlannedTaskOut[] } | PlannedTaskOut[]>(res.content);
+      const taskList = Array.isArray(structured) ? structured : structured?.tasks;
+      if (taskList && Array.isArray(taskList) && taskList.length > 0) {
         const validIds = new Set(safeChunks.map((c) => c.sourceId));
-        const sanitizedTasks = structured.tasks.slice(0, 12).map((t, idx) => ({
-          title: String(t.title || `Study Task ${idx + 1}`).slice(0, 140),
-          chapterTitle: String(t.chapterTitle || goal).slice(0, 80),
-          objective: String(t.objective || 'Explain key concepts from the passage').slice(0, 260),
-          completionEvidence: String(t.completionEvidence || 'Complete short recall check').slice(0, 160),
-          plannedMinutes: Math.max(5, Math.min(45, Math.round(Number(t.plannedMinutes) || 15))),
-          sourceIds: Array.isArray(t.sourceIds)
-            ? t.sourceIds.filter((id) => validIds.has(id))
-            : [safeChunks[0].sourceId],
-        }));
+        const sanitizedTasks = taskList.slice(0, 12).map((t, idx) => {
+          const matchedIds = Array.isArray(t.sourceIds)
+            ? t.sourceIds.map(String).filter((id) => validIds.has(id))
+            : [];
+          return {
+            title: String(t.title || `Study Task ${idx + 1}`).trim().slice(0, 140),
+            chapterTitle: String(t.chapterTitle || cleanGoal).trim().slice(0, 80),
+            objective: String(t.objective || 'Explain key concepts from the passage').trim().slice(0, 260),
+            completionEvidence: String(t.completionEvidence || 'Complete short recall check').trim().slice(0, 160),
+            plannedMinutes: Math.max(5, Math.min(45, Math.round(Number(t.plannedMinutes) || 15))),
+            sourceIds: matchedIds.length > 0 ? matchedIds : [safeChunks[0].sourceId],
+          };
+        });
 
         return apiSuccess(
           {
@@ -93,8 +121,8 @@ export async function POST(req: Request) {
     const firstSentence = c.excerpt.split(/[.!?]\s/)[0]?.slice(0, 90) || `Topic ${idx + 1}`;
     const estMins = Math.max(10, Math.min(30, Math.round(c.excerpt.length / 25)));
     return {
-      title: `${chunks[idx]?.title || `Section ${idx + 1}`} • ${c.sourceId}`,
-      chapterTitle: chunks[idx]?.title || goal,
+      title: `${c.title || `Section ${idx + 1}`} • ${c.sourceId}`,
+      chapterTitle: c.title || cleanGoal,
       objective: `Study and recall: ${firstSentence}`,
       completionEvidence: `Recall core concept and cite [${c.sourceId} p.${c.page}]`,
       plannedMinutes: estMins,

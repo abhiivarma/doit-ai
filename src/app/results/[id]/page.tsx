@@ -21,10 +21,12 @@ export default function ResultsPage() {
   const { profile, refreshProfile, pushToast } = useApp();
 
   const [attempt, setAttempt] = useState<AttemptRecord | null>(null);
+  const [loadingAttempt, setLoadingAttempt] = useState(true);
   const [task, setTask] = useState<StudyTask | null>(null);
   const [chunks, setChunks] = useState<MaterialChunk[]>([]);
   const [showSource, setShowSource] = useState(false);
   const [followUpAnswer, setFollowUpAnswer] = useState('');
+  const [submittingFollowUp, setSubmittingFollowUp] = useState(false);
   const [completionResult, setCompletionResult] = useState<{
     xpAwarded: number;
     coinsAwarded: number;
@@ -36,19 +38,40 @@ export default function ResultsPage() {
   const [advancing, setAdvancing] = useState(false);
 
   useEffect(() => {
+    let active = true;
     async function load() {
-      const att = await db.attempts.get(attemptId);
-      if (!att) return;
-      setAttempt(att);
-      const t = await db.tasks.get(att.taskId);
-      if (t) {
-        setTask(t);
-        const allChunks = await db.chunks.toArray();
-        setChunks(retrieveGroundedChunks(allChunks, t));
+      try {
+        const att = await db.attempts.get(attemptId);
+        if (!active) return;
+        if (!att) {
+          setAttempt(null);
+          return;
+        }
+        setAttempt(att);
+        const t = await db.tasks.get(att.taskId);
+        if (!active) return;
+        if (t) {
+          setTask(t);
+          const allChunks = await db.chunks.toArray();
+          if (!active) return;
+          setChunks(retrieveGroundedChunks(allChunks, t));
+        }
+      } catch (err) {
+        if (!active) return;
+        pushToast({
+          title: 'Could not load results',
+          description: err instanceof Error ? err.message : 'IndexedDB read error.',
+          variant: 'warning',
+        });
+      } finally {
+        if (active) setLoadingAttempt(false);
       }
     }
     load();
-  }, [attemptId]);
+    return () => {
+      active = false;
+    };
+  }, [attemptId, pushToast]);
 
   const xpPreview =
     attempt?.verification === 'self_reported' || attempt?.verification === 'assisted'
@@ -59,32 +82,56 @@ export default function ResultsPage() {
 
   const handleFollowUpSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!attempt || !task || !followUpAnswer.trim()) return;
-    const combinedAnswer = `${attempt.answerText} ${followUpAnswer.trim()}`;
-    const res = await fetch('/api/grade', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        questionId: attempt.questionId,
-        taskId: task.id,
-        answer: combinedAnswer,
-        attemptKey: `${attempt.id}-followup`,
-        language: profile?.language ?? 'en-IN',
-        chunks: chunks.map((c) => ({ sourceId: c.sourceCode, page: c.page, excerpt: c.excerpt })),
-      }),
-    });
-    const json = (await res.json()) as {
-      ok: boolean;
-      data?: { mode: 'live_sarvam' | 'practice_demo'; feedback: AttemptRecord['feedback'] };
-    };
-    if (json.ok && json.data) {
+    if (!attempt || !task || !followUpAnswer.trim() || submittingFollowUp) return;
+    setSubmittingFollowUp(true);
+    try {
+      const combinedAnswer = `${attempt.answerText} ${followUpAnswer.trim()}`;
+      const res = await fetch('/api/grade', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          questionId: attempt.questionId,
+          taskId: task.id,
+          answer: combinedAnswer,
+          attemptKey: `${attempt.id}-followup`,
+          assisted: attempt.verification === 'assisted',
+          language: profile?.language ?? 'en-IN',
+          sealedRubricToken: attempt.sealedRubricToken,
+          chunks: chunks.map((c) => ({ sourceId: c.sourceCode, page: c.page, excerpt: c.excerpt })),
+        }),
+      });
+      const ct = res.headers.get('content-type') || '';
+      if (!res.ok || !ct.includes('application/json')) {
+        pushToast({
+          title: 'Follow-up grading failed',
+          description: `Server returned HTTP ${res.status}.`,
+          variant: 'warning',
+        });
+        return;
+      }
+      const json = (await res.json()) as {
+        ok: boolean;
+        data?: { mode: 'live_sarvam' | 'practice_demo'; feedback: AttemptRecord['feedback'] };
+        error?: { message?: string };
+      };
+      if (!json.ok || !json.data) {
+        pushToast({
+          title: 'Follow-up error',
+          description: json.error?.message ?? 'Could not grade follow-up response.',
+          variant: 'warning',
+        });
+        return;
+      }
+
+      const nextVerification =
+        attempt.verification === 'assisted' ? 'assisted' : json.data.mode;
       const updated: AttemptRecord = {
         ...attempt,
         answerText: combinedAnswer,
         points: json.data.feedback.totalEarned,
         maxPoints: json.data.feedback.totalMax,
         feedback: json.data.feedback,
-        verification: json.data.mode,
+        verification: nextVerification,
       };
       await db.attempts.put(updated);
       setAttempt(updated);
@@ -94,6 +141,14 @@ export default function ResultsPage() {
         title: `Updated score: ${updated.points}/${updated.maxPoints}`,
         variant: updated.feedback.accuracyPercent >= 90 ? 'success' : 'info',
       });
+    } catch (err) {
+      pushToast({
+        title: 'Follow-up failed',
+        description: err instanceof Error ? err.message : 'Network error.',
+        variant: 'warning',
+      });
+    } finally {
+      setSubmittingFollowUp(false);
     }
   };
 
@@ -106,12 +161,17 @@ export default function ResultsPage() {
         ownerId: attempt.ownerId,
         sessionId: attempt.sessionId,
         taskId: task.id,
+        attemptIds: [attempt.id],
         activeSeconds: sess?.activeSeconds ?? task.plannedMinutes * 60,
         verification: attempt.verification,
         accuracyPercent: attempt.feedback.accuracyPercent,
         markCompleted:
           attempt.feedback.accuracyPercent >= 70 || attempt.verification === 'self_reported',
       });
+
+      const isVerifiedMastery =
+        (attempt.verification === 'live_sarvam' || attempt.verification === 'practice_demo') &&
+        attempt.feedback.accuracyPercent >= 90;
 
       // Notify optional server completion endpoint idempotently
       fetch('/api/sessions/complete', {
@@ -121,7 +181,7 @@ export default function ResultsPage() {
           sessionId: attempt.sessionId,
           taskId: task.id,
           attemptIds: [attempt.id],
-          idempotencyKey: `${attempt.ownerId}:${task.id}:complete`,
+          idempotencyKey: `${attempt.ownerId}:${task.id}:${isVerifiedMastery ? 'mastery' : 'focus'}`,
           activeSeconds: sess?.activeSeconds ?? 0,
           verification: attempt.verification,
           accuracyPercent: attempt.feedback.accuracyPercent,
@@ -146,6 +206,12 @@ export default function ResultsPage() {
           variant: 'xp',
         });
       }
+    } catch (err) {
+      pushToast({
+        title: 'Could not save session completion',
+        description: err instanceof Error ? err.message : 'Local persistence error.',
+        variant: 'warning',
+      });
     } finally {
       setAdvancing(false);
     }
@@ -155,7 +221,9 @@ export default function ResultsPage() {
     return (
       <AppShell>
         <div className="max-w-2xl mx-auto py-12 text-center space-y-4">
-          <p className="text-sm text-[#8A8F98]">Loading recall evaluation...</p>
+          <p className="text-sm text-[#8A8F98]">
+            {loadingAttempt ? 'Loading recall evaluation...' : 'Recall attempt not found in local workspace.'}
+          </p>
           <Link href="/today">
             <Button variant="secondary">Return to Today</Button>
           </Link>
@@ -163,6 +231,8 @@ export default function ResultsPage() {
       </AppShell>
     );
   }
+
+  const primaryCitation = attempt.feedback.citedExcerpts[0];
 
   return (
     <AppShell>
@@ -198,16 +268,27 @@ export default function ResultsPage() {
                 onChange={(e) => setFollowUpAnswer(e.target.value)}
                 data-testid="followup-input"
                 placeholder="e.g., Because t½ = ln(2)/k, which has no [A]₀ term."
-                className="mt-2 w-full rounded-[8px] bg-[#08090A] border border-[#23252A] px-3.5 py-2 text-sm text-[#F7F8F8] placeholder:text-[#62666D]"
+                className="mt-2 w-full rounded-[8px] bg-[#08090A] border border-[#23252A] px-3.5 py-2 text-sm text-[#F7F8F8] placeholder:text-[#8594AA]"
               />
             </label>
-            <Button type="submit" variant="mint" data-testid="followup-submit-btn">
-              Submit Follow-Up
+            <Button
+              type="submit"
+              variant="mint"
+              disabled={submittingFollowUp}
+              data-testid="followup-submit-btn"
+            >
+              {submittingFollowUp ? 'Grading...' : 'Submit Follow-Up'}
             </Button>
           </form>
         )}
 
-        {showSource && <SourceViewer chunks={chunks} />}
+        {showSource && (
+          <SourceViewer
+            chunks={chunks}
+            activeSourceCode={primaryCitation?.sourceId}
+            activePage={primaryCitation?.page}
+          />
+        )}
 
         {/* Completion Celebration & Next Task Handoff */}
         {completionResult && (

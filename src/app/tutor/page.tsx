@@ -7,24 +7,34 @@ import { Button } from '@/components/ui/Button';
 import { Whiteboard } from '@/components/study/Whiteboard';
 import { SourceViewer } from '@/components/study/SourceViewer';
 import { MikoVoiceCallPanel } from '@/components/study/MikoVoiceCallPanel';
-import { VoiceRecorder } from '@/components/recall/Recorder';
+import { VoiceRecorder, type VoiceState } from '@/components/recall/Recorder';
 import { useWakeWordListener } from '@/components/study/WakeWordListener';
 import { StaticMiko } from '@/components/miko/StaticMiko';
 import { speechQueue } from '@/features/miko/speechQueue';
-import { STUDY_LANGUAGE_OPTIONS } from '@/lib/i18n/languages';
+import {
+  detectRequestedLanguageSwitch,
+  getStudyLanguageMeta,
+  STUDY_LANGUAGE_OPTIONS,
+} from '@/lib/i18n/languages';
 import { detectConversationalCheck } from '@/features/miko/wakeWord';
 import { useApp } from '@/components/providers/AppProvider';
+import { CHEMISTRY_COURSE_ID } from '@/fixtures/chemistry';
 import { resolveActiveCourse } from '@/lib/local/activeCourse';
 import { db, GUEST_OWNER_ID, seedChemistryDemo } from '@/lib/local/db';
 import { chunkExtractedPages, sortChunksInOrder } from '@/features/learning/chunk';
 import { readDocumentWithSarvamOrLocal } from '@/features/learning/docReader';
-import { sortQuestionsInOrder, type SeparatedQuestionItem } from '@/features/learning/questionSplit';
+import {
+  craftOrderedAiStyleQuestionsLocally,
+  sortQuestionsInOrder,
+  type SeparatedQuestionItem,
+} from '@/features/learning/questionSplit';
 import { retrieveGroundedChunks } from '@/features/learning/retrieve';
 import { createId } from '@/lib/utils';
-import type { MaterialChunk, StudyLanguage, StudyTask, WhiteboardOp } from '@/lib/contracts/entities';
+import type { Course, MaterialChunk, StudyLanguage, StudyTask, WhiteboardOp } from '@/lib/contracts/entities';
 
 export default function TutorPage() {
   const { profile, capabilities, pushToast, updateProfile, updatePreferences } = useApp();
+  const [courses, setCourses] = useState<Course[]>([]);
   const [tasks, setTasks] = useState<StudyTask[]>([]);
   const [chunks, setChunks] = useState<MaterialChunk[]>([]);
   const [selectedTaskId, setSelectedTaskId] = useState('task-ck-02');
@@ -32,20 +42,36 @@ export default function TutorPage() {
   const [question, setQuestion] = useState('Why does doubling initial concentration leave first-order half-life unchanged?');
   const [loading, setLoading] = useState(false);
   const [speaking, setSpeaking] = useState(false);
+  const [recorderVoiceState, setRecorderVoiceState] = useState<VoiceState>('idle');
   const [handsFreeDiscuss, setHandsFreeDiscuss] = useState(false);
   const [callActive, setCallActive] = useState(false);
+  const callActiveRef = useRef(false);
   const [mutedMic, setMutedMic] = useState(false);
   const [callThinking, setCallThinking] = useState(false);
   const [lastHeardLine, setLastHeardLine] = useState<string | null>(null);
   const [lastMikoLine, setLastMikoLine] = useState<string | null>(null);
   const callHistoryRef = useRef<Array<{ role: 'learner' | 'miko'; text: string }>>([]);
+  const teachAbortRef = useRef<AbortController | null>(null);
+  const callAbortRef = useRef<AbortController | null>(null);
+  const pendingQueryRef = useRef<string | null>(null);
+
   const [generatingQuestions, setGeneratingQuestions] = useState(false);
   const [readingDocument, setReadingDocument] = useState(false);
   const [docClassMode, setDocClassMode] = useState<'explain_class' | 'ask_questions'>('explain_class');
   const [classLecture, setClassLecture] = useState<string | null>(null);
   const [orderedQuestions, setOrderedQuestions] = useState<SeparatedQuestionItem[]>([]);
+  const [translateTargetLang, setTranslateTargetLang] = useState<StudyLanguage>('hi-IN');
+  const [translatingReply, setTranslatingReply] = useState(false);
+  const [translatedResult, setTranslatedResult] = useState<{
+    mode?: 'live_sarvam' | 'practice_demo';
+    languageLabel: string;
+    translatedText: string;
+    romanizedCaption?: string;
+    detectedSourceLanguage?: string | null;
+  } | null>(null);
   const [response, setResponse] = useState<{
     mode: string;
+    language?: StudyLanguage;
     explanation: string;
     workedExample: string;
     checkQuestion: string;
@@ -53,8 +79,13 @@ export default function TutorPage() {
     citations: Array<{ sourceId: string; page: number; excerpt: string }>;
     whiteboardOps: WhiteboardOp[];
   } | null>(null);
-  const [activeCite, setActiveCite] = useState<string | undefined>(undefined);
+  const [activeCite, setActiveCite] = useState<{
+    sourceId: string;
+    page?: number;
+    seq: number;
+  } | null>(null);
 
+  // 1. Speech queue configuration only (never reloads tasks or stops voice switch previews)
   useEffect(() => {
     speechQueue.configure({
       muted: profile?.preferences.muted ?? false,
@@ -64,25 +95,6 @@ export default function TutorPage() {
       voiceIdTe: profile?.preferences.voiceIdTe ?? 'kavya',
       onSpeakingState: setSpeaking,
     });
-    async function load() {
-      await seedChemistryDemo();
-      const [allCourses, t, c] = await Promise.all([
-        db.courses.toArray(),
-        db.tasks.orderBy('orderIndex').toArray(),
-        db.chunks.toArray(),
-      ]);
-      setTasks(t);
-      setChunks(sortChunksInOrder(c));
-      const active = resolveActiveCourse(allCourses);
-      if (active) {
-        const firstForActive = t.find((task) => task.courseId === active.id);
-        if (firstForActive) {
-          setSelectedTaskId(firstForActive.id);
-        }
-      }
-    }
-    load();
-    return () => speechQueue.stopAll();
   }, [
     profile?.preferences.muted,
     profile?.preferences.textOnlyMode,
@@ -90,6 +102,69 @@ export default function TutorPage() {
     profile?.preferences.voiceIdEn,
     profile?.preferences.voiceIdTe,
   ]);
+
+  // 2. Mount-only workspace load + optional ?q= handoff from /library
+  useEffect(() => {
+    let active = true;
+    const urlParams =
+      typeof window !== 'undefined' ? new URLSearchParams(window.location.search) : null;
+    const initialQ = urlParams?.get('q')?.trim() || '';
+    if (initialQ) {
+      pendingQueryRef.current = initialQ;
+      queueMicrotask(() => {
+        if (active) setQuestion(initialQ);
+      });
+    }
+
+    async function load() {
+      try {
+        await seedChemistryDemo();
+        const [allCourses, t, c] = await Promise.all([
+          db.courses.toArray(),
+          db.tasks.orderBy('orderIndex').toArray(),
+          db.chunks.toArray(),
+        ]);
+        if (!active) return;
+        setCourses(allCourses);
+        setTasks(t);
+        setChunks(sortChunksInOrder(c));
+        const activeCourse = resolveActiveCourse(allCourses);
+        if (activeCourse) {
+          const firstForActive = t.find((task) => task.courseId === activeCourse.id);
+          if (firstForActive) {
+            setSelectedTaskId(firstForActive.id);
+          }
+        }
+      } catch (err) {
+        if (!active) return;
+        pushToast({
+          title: 'Could not load tutor workspace',
+          description: err instanceof Error ? err.message : 'IndexedDB read error.',
+          variant: 'warning',
+        });
+      }
+    }
+    load();
+    return () => {
+      active = false;
+    };
+  }, [pushToast]);
+
+  // 3. Unmount-only speech & network abort cleanup
+  useEffect(() => {
+    return () => {
+      callActiveRef.current = false;
+      teachAbortRef.current?.abort();
+      callAbortRef.current?.abort();
+      speechQueue.stopAll();
+    };
+  }, []);
+
+  const profileLanguage = profile?.language ?? 'en-IN';
+  const profileMikoName = profile?.preferences.mikoName ?? 'MIKO';
+  const profileRomanizedCaptions = profile?.preferences.romanizedTeluguCaptions ?? true;
+  const profileVoiceEn = profile?.preferences.voiceIdEn ?? 'priya';
+  const profileVoiceTe = profile?.preferences.voiceIdTe ?? 'kavya';
 
   const selectedTask = useMemo(
     () => tasks.find((t) => t.id === selectedTaskId) ?? null,
@@ -104,9 +179,27 @@ export default function TutorPage() {
     return sortChunksInOrder(scoped.length > 0 ? scoped : chunks);
   }, [chunks, selectedTask, showAllSources]);
 
+  const resolveSpeakerForLang = useCallback(
+    (lang: StudyLanguage) => {
+      if (lang === 'en-IN') return profileVoiceEn;
+      if (lang === 'te-IN' || lang === 'mixed-te-en') {
+        return profileVoiceTe;
+      }
+      return getStudyLanguageMeta(lang).defaultSpeaker;
+    },
+    [profileVoiceEn, profileVoiceTe]
+  );
+
   const generateSortedQuestions = useCallback(async () => {
     const sourceList = viewerChunks.length > 0 ? viewerChunks : chunks;
-    if (sourceList.length === 0) return;
+    if (sourceList.length === 0) {
+      pushToast({
+        title: 'No study excerpts available',
+        description: 'Upload a document or paste notes first to generate sorted practice questions.',
+        variant: 'info',
+      });
+      return;
+    }
     setGeneratingQuestions(true);
     try {
       const joined = sourceList
@@ -120,23 +213,45 @@ export default function TutorPage() {
         body: JSON.stringify({
           title: selectedTask?.chapterTitle || selectedTask?.title || 'Study Practice',
           text: joined,
-          language: profile?.language ?? 'en-IN',
+          language: profileLanguage,
         }),
       });
+      const ct = res.headers.get('content-type') || '';
+      if (!res.ok || !ct.includes('application/json')) {
+        throw new Error(`Analyze returned HTTP ${res.status}`);
+      }
       const json = (await res.json()) as {
         ok: boolean;
         data?: { classExplanation?: string; separatedQuestions?: SeparatedQuestionItem[] };
+        error?: { message?: string };
       };
-      if (json.ok && json.data) {
-        if (json.data.classExplanation) setClassLecture(json.data.classExplanation);
-        if (json.data.separatedQuestions) {
-          setOrderedQuestions(sortQuestionsInOrder(json.data.separatedQuestions));
-        }
+      if (!json.ok || !json.data) {
+        throw new Error(json.error?.message ?? 'Could not analyze excerpts.');
       }
+      if (json.data.classExplanation) setClassLecture(json.data.classExplanation);
+      if (json.data.separatedQuestions) {
+        setOrderedQuestions(sortQuestionsInOrder(json.data.separatedQuestions));
+      }
+    } catch {
+      const joined = sourceList
+        .slice(0, 8)
+        .map((c) => `[Page ${c.page}] ${c.title}: ${c.excerpt}`)
+        .join('\n\n');
+      const localQs = craftOrderedAiStyleQuestionsLocally(
+        joined,
+        selectedTask?.chapterTitle || selectedTask?.title || 'Study Practice',
+        6
+      );
+      setOrderedQuestions(localQs);
+      pushToast({
+        title: 'Generated local ordered practice questions',
+        description: 'Live analyzer unavailable — built fresh local concept questions in page order.',
+        variant: 'info',
+      });
     } finally {
       setGeneratingQuestions(false);
     }
-  }, [chunks, profile?.language, selectedTask, viewerChunks]);
+  }, [chunks, profileLanguage, pushToast, selectedTask, viewerChunks]);
 
   const askTutor = useCallback(
     async (lang?: StudyLanguage, customQuestion?: string, overrideChunks?: MaterialChunk[]) => {
@@ -145,10 +260,17 @@ export default function TutorPage() {
       if (!q) return;
       if (customQuestion) setQuestion(customQuestion);
 
-      const hearing = detectConversationalCheck(q, profile?.preferences.mikoName ?? 'MIKO');
+      const switchedLang = !lang ? detectRequestedLanguageSwitch(q) : null;
+      const chosenLang: StudyLanguage = lang ?? switchedLang ?? profileLanguage;
+      if (switchedLang && switchedLang !== profileLanguage) {
+        void updateProfile({ language: switchedLang });
+      }
+
+      const hearing = detectConversationalCheck(q, profileMikoName);
       if (hearing.matched) {
         setResponse({
           mode: 'live_voice_check',
+          language: chosenLang,
           explanation: hearing.replyText,
           workedExample: '',
           checkQuestion: 'Ask any topic doubt aloud or type a question below!',
@@ -158,27 +280,44 @@ export default function TutorPage() {
         speechQueue.speak({
           id: `tutor-hear-${Date.now()}`,
           priority: 2,
+          speaker: resolveSpeakerForLang(chosenLang),
           text: hearing.replyText,
-          language: lang ?? profile?.language ?? 'en-IN',
+          language: chosenLang,
         });
         return;
       }
 
-      setLoading(true);
-      try {
-        const task = tasks.find((t) => t.id === selectedTaskId);
-        const pool = overrideChunks ?? chunks;
-        const relevant = overrideChunks ? sortChunksInOrder(overrideChunks).slice(0, 4) : retrieveGroundedChunks(pool, task, q);
-        const chosenLang = lang ?? profile?.language ?? 'en-IN';
+      const task = tasks.find((t) => t.id === selectedTaskId);
+      const pool = overrideChunks ?? chunks;
+      const relevant = overrideChunks
+        ? sortChunksInOrder(overrideChunks).slice(0, 4)
+        : retrieveGroundedChunks(pool, task, q);
 
+      if (relevant.length === 0) {
+        pushToast({
+          title: 'Upload study notes first',
+          description: 'No source chunks found for this course yet. Upload a PDF/image or paste notes above.',
+          variant: 'warning',
+        });
+        return;
+      }
+
+      teachAbortRef.current?.abort();
+      const controller = new AbortController();
+      teachAbortRef.current = controller;
+
+      setLoading(true);
+      setTranslatedResult(null);
+      try {
         const res = await fetch('/api/teach', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
+          signal: controller.signal,
           body: JSON.stringify({
             question: q,
             topicTitle: task?.title ?? 'Class Document Topic',
             language: chosenLang,
-            romanizedCaptions: profile?.preferences.romanizedTeluguCaptions ?? true,
+            romanizedCaptions: profileRomanizedCaptions,
             chunks: relevant.map((c) => ({
               sourceId: c.sourceCode,
               page: c.page,
@@ -186,44 +325,93 @@ export default function TutorPage() {
             })),
           }),
         });
+        const ct = res.headers.get('content-type') || '';
+        if (!res.ok || !ct.includes('application/json')) {
+          pushToast({
+            title: 'Tutor unavailable',
+            description: `Could not reach explanation service (HTTP ${res.status}).`,
+            variant: 'warning',
+          });
+          return;
+        }
         const json = (await res.json()) as {
           ok: boolean;
           data?: NonNullable<typeof response>;
+          error?: { message?: string };
         };
-        if (json.ok && json.data) {
-          setResponse(json.data);
-          // MIKO talks aloud automatically with Sarvam Bulbul voice and asks the follow-up check question!
-          const spokenReply = json.data.checkQuestion
-            ? `${json.data.explanation} Quick question for you: ${json.data.checkQuestion}`
-            : json.data.explanation;
-          speechQueue.speak({
-            id: `tutor-${Date.now()}`,
-            priority: 2,
-            text: spokenReply,
-            romanizedCaption: json.data.romanizedCaption,
-            language: chosenLang,
+        if (controller.signal.aborted) return;
+        if (!json.ok || !json.data) {
+          pushToast({
+            title: 'Explanation error',
+            description: json.error?.message ?? 'Could not explain this question.',
+            variant: 'warning',
           });
+          return;
         }
+        const effectiveLang = (json.data.language ?? chosenLang) as StudyLanguage;
+        setResponse({ ...json.data, language: effectiveLang });
+        // MIKO talks aloud automatically with Sarvam Bulbul voice and asks the follow-up check question!
+        const spokenReply = json.data.checkQuestion
+          ? `${json.data.explanation} Quick question for you: ${json.data.checkQuestion}`
+          : json.data.explanation;
+        speechQueue.speak({
+          id: `tutor-${Date.now()}`,
+          priority: 2,
+          speaker: resolveSpeakerForLang(effectiveLang),
+          text: spokenReply,
+          romanizedCaption: json.data.romanizedCaption,
+          language: effectiveLang,
+        });
+      } catch (err) {
+        if (err instanceof Error && err.name === 'AbortError') return;
+        pushToast({
+          title: 'Tutor request failed',
+          description: err instanceof Error ? err.message : 'Network error.',
+          variant: 'warning',
+        });
       } finally {
-        setLoading(false);
+        if (teachAbortRef.current === controller) {
+          setLoading(false);
+        }
       }
     },
-    [chunks, profile?.language, profile?.preferences.mikoName, profile?.preferences.romanizedTeluguCaptions, question, selectedTaskId, tasks]
+    [
+      chunks,
+      profileLanguage,
+      profileMikoName,
+      profileRomanizedCaptions,
+      pushToast,
+      question,
+      resolveSpeakerForLang,
+      selectedTaskId,
+      tasks,
+      updateProfile,
+    ]
   );
+
+  // Trigger ?q= handoff once chunks have loaded
+  useEffect(() => {
+    const queued = pendingQueryRef.current;
+    if (!queued || chunks.length === 0) return;
+    pendingQueryRef.current = null;
+    void askTutor(undefined, queued);
+  }, [askTutor, chunks.length]);
 
   const handleVoiceCallTurn = useCallback(
     async (spokenText: string) => {
       const clean = spokenText.trim();
-      if (!clean) return;
+      if (!clean || !callActiveRef.current) return;
       speechQueue.unlockAudio();
       setLastHeardLine(clean);
 
-      const mikoName = profile?.preferences.mikoName ?? 'MIKO';
-      const targetLang = profile?.language ?? 'en-IN';
-      const preferredVoice = profile?.preferences.voiceIdEn ?? 'priya';
-      const activeSpeaker = targetLang === 'te-IN' ? (profile?.preferences.voiceIdTe ?? 'kavya') : preferredVoice;
+      const switched = detectRequestedLanguageSwitch(clean);
+      const targetLang: StudyLanguage = switched ?? profileLanguage;
+      if (switched && switched !== profileLanguage) {
+        void updateProfile({ language: switched });
+      }
+      const activeSpeaker = resolveSpeakerForLang(targetLang);
 
-      const hearing = detectConversationalCheck(clean, mikoName);
+      const hearing = detectConversationalCheck(clean, profileMikoName);
       if (hearing.matched) {
         setLastMikoLine(hearing.replyText);
         callHistoryRef.current = [
@@ -236,24 +424,37 @@ export default function TutorPage() {
           priority: 2,
           speaker: activeSpeaker,
           text: hearing.replyText,
-          language: targetLang === 'en-IN' && activeSpeaker === 'kavya' ? 'te-IN' : targetLang,
+          language: targetLang,
         });
         return;
       }
 
+      const task = tasks.find((t) => t.id === selectedTaskId);
+      const relevant = retrieveGroundedChunks(chunks, task, clean);
+      if (relevant.length === 0) {
+        pushToast({
+          title: 'No course sources found',
+          description: 'Upload notes or select a course with sources to talk through them.',
+          variant: 'info',
+        });
+        return;
+      }
+
+      callAbortRef.current?.abort();
+      const controller = new AbortController();
+      callAbortRef.current = controller;
+
       setCallThinking(true);
       try {
-        const task = tasks.find((t) => t.id === selectedTaskId);
-        const relevant = retrieveGroundedChunks(chunks, task, clean);
-
         const res = await fetch('/api/teach', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
+          signal: controller.signal,
           body: JSON.stringify({
             question: clean.slice(0, 580),
             topicTitle: task?.title ?? 'Voice Study Call',
             language: targetLang,
-            romanizedCaptions: profile?.preferences.romanizedTeluguCaptions ?? true,
+            romanizedCaptions: profileRomanizedCaptions,
             callMode: true,
             conversationHistory: callHistoryRef.current.slice(-6),
             chunks: relevant.map((c) => ({
@@ -263,12 +464,17 @@ export default function TutorPage() {
             })),
           }),
         });
+        const ct = res.headers.get('content-type') || '';
+        if (!res.ok || !ct.includes('application/json')) return;
         const json = (await res.json()) as {
           ok: boolean;
           data?: NonNullable<typeof response>;
         };
+        if (controller.signal.aborted || !callActiveRef.current) return;
         if (json.ok && json.data) {
           const reply = json.data.explanation;
+          const resolvedLang = (json.data.language ?? targetLang) as StudyLanguage;
+          const resolvedSpeaker = resolveSpeakerForLang(resolvedLang);
           setLastMikoLine(reply);
           callHistoryRef.current = [
             ...callHistoryRef.current,
@@ -279,6 +485,7 @@ export default function TutorPage() {
           if (json.data.whiteboardOps && json.data.whiteboardOps.length > 0) {
             setResponse((prev) => ({
               mode: json.data!.mode,
+              language: resolvedLang,
               explanation: reply,
               workedExample: json.data!.workedExample || prev?.workedExample || '',
               checkQuestion: json.data!.checkQuestion || '',
@@ -291,25 +498,35 @@ export default function TutorPage() {
           speechQueue.speak({
             id: `call-reply-${Date.now()}`,
             priority: 2,
-            speaker: activeSpeaker,
+            speaker: resolvedSpeaker,
             text: reply,
             romanizedCaption: json.data.romanizedCaption,
-            language: targetLang === 'en-IN' && activeSpeaker === 'kavya' ? 'te-IN' : targetLang,
+            language: resolvedLang,
           });
         }
+      } catch (err) {
+        if (err instanceof Error && err.name === 'AbortError') return;
+        pushToast({
+          title: 'Voice call response failed',
+          description: err instanceof Error ? err.message : 'Network error.',
+          variant: 'warning',
+        });
       } finally {
-        setCallThinking(false);
+        if (callAbortRef.current === controller) {
+          setCallThinking(false);
+        }
       }
     },
     [
       chunks,
-      profile?.language,
-      profile?.preferences.mikoName,
-      profile?.preferences.romanizedTeluguCaptions,
-      profile?.preferences.voiceIdEn,
-      profile?.preferences.voiceIdTe,
+      profileLanguage,
+      profileMikoName,
+      profileRomanizedCaptions,
+      pushToast,
+      resolveSpeakerForLang,
       selectedTaskId,
       tasks,
+      updateProfile,
     ]
   );
 
@@ -332,10 +549,17 @@ export default function TutorPage() {
         return;
       }
 
-      const courseId = selectedTask?.courseId ?? 'course-ap-chem-demo';
+      const activeCourse = resolveActiveCourse(courses);
+      const courseId = selectedTask?.courseId ?? activeCourse?.id ?? CHEMISTRY_COURSE_ID;
       const matId = createId('mat');
-      const existingCount = await db.materials.count();
-      const sourceCode = `${readRes.sourcePrefix}-${String(existingCount + 1).padStart(2, '0')}`;
+      const existingMats = await db.materials.toArray();
+      const escaped = readRes.sourcePrefix.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      const re = new RegExp(`^${escaped}-(\\d+)$`, 'i');
+      const maxNum = existingMats.reduce((max, m) => {
+        const match = m.sourceCode.match(re);
+        return match ? Math.max(max, Number(match[1])) : max;
+      }, 0);
+      const sourceCode = `${readRes.sourcePrefix}-${String(maxNum + 1).padStart(2, '0')}`;
       const docTitle = file.name.replace(/\.[^.]+$/, '');
       const sortedPages = [...readRes.pages].sort((a, b) => a.page - b.page);
       const docChunks = sortChunksInOrder(
@@ -360,31 +584,50 @@ export default function TutorPage() {
           pageCount: sortedPages.length,
           createdAt: new Date().toISOString(),
         });
-        await db.chunks.bulkPut(docChunks);
+        if (docChunks.length > 0) {
+          await db.chunks.bulkPut(docChunks);
+        }
       });
 
       const allSorted = sortChunksInOrder(await db.chunks.toArray());
       setChunks(allSorted);
-      setActiveCite(sourceCode);
+      setActiveCite({ sourceId: sourceCode, page: sortedPages[0]?.page ?? 1, seq: Date.now() });
       setShowAllSources(false);
 
       const rawText = sortedPages.map((p) => `[Page ${p.page}]\n${p.text}`).join('\n\n').slice(0, 8000);
-      const analyzeRes = await fetch('/api/materials/analyze', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          title: docTitle,
-          text: rawText,
-          language: profile?.language ?? 'en-IN',
-        }),
-      });
-      const analyzeJson = (await analyzeRes.json()) as {
-        ok: boolean;
-        data?: { classExplanation?: string; separatedQuestions?: SeparatedQuestionItem[] };
-      };
-      const qs = analyzeJson.data?.separatedQuestions ? sortQuestionsInOrder(analyzeJson.data.separatedQuestions) : [];
+      let qs: SeparatedQuestionItem[] = [];
+      let classExpl: string | undefined;
+      try {
+        const analyzeRes = await fetch('/api/materials/analyze', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            title: docTitle,
+            text: rawText,
+            language: profile?.language ?? 'en-IN',
+          }),
+        });
+        const ct = analyzeRes.headers.get('content-type') || '';
+        if (analyzeRes.ok && ct.includes('application/json')) {
+          const analyzeJson = (await analyzeRes.json()) as {
+            ok: boolean;
+            data?: { classExplanation?: string; separatedQuestions?: SeparatedQuestionItem[] };
+          };
+          if (analyzeJson.ok && analyzeJson.data) {
+            qs = analyzeJson.data.separatedQuestions
+              ? sortQuestionsInOrder(analyzeJson.data.separatedQuestions)
+              : [];
+            classExpl = analyzeJson.data.classExplanation;
+          }
+        }
+      } catch {
+        // fallback below
+      }
+      if (qs.length === 0) {
+        qs = craftOrderedAiStyleQuestionsLocally(rawText, docTitle, 6);
+      }
       if (qs.length > 0) setOrderedQuestions(qs);
-      if (analyzeJson.data?.classExplanation) setClassLecture(analyzeJson.data.classExplanation);
+      if (classExpl) setClassLecture(classExpl);
 
       pushToast({
         title: `${readRes.usedSarvamDocAi ? 'Sarvam Document Reader:' : 'Document loaded:'} ${file.name}`,
@@ -392,11 +635,13 @@ export default function TutorPage() {
         variant: 'success',
       });
 
+      const activeLang = profile?.language ?? 'en-IN';
       if (docClassMode === 'explain_class') {
-        const cleanLecture = analyzeJson.data?.classExplanation?.trim();
+        const cleanLecture = classExpl?.trim();
         if (cleanLecture) {
           setResponse({
             mode: 'live_sarvam_doc_class',
+            language: activeLang,
             explanation: cleanLecture,
             workedExample: qs[0]?.question ? `Example Focus: ${qs[0].question}` : '',
             checkQuestion: qs[0]?.question ?? 'Try summarizing this lesson in your own words.',
@@ -416,8 +661,9 @@ export default function TutorPage() {
           speechQueue.speak({
             id: `tutor-doc-class-${Date.now()}`,
             priority: 2,
+            speaker: resolveSpeakerForLang(activeLang),
             text: cleanLecture,
-            language: profile?.language ?? 'en-IN',
+            language: activeLang,
           });
         } else {
           await askTutor(undefined, `Explain the core topic from "${docTitle}" clearly for class with a worked example.`, docChunks);
@@ -426,18 +672,28 @@ export default function TutorPage() {
         speechQueue.speak({
           id: `tutor-doc-q1-${Date.now()}`,
           priority: 2,
+          speaker: resolveSpeakerForLang(activeLang),
           text: `Here is your first direct question from ${docTitle}: ${qs[0].question}`,
-          language: profile?.language ?? 'en-IN',
+          language: activeLang,
         });
       }
+    } catch (err) {
+      pushToast({
+        title: 'Document upload failed',
+        description: err instanceof Error ? err.message : 'Could not process document.',
+        variant: 'warning',
+      });
     } finally {
       setReadingDocument(false);
     }
   };
 
+  const recorderActive =
+    recorderVoiceState === 'listening' || recorderVoiceState === 'processing';
+
   const { status: wakeStatus, lastHeard } = useWakeWordListener({
-    enabled: handsFreeDiscuss && !callActive,
-    suspended: speaking || loading || callActive,
+    enabled: handsFreeDiscuss && !callActive && !recorderActive,
+    suspended: speaking || loading || callActive || recorderActive,
     mikoName: profile?.preferences.mikoName ?? 'MIKO',
     language: profile?.language ?? 'en-IN',
     onWake: ({ trailingQuery, rawHeard }) => {
@@ -446,16 +702,21 @@ export default function TutorPage() {
       if (q && q.split(/\s+/).filter(Boolean).length >= 2) {
         void askTutor(undefined, q);
       } else {
+        const lang = profile?.language ?? 'en-IN';
         speechQueue.speak({
           id: `tutor-ack-${Date.now()}`,
           priority: 2,
+          speaker: resolveSpeakerForLang(lang),
           text: `Yes ${profile?.displayName || ''}, I'm listening! Ask your question and we will talk through it together.`,
-          language: profile?.language ?? 'en-IN',
+          language: lang,
         });
       }
     },
     onUnsupported: () => setHandsFreeDiscuss(false),
   });
+
+  const activeProfileLang = profile?.language ?? 'en-IN';
+  const activeVoiceId = resolveSpeakerForLang(activeProfileLang);
 
   return (
     <AppShell>
@@ -495,7 +756,7 @@ export default function TutorPage() {
             </button>
             <select
               aria-label="Tutor Sarvam language"
-              value={profile?.language ?? 'en-IN'}
+              value={activeProfileLang}
               onChange={(e) => {
                 speechQueue.unlockAudio();
                 const nextLang = e.target.value as StudyLanguage;
@@ -522,8 +783,10 @@ export default function TutorPage() {
               </span>
             )}
             <select
+              aria-label="Tutor study task"
               value={selectedTaskId}
               onChange={(e) => setSelectedTaskId(e.target.value)}
+              style={{ colorScheme: 'dark' }}
               className="w-full sm:w-auto max-w-full rounded-[8px] bg-[#0F1011] border border-[#23252A] px-3 py-2 text-xs text-[#F7F8F8]"
             >
               {tasks.map((t) => (
@@ -538,8 +801,8 @@ export default function TutorPage() {
         {/* Live Direct Voice Call Mode (Talk naturally back-and-forth without sending text messages) */}
         <MikoVoiceCallPanel
           mikoName={profile?.preferences.mikoName ?? 'MIKO'}
-          language={profile?.language ?? 'en-IN'}
-          selectedVoice={profile?.preferences.voiceIdEn ?? 'priya'}
+          language={activeProfileLang}
+          selectedVoice={activeVoiceId}
           callActive={callActive}
           mutedMic={mutedMic}
           mikoSpeaking={speaking}
@@ -547,28 +810,31 @@ export default function TutorPage() {
           lastHeardLine={lastHeardLine}
           lastMikoLine={lastMikoLine}
           onToggleCall={(next) => {
+            callActiveRef.current = next;
             setCallActive(next);
             setMutedMic(false);
             if (next) {
               setHandsFreeDiscuss(false);
               callHistoryRef.current = [];
-              const targetLang = profile?.language ?? 'en-IN';
-              const preferredVoice = profile?.preferences.voiceIdEn ?? 'priya';
               const greet = `Hey! I'm on the call with you now. Whatever you're studying or stuck on, just talk to me naturally.`;
               setLastMikoLine(greet);
               speechQueue.speak({
                 id: `call-start-${Date.now()}`,
                 priority: 2,
-                speaker: targetLang === 'te-IN' ? (profile?.preferences.voiceIdTe ?? 'kavya') : preferredVoice,
+                speaker: activeVoiceId,
                 text: greet,
-                language: targetLang === 'en-IN' && preferredVoice === 'kavya' ? 'te-IN' : targetLang,
+                language: activeProfileLang,
               });
             } else {
+              callAbortRef.current?.abort();
+              setCallThinking(false);
               speechQueue.stopAll();
             }
           }}
           onToggleMicMute={() => setMutedMic((m) => !m)}
           onInterrupt={() => {
+            callAbortRef.current?.abort();
+            setCallThinking(false);
             speechQueue.stopAll();
           }}
           onSelectVoice={(voiceId) => {
@@ -582,7 +848,7 @@ export default function TutorPage() {
               priority: 2,
               speaker: voiceId,
               text: `Switched to Sarvam's ${label} voice. Keep going whenever you're ready!`,
-              language: voiceId === 'kavya' ? 'te-IN' : (profile?.language ?? 'en-IN'),
+              language: voiceId === 'kavya' ? 'te-IN' : activeProfileLang,
             });
           }}
           onSpokenTurn={handleVoiceCallTurn}
@@ -592,10 +858,11 @@ export default function TutorPage() {
         <div className="rounded-[12px] bg-[#0F1011] border border-[#23252A] p-4 space-y-3">
           {!callActive && (
             <VoiceRecorder
-              language={profile?.language ?? 'en-IN'}
+              language={activeProfileLang}
               liveSarvamReady={capabilities.liveSarvamReady}
               autoSendOnSilence
               label="Ask by Voice (Auto-Send & Speak)"
+              onStateChange={setRecorderVoiceState}
               onTranscript={(text) => askTutor(undefined, text)}
             />
           )}
@@ -605,7 +872,7 @@ export default function TutorPage() {
               value={question}
               onChange={(e) => setQuestion(e.target.value)}
               placeholder="Ask a doubt grounded in your study notes..."
-              className="flex-1 rounded-[8px] bg-[#08090A] border border-[#23252A] px-3.5 py-2 text-sm text-[#F7F8F8] placeholder:text-[#62666D]"
+              className="flex-1 rounded-[8px] bg-[#08090A] border border-[#23252A] px-3.5 py-2 text-sm text-[#F7F8F8] placeholder:text-[#8594AA]"
             />
             <Button variant="mint" onClick={() => askTutor()} disabled={loading}>
               <Send className="w-4 h-4" />
@@ -644,14 +911,16 @@ export default function TutorPage() {
               {classLecture && (
                 <button
                   type="button"
-                  onClick={() =>
+                  onClick={() => {
+                    speechQueue.unlockAudio();
                     speechQueue.speak({
                       id: `class-lec-${Date.now()}`,
                       priority: 2,
+                      speaker: activeVoiceId,
                       text: classLecture,
-                      language: profile?.language ?? 'en-IN',
-                    })
-                  }
+                      language: activeProfileLang,
+                    });
+                  }}
                   className="text-[#D0D6E0] hover:text-[#F7F8F8] inline-flex items-center gap-1 underline"
                 >
                   <Volume2 className="w-3 h-3" />
@@ -681,14 +950,18 @@ export default function TutorPage() {
                 <span className="font-semibold text-[#F7F8F8]">MIKO Explanation ({response.mode})</span>
                 <button
                   type="button"
-                  onClick={() =>
+                  onClick={() => {
+                    speechQueue.unlockAudio();
+                    const replyLang = response.language ?? activeProfileLang;
                     speechQueue.speak({
                       id: `replay-${Date.now()}`,
                       priority: 2,
+                      speaker: resolveSpeakerForLang(replyLang),
                       text: response.explanation,
-                      language: profile?.language ?? 'en-IN',
-                    })
-                  }
+                      romanizedCaption: response.romanizedCaption,
+                      language: replyLang,
+                    });
+                  }}
                   className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-[#141516] border border-[#23252A] text-[#D0D6E0] hover:border-[#D0D6E0]"
                 >
                   <Volume2 className="w-3 h-3" />
@@ -700,7 +973,9 @@ export default function TutorPage() {
                   <button
                     key={idx}
                     type="button"
-                    onClick={() => setActiveCite(c.sourceId)}
+                    onClick={() =>
+                      setActiveCite({ sourceId: c.sourceId, page: c.page, seq: Date.now() + idx })
+                    }
                     className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-[#27A644]/15 border border-[#27A644]/35 text-[#27A644] font-medium hover:brightness-110"
                   >
                     <BookOpen className="w-3 h-3" />
@@ -712,7 +987,129 @@ export default function TutorPage() {
 
             <p className="text-base text-[#F7F8F8] leading-relaxed max-w-3xl">{response.explanation}</p>
             {response.romanizedCaption && (
-              <p className="text-xs text-[#8A8F98] italic">Romanized Telugu: {response.romanizedCaption}</p>
+              <p className="text-xs text-[#8A8F98] italic">Romanized Phonetics: {response.romanizedCaption}</p>
+            )}
+
+            {/* Instant Sarvam Translate (/translate) + Text-LID (/text-lid) + Transliterate Across All 10 Indian Languages */}
+            <div className="rounded-[8px] bg-[#141516] border border-[#23252A] p-3 flex flex-wrap items-center justify-between gap-2 text-xs">
+              <div className="flex flex-wrap items-center gap-2">
+                <Languages className="w-3.5 h-3.5 text-[#5E6AD2]" />
+                <span className="font-medium text-[#D0D6E0]">Translate &amp; Speak (Sarvam Mayura v1 + Bulbul v3):</span>
+                <select
+                  aria-label="Translate explanation target language"
+                  value={translateTargetLang}
+                  onChange={(e) => setTranslateTargetLang(e.target.value as StudyLanguage)}
+                  style={{ colorScheme: 'dark' }}
+                  className="rounded-[7px] bg-[#08090A] border border-[#23252A] px-2 py-1 text-xs text-[#F7F8F8]"
+                >
+                  {STUDY_LANGUAGE_OPTIONS.map((l) => (
+                    <option key={l.id} value={l.id}>
+                      {l.label} ({l.nativeLabel})
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <Button
+                size="sm"
+                variant="secondary"
+                disabled={translatingReply}
+                onClick={async () => {
+                  speechQueue.unlockAudio();
+                  setTranslatingReply(true);
+                  try {
+                    const trRes = await fetch('/api/translate', {
+                      method: 'POST',
+                      headers: { 'Content-Type': 'application/json' },
+                      body: JSON.stringify({
+                        text: response.explanation.slice(0, 1200),
+                        sourceLanguage: 'auto',
+                        targetLanguage: translateTargetLang,
+                        includeRomanizedCaption: true,
+                      }),
+                    });
+                    const ct = trRes.headers.get('content-type') || '';
+                    if (!trRes.ok || !ct.includes('application/json')) {
+                      pushToast({
+                        title: 'Translation failed',
+                        description: `Server returned HTTP ${trRes.status}.`,
+                        variant: 'warning',
+                      });
+                      return;
+                    }
+                    const trJson = (await trRes.json()) as {
+                      ok: boolean;
+                      data?: {
+                        mode?: 'live_sarvam' | 'practice_demo';
+                        translatedText: string;
+                        languageLabel: string;
+                        romanizedCaption?: string;
+                        detectedSourceLanguage?: string | null;
+                      };
+                      error?: { message?: string };
+                    };
+                    if (!trJson.ok || !trJson.data) {
+                      pushToast({
+                        title: 'Translation unavailable',
+                        description: trJson.error?.message ?? 'Could not translate explanation.',
+                        variant: 'warning',
+                      });
+                      return;
+                    }
+
+                    setTranslatedResult(trJson.data);
+                    if (trJson.data.mode === 'practice_demo') {
+                      pushToast({
+                        title: 'Practice Demo translation preview',
+                        description: 'Live Sarvam Mayura translation requires a live API key; keeping English audio.',
+                        variant: 'info',
+                      });
+                    } else {
+                      speechQueue.speak({
+                        id: `tutor-tr-${Date.now()}`,
+                        priority: 2,
+                        speaker: resolveSpeakerForLang(translateTargetLang),
+                        text: trJson.data.translatedText,
+                        romanizedCaption: trJson.data.romanizedCaption,
+                        language: translateTargetLang,
+                      });
+                    }
+                  } catch (err) {
+                    pushToast({
+                      title: 'Translation failed',
+                      description: err instanceof Error ? err.message : 'Network error.',
+                      variant: 'warning',
+                    });
+                  } finally {
+                    setTranslatingReply(false);
+                  }
+                }}
+              >
+                <Volume2 className="w-3.5 h-3.5" />
+                {translatingReply
+                  ? 'Translating...'
+                  : `Translate & Speak (${getStudyLanguageMeta(translateTargetLang).label})`}
+              </Button>
+            </div>
+
+            {translatedResult && (
+              <div className="rounded-[8px] bg-[#08090A] border border-[#5E6AD2]/35 p-3.5 space-y-1.5 text-sm">
+                <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-[#9AA5F6]">
+                  <span>
+                    {translatedResult.mode === 'practice_demo'
+                      ? `Practice Demo Preview • ${translatedResult.languageLabel}`
+                      : `Sarvam Mayura v1 • ${translatedResult.languageLabel}`}
+                  </span>
+                  {translatedResult.detectedSourceLanguage && (
+                    <span>Detected source via /text-lid: {translatedResult.detectedSourceLanguage}</span>
+                  )}
+                </div>
+                <p className="text-[#F7F8F8] leading-relaxed">{translatedResult.translatedText}</p>
+                {translatedResult.romanizedCaption && (
+                  <p className="text-xs text-[#8A8F98] italic">
+                    Romanized Phonetics: {translatedResult.romanizedCaption}
+                  </p>
+                )}
+              </div>
             )}
 
             {response.workedExample && (
@@ -729,7 +1126,11 @@ export default function TutorPage() {
         )}
 
         <div className="grid lg:grid-cols-2 gap-6 items-start">
-          <Whiteboard ops={response?.whiteboardOps ?? []} onAskTelugu={() => askTutor('te-IN')} />
+          <Whiteboard
+            ops={response?.whiteboardOps ?? []}
+            explaining={loading}
+            onAskTelugu={() => askTutor('te-IN')}
+          />
           <div className="space-y-3 min-w-0">
             <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
               <div className="inline-flex rounded-[8px] bg-[#0F1011] border border-[#23252A] p-0.5">
@@ -762,7 +1163,12 @@ export default function TutorPage() {
                 {generatingQuestions ? 'Generating AI Questions...' : 'Generate Sorted AI Questions'}
               </Button>
             </div>
-            <SourceViewer chunks={viewerChunks} activeSourceCode={activeCite} />
+            <SourceViewer
+              chunks={viewerChunks}
+              activeSourceCode={activeCite?.sourceId}
+              activePage={activeCite?.page}
+              activeSelectionKey={activeCite?.seq}
+            />
           </div>
         </div>
 

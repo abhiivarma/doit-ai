@@ -22,6 +22,15 @@ export async function GET() {
         remainingInr: snap.remainingInr,
       },
       supportedLanguages: [...SARVAM_STUDY_LANGUAGES],
+      sarvamProducts: [
+        'sarvam-105b',
+        'saaras:v4',
+        'bulbul:v3',
+        'doc-ai:v1',
+        'mayura:v1',
+        'transliterate',
+        'text-lid',
+      ],
     },
     requestId
   );

@@ -1,18 +1,26 @@
 'use client';
 
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useState, useSyncExternalStore } from 'react';
 import Link from 'next/link';
-import { Swords, RotateCw, ArrowLeft, ArrowRight, Sparkles, Check } from 'lucide-react';
+import { Swords, RotateCw, ArrowLeft, ArrowRight, Sparkles, Check, Lock } from 'lucide-react';
 import { AppShell } from '@/components/ui/AppShell';
 import { Button } from '@/components/ui/Button';
-import { CHEMISTRY_QUESTIONS } from '@/fixtures/chemistry';
-import { PYTHON_QUESTIONS } from '@/fixtures/python';
+import { CHEMISTRY_COURSE_ID, CHEMISTRY_QUESTIONS } from '@/fixtures/chemistry';
+import { PYTHON_COURSE_ID, PYTHON_QUESTIONS } from '@/fixtures/python';
 import { resolveActiveCourse, setSavedActiveCourseId } from '@/lib/local/activeCourse';
-import { db, seedChemistryDemo } from '@/lib/local/db';
+import {
+  claimCompletedDailyChallenges,
+  db,
+  GUEST_OWNER_ID,
+  seedChemistryDemo,
+} from '@/lib/local/db';
 import { craftOrderedAiStyleQuestionsLocally } from '@/features/learning/questionSplit';
 import { getDailyChallengeProgress } from '@/features/game/streaks';
+import { buildRewardKey } from '@/features/game/xp';
 import { useApp } from '@/components/providers/AppProvider';
 import type { Course, MaterialChunk, RewardLedgerEntry, StudySessionRecord, StudyTask } from '@/lib/contracts/entities';
+
+const EMPTY_SUBSCRIBE = () => () => {};
 
 interface FlashcardItem {
   id: string;
@@ -23,7 +31,7 @@ interface FlashcardItem {
 }
 
 export default function ChallengesPage() {
-  const { profile, pushToast } = useApp();
+  const { profile, refreshProfile, pushToast } = useApp();
   const [flipped, setFlipped] = useState(false);
   const [cardIdx, setCardIdx] = useState(0);
   const [masteredIds, setMasteredIds] = useState<Set<string>>(new Set());
@@ -33,34 +41,66 @@ export default function ChallengesPage() {
   const [sessions, setSessions] = useState<StudySessionRecord[]>([]);
   const [allTasks, setAllTasks] = useState<StudyTask[]>([]);
   const [allChunks, setAllChunks] = useState<MaterialChunk[]>([]);
+  const [claimingCoins, setClaimingCoins] = useState(false);
+
+  const todayDateKey = useSyncExternalStore(
+    EMPTY_SUBSCRIBE,
+    () => new Date().toISOString().slice(0, 10),
+    () => ''
+  );
 
   useEffect(() => {
+    let active = true;
     async function load() {
-      await seedChemistryDemo();
-      const [c, r, s, t, ch] = await Promise.all([
-        db.courses.toArray(),
-        db.rewardLedger.toArray(),
-        db.sessions.toArray(),
-        db.tasks.orderBy('orderIndex').toArray(),
-        db.chunks.toArray(),
-      ]);
-      setCourses(c);
-      setRewards(r);
-      setSessions(s);
-      setAllTasks(t);
-      setAllChunks(ch);
-      const preferred = resolveActiveCourse(c);
-      if (preferred) setSelectedCourseId(preferred.id);
+      try {
+        await seedChemistryDemo();
+        const ownerId = profile?.id || GUEST_OWNER_ID;
+        const claimed = await claimCompletedDailyChallenges(ownerId);
+        if (!active) return;
+        if (claimed.coinsAwarded > 0) {
+          await refreshProfile();
+          pushToast({
+            title: `Claimed +${claimed.coinsAwarded} Daily Challenge coin(s)!`,
+            description: claimed.claimedTitles.join(', '),
+            variant: 'xp',
+          });
+        }
+        const [c, r, s, t, ch] = await Promise.all([
+          db.courses.toArray(),
+          db.rewardLedger.toArray(),
+          db.sessions.toArray(),
+          db.tasks.orderBy('orderIndex').toArray(),
+          db.chunks.toArray(),
+        ]);
+        if (!active) return;
+        setCourses(c);
+        setRewards(r);
+        setSessions(s);
+        setAllTasks(t);
+        setAllChunks(ch);
+        const preferred = resolveActiveCourse(c);
+        if (preferred) setSelectedCourseId(preferred.id);
+      } catch (err) {
+        if (!active) return;
+        pushToast({
+          title: 'Could not load challenges',
+          description: err instanceof Error ? err.message : 'IndexedDB read error.',
+          variant: 'warning',
+        });
+      }
     }
-    load();
-  }, []);
+    void load();
+    return () => {
+      active = false;
+    };
+  }, [profile?.id, pushToast, refreshProfile]);
 
   const activeCourse =
     courses.find((c) => c.id === selectedCourseId) ??
     resolveActiveCourse(courses);
 
   const cards = useMemo<FlashcardItem[]>(() => {
-    if (activeCourse?.id === 'course-ap-chem-demo') {
+    if (activeCourse?.id === CHEMISTRY_COURSE_ID) {
       return Object.values(CHEMISTRY_QUESTIONS).map((q) => ({
         id: q.id,
         taskId: q.taskId,
@@ -69,7 +109,7 @@ export default function ChallengesPage() {
         tag: q.sourceReferences.join(', '),
       }));
     }
-    if (activeCourse?.id === 'course-python-demo') {
+    if (activeCourse?.id === PYTHON_COURSE_ID) {
       return Object.values(PYTHON_QUESTIONS).map((q) => ({
         id: q.id,
         taskId: q.taskId,
@@ -88,7 +128,10 @@ export default function ChallengesPage() {
 
     const list: FlashcardItem[] = [];
     scopedTasks.forEach((t, idx) => {
-      const matchingChunk = scopedChunks.find((c) => t.sourceRefs.includes(c.id)) ?? scopedChunks[idx];
+      const matchingChunk =
+        scopedChunks.find(
+          (c) => t.sourceRefs.includes(c.id) || t.sourceRefs.includes(c.sourceCode)
+        ) ?? (scopedChunks.length > 0 ? scopedChunks[idx % scopedChunks.length] : undefined);
       const generated = craftOrderedAiStyleQuestionsLocally(
         matchingChunk?.excerpt || `${t.title}. ${t.objective}`,
         t.title,
@@ -133,11 +176,50 @@ export default function ChallengesPage() {
     ? allTasks.filter((t) => t.courseId === activeCourse.id)
     : allTasks;
   const bossTask =
+    scopedTasksForCourse.find((t) => t.isBossChallenge && t.status !== 'completed') ??
     scopedTasksForCourse.find((t) => t.isBossChallenge) ??
     scopedTasksForCourse[scopedTasksForCourse.length - 1] ??
     null;
+  const bossIndex = bossTask ? scopedTasksForCourse.findIndex((t) => t.id === bossTask.id) : -1;
+  const priorBossTasks = bossIndex > 0 ? scopedTasksForCourse.slice(0, bossIndex) : [];
+  const bossLocked = Boolean(
+    bossTask &&
+      bossTask.status !== 'completed' &&
+      priorBossTasks.some((t) => t.status !== 'completed')
+  );
 
-  const challenges = getDailyChallengeProgress({ profile, rewards, sessions });
+  const challenges = getDailyChallengeProgress({
+    profile,
+    rewards,
+    sessions,
+    todayDateKey: todayDateKey || undefined,
+  });
+  const ownerId = profile?.id || GUEST_OWNER_ID;
+  const effectiveDateKey = todayDateKey || new Date().toISOString().slice(0, 10);
+  const claimedKeySet = useMemo(() => new Set(rewards.map((r) => r.rewardKey)), [rewards]);
+  const hasUnclaimedCompleted = challenges.some(
+    (c) => c.completed && !claimedKeySet.has(buildRewardKey(ownerId, c.id, 'challenge', effectiveDateKey))
+  );
+
+  const handleClaimChallenges = async () => {
+    if (claimingCoins) return;
+    setClaimingCoins(true);
+    try {
+      const res = await claimCompletedDailyChallenges(ownerId, effectiveDateKey);
+      const updatedRewards = await db.rewardLedger.toArray();
+      setRewards(updatedRewards);
+      await refreshProfile();
+      if (res.coinsAwarded > 0) {
+        pushToast({
+          title: `Claimed +${res.coinsAwarded} coins!`,
+          description: res.claimedTitles.join(', '),
+          variant: 'xp',
+        });
+      }
+    } finally {
+      setClaimingCoins(false);
+    }
+  };
 
   const markGotIt = () => {
     setMasteredIds((prev) => {
@@ -197,25 +279,39 @@ export default function ChallengesPage() {
         </header>
 
         {/* Daily Quests */}
-        <div className="grid sm:grid-cols-3 gap-4">
-          {challenges.map((c) => (
-            <div
-              key={c.id}
-              className={`rounded-[12px] border p-4 space-y-2 ${
-                c.completed
-                  ? 'bg-[#0F1011] border-[#27A644]/45'
-                  : 'bg-[#0F1011] border-[#23252A]'
-              }`}
-            >
-              <div className="flex items-center justify-between text-xs">
-                <span className="font-timer font-semibold text-[#E3B341]">+{c.coinReward} coins</span>
-                <span className={c.completed ? 'text-[#27A644]' : 'text-[#8A8F98]'}>
-                  {c.current}/{c.target} {c.unit}
-                </span>
-              </div>
-              <p className="text-sm font-medium text-[#F7F8F8]">{c.title}</p>
+        <div className="space-y-3">
+          {hasUnclaimedCompleted && (
+            <div className="flex justify-end">
+              <Button size="sm" variant="gold" disabled={claimingCoins} onClick={handleClaimChallenges}>
+                {claimingCoins ? 'Claiming...' : 'Claim Completed Daily Quest Coins'}
+              </Button>
             </div>
-          ))}
+          )}
+          <div className="grid sm:grid-cols-3 gap-4">
+            {challenges.map((c) => {
+              const claimed = claimedKeySet.has(buildRewardKey(ownerId, c.id, 'challenge', effectiveDateKey));
+              return (
+                <div
+                  key={c.id}
+                  className={`rounded-[12px] border p-4 space-y-2 ${
+                    c.completed
+                      ? 'bg-[#0F1011] border-[#27A644]/45'
+                      : 'bg-[#0F1011] border-[#23252A]'
+                  }`}
+                >
+                  <div className="flex items-center justify-between text-xs">
+                    <span className="font-timer font-semibold text-[#E3B341]">
+                      +{c.coinReward} coins {claimed ? '• Claimed' : ''}
+                    </span>
+                    <span className={c.completed ? 'text-[#27A644]' : 'text-[#8A8F98]'}>
+                      {c.current}/{c.target} {c.unit}
+                    </span>
+                  </div>
+                  <p className="text-sm font-medium text-[#F7F8F8]">{c.title}</p>
+                </div>
+              );
+            })}
+          </div>
         </div>
 
         {/* Interactive Flashcard Deck */}
@@ -258,15 +354,25 @@ export default function ChallengesPage() {
             </Button>
 
             <div className="flex items-center gap-2">
-              <Button variant="secondary" size="sm" onClick={markGotIt}>
-                <Check className="w-3.5 h-3.5 text-[#27A644]" />
-                Got It
-              </Button>
-              <Link href={`/recall/${currentCard.taskId}`}>
-                <Button variant="mint" size="sm">
-                  Take Oral/Written Check
-                </Button>
-              </Link>
+              {currentCard.id !== 'FC-EMPTY' ? (
+                <>
+                  <Button variant="secondary" size="sm" onClick={markGotIt}>
+                    <Check className="w-3.5 h-3.5 text-[#27A644]" />
+                    Got It
+                  </Button>
+                  <Link href={`/recall/${currentCard.taskId}`}>
+                    <Button variant="mint" size="sm">
+                      Take Oral/Written Check
+                    </Button>
+                  </Link>
+                </>
+              ) : (
+                <Link href="/plan">
+                  <Button variant="mint" size="sm">
+                    Create Course Plan
+                  </Button>
+                </Link>
+              )}
             </div>
 
             <Button
@@ -295,12 +401,23 @@ export default function ChallengesPage() {
                 {bossTask.title}
               </h2>
               <p className="text-xs text-[#8A8F98]">
-                Prove concept mastery without hints to earn verified XP and advance your roadmap.
+                {bossLocked
+                  ? 'Locked until all earlier chapters in this course are completed.'
+                  : 'Prove concept mastery without hints to earn verified XP and advance your roadmap.'}
               </p>
             </div>
-            <Link href={`/recall/${bossTask.id}`}>
-              <Button variant="gold">Enter Boss Recall</Button>
-            </Link>
+            {bossLocked ? (
+              <Link href="/roadmap">
+                <Button variant="secondary">
+                  <Lock className="w-3.5 h-3.5" />
+                  Unlock on Roadmap
+                </Button>
+              </Link>
+            ) : (
+              <Link href={`/recall/${bossTask.id}`}>
+                <Button variant="gold">Enter Boss Recall</Button>
+              </Link>
+            )}
           </section>
         )}
       </div>

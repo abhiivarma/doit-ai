@@ -70,6 +70,7 @@ export function InventoryShop({
   equippedAccessory,
   equippedEnv,
   equippedShell,
+  unlockingKey,
   onUnlock,
   onEquip,
 }: {
@@ -80,6 +81,7 @@ export function InventoryShop({
   equippedAccessory: string;
   equippedEnv: string;
   equippedShell?: string;
+  unlockingKey?: string | null;
   onUnlock: (item: ShopCatalogItem) => void;
   onEquip: (item: ShopCatalogItem) => void;
 }) {
@@ -89,13 +91,15 @@ export function InventoryShop({
         const isLevelUnlocked = item.unlockLevel ? level >= item.unlockLevel && item.coinCost === 0 : false;
         const owned = ownedKeys.has(item.key) || isLevelUnlocked;
         const envSlug = item.key.startsWith('env:') ? item.key.replace('env:', '') : '';
-        const equipped =
+        const equipped = Boolean(
           equippedVisor === item.key ||
-          equippedAccessory === item.key ||
-          equippedShell === item.key ||
-          (envSlug && equippedEnv === envSlug);
+            equippedAccessory === item.key ||
+            equippedShell === item.key ||
+            (envSlug && equippedEnv === envSlug)
+        );
 
         const canAfford = coins >= item.coinCost;
+        const isUnlocking = unlockingKey === item.key;
         const levelBlocked = Boolean(item.unlockLevel && level < item.unlockLevel && item.coinCost === 0);
         const tierLabel = item.coinCost >= 50 ? 'Epic' : item.coinCost >= 25 ? 'Rare' : 'Core';
 
@@ -149,12 +153,12 @@ export function InventoryShop({
                 <Button
                   size="sm"
                   variant={canAfford ? 'gold' : 'secondary'}
-                  disabled={!canAfford}
+                  disabled={!canAfford || isUnlocking}
                   onClick={() => onUnlock(item)}
                   className="w-full"
                 >
                   <Coins className="w-3.5 h-3.5" />
-                  Unlock • {item.coinCost} coins
+                  {isUnlocking ? 'Unlocking...' : `Unlock • ${item.coinCost} coins`}
                 </Button>
               )}
             </div>

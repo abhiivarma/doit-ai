@@ -1,15 +1,17 @@
 # DOIT AI — Technical Architecture
 
 ## Runtime Separation
-1. **Presentation (`src/app`, `src/components`)**: Next.js 16 App Router pages and React 19 UI components styled via Tailwind CSS v4 tokens. Heavy subsystems (`MikoCanvas`, PDF.js viewer, MediaPipe vision worker, Recharts) are dynamically imported on route demand so the welcome route stays instantaneous on 8GB RAM laptops.
+
+1. **Presentation (`src/app`, `src/components`)**: Next.js 16 App Router pages (`18` page routes) and React 19 UI components styled via Tailwind CSS v4 tokens (`src/app/globals.css`, `design-system/doit-ai/MASTER.md`). Heavy subsystems (`MikoCanvas`, PDF.js worker, MediaPipe vision WASMs, Recharts) load lazily on demand so the landing route stays fast on 8 GB RAM laptops. Key interactive modules include `GlassSetupWizard` (5-step setup & syllabus ingestion), `SprintDock` (Day 1 focus timer), `Whiteboard` (pure `#FFFFFF` canvas + KaTeX step replay), `MikoVoiceCallPanel` (live conversational voice call), `WakeWordListener` (hands-free voice), `AnswerPhotoCrop` (canvas crop + optional Cloud OCR), and `RoomVideoStage` (multi-tab/cross-browser WebRTC stage + MIKO AI Co-Host).
 2. **Pure Domain & State (`src/features`)**:
-   - `session/`: Deterministic finite-state reducer (`machine.ts`), monotonic clock segment math (`clock.ts`), 15-minute active checkpoint scheduler (`checkpoints.ts`), cross-tab lock & crash recovery (`recovery.ts`).
-   - `vision/`: Opt-in browser webcam capture, 4-step calibration, temporal rolling-window classifier (`book_likely`, `screen_likely`, `possible_writing`, `phone_visible`, `away`, `uncertain`, `camera_off`) running MediaPipe locally.
-   - `learning/`: Local PDF.js extraction, chunking with page citations, capacity-aware task scheduler, deterministic practice rubric verifier, spaced repetition (`1/3/7d`).
-   - `game/`: Idempotent XP ledger (`10` focus, `20` mastery, `5` review), levels (`100 XP/level`), daily streak calculation, virtual coins & unlockables.
-3. **Persistence (`src/lib/local`, `src/lib/supabase`)**:
-   - Dexie IndexedDB offline-first store with migrations, outbox queue, and clean reset/export/delete.
-   - Optional Supabase PostgreSQL + RLS migrations (`supabase/migrations/001..004.sql`) when credentials are supplied.
-4. **Server AI Adapter (`src/lib/server`)**:
-   - Strictly server-only module (`import 'server-only'`) interfacing with Sarvam AI REST APIs (`v2/chat/completions`, `/speech-to-text`, `/text-to-speech`, `/transliterate`, `/doc-ai/v1`).
-   - Zod request & response validation, ₹0 credit reservation/reconciliation guard, rate/size limits, and non-blocking Practice Demo fallback.
+   - `session/`: Deterministic finite-state reducer (`machine.ts`), monotonic segment clock (`clock.ts`), 15-minute/halfway checkpoints (`checkpoints.ts`), cross-tab lock recovery (`recovery.ts`), and Day 1 wall-clock sprint state (`day1Sprint.ts`).
+   - `vision/`: Opt-in browser webcam capture (`camera.ts`), 4-step calibration (`calibration.ts`), local-first MediaPipe loader (`signals.ts`, probing `/models/*` before online CDN fallback), and rolling-window posture classifier (`classifier.ts`: `screen_likely`, `book_likely`, `possible_writing`, `phone_visible`, `away`, `uncertain`, `camera_off`).
+   - `learning/`: Local PDF.js extraction (`extract.ts`), Sarvam/local reader bridge (`docReader.ts`), video/audio WAV & frame extraction (`videoExtract.ts`), bounded page chunking (`chunk.ts`), course-scoped retrieval (`retrieve.ts`), AI/local question splitting (`questionSplit.ts`), dated exam timetable & daily capacity scheduler (`planner.ts`), deterministic rubric evaluator (`rubric.ts`), and spaced repetition (`reviews.ts`: `+1d -> +3d -> +7d`).
+   - `miko/`: 20-state animation mapper (`animationState.ts`), 12-language formal coaching phrases (`phrases.ts`), prioritized audio playback queue (`speechQueue.ts`), WebAudio SFX engine (`sfx.ts`), and multilingual wake-word/language-switch matcher (`wakeWord.ts`).
+   - `game/`: Idempotent XP ledger (`xp.ts`: `10` focus, `20` first mastery at `>= 90%`, `5` due review at `>= 70%`, `100 XP / level`), daily streak & challenge evaluator (`streaks.ts`), and room state helpers (`roomState.ts`).
+3. **Persistence (`src/lib/local`, `src/lib/supabase`, `public/sw.js`)**:
+   - **Client Store (`src/lib/local/db.ts`):** Dexie IndexedDB (`doit_ai_db_v1`, 14 tables) powering full offline guest workflows, atomic task/reward completion, and outbox reconciliation (`/api/sessions/complete`).
+   - **Optional Cloud PostgreSQL (`supabase/migrations/001..006.sql`):** Relational schema, hardened `complete_study_session` & `join_room_by_digest` RPCs, non-recursive `is_room_member`/`is_room_host` RLS helpers, auth profile trigger, and scoped `authenticated`/`service_role` grants.
+   - **Service Worker (`public/sw.js` — `doit-ai-shell-v5`):** Caches public shell navigations and static `_next/static` / `/icons` / `/wasm` / `/models` assets while bypassing `/api/*`, `/auth/*`, signed query params, Next.js RSC/prefetch/server-action headers, and `no-store`/`private` responses.
+4. **Server AI, Security & Realtime Adapters (`src/lib/server`)**:
+   - Strictly server-only (`import 'server-only'`) wrapper around all 7 Sarvam AI REST APIs (`sarvam.ts`: `/v2/chat/completions`, `/speech-to-text`, `/text-to-speech`, `/translate`, `/transliterate`, `/text-lid`, `/doc-ai/v1`), backed by `docAiZip.ts` (bounded Central Directory ZIP parser), `files.ts` (magic-byte upload verification), `rubricSeal.ts` (`aes-256-gcm` rubric sealing), `budget.ts` (atomic INR reservation/reconciliation/release), `limits.ts` (`Sec-Fetch-Site` + Origin checks + rate limits), `roomStore.ts`, and `rtcStore.ts`.

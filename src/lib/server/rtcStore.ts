@@ -8,10 +8,10 @@ export interface RtcSignalInput {
   roomId: string;
   from: string;
   to?: string;
+  peerjsId?: string;
   alias?: string;
   hasVideo?: boolean;
   hasAudio?: boolean;
-  isScreenSharing?: boolean;
   targetKind?: 'video' | 'audio' | 'both';
   sdp?: unknown;
   candidate?: unknown;
@@ -25,10 +25,10 @@ export interface RtcSignalMessage extends RtcSignalInput {
 export interface RtcPeerPresence {
   peerId: string;
   roomId: string;
+  peerjsId?: string;
   alias: string;
   hasVideo: boolean;
   hasAudio: boolean;
-  isScreenSharing?: boolean;
   updatedAt: number;
 }
 
@@ -89,16 +89,31 @@ export function postRtcSignal(input: RtcSignalInput): RtcSignalMessage {
   const bucket = getOrCreateBucket(input.roomId);
   const now = Date.now();
   bucket.lastActivityAt = now;
-  bucket.seq += 1;
 
+  let shouldPushEvent = true;
   if (input.type === 'HELLO') {
+    const prev = bucket.peers[input.from];
+    const nextAlias = input.alias?.trim() || 'Scholar';
+    const nextHasVideo = Boolean(input.hasVideo);
+    const nextHasAudio = Boolean(input.hasAudio);
+    const nextPeerJsId = input.peerjsId?.trim() || prev?.peerjsId;
+    // Avoid filling event ring buffer with unchanged 6s HELLO heartbeats
+    if (
+      prev &&
+      prev.alias === nextAlias &&
+      prev.hasVideo === nextHasVideo &&
+      prev.hasAudio === nextHasAudio &&
+      prev.peerjsId === nextPeerJsId
+    ) {
+      shouldPushEvent = false;
+    }
     bucket.peers[input.from] = {
       peerId: input.from,
       roomId: input.roomId,
-      alias: input.alias?.trim() || 'Scholar',
-      hasVideo: Boolean(input.hasVideo),
-      hasAudio: Boolean(input.hasAudio),
-      isScreenSharing: Boolean(input.isScreenSharing),
+      ...(nextPeerJsId ? { peerjsId: nextPeerJsId } : {}),
+      alias: nextAlias,
+      hasVideo: nextHasVideo,
+      hasAudio: nextHasAudio,
       updatedAt: now,
     };
   } else if (input.type === 'BYE') {
@@ -107,15 +122,22 @@ export function postRtcSignal(input: RtcSignalInput): RtcSignalMessage {
     bucket.peers[input.from].updatedAt = now;
   }
 
+  if (shouldPushEvent) {
+    bucket.seq += 1;
+  }
+
   const saved: RtcSignalMessage = {
     ...input,
+    sigId: input.sigId ?? `sig-${now}-${bucket.seq}`,
     seq: bucket.seq,
     createdAt: now,
   };
 
-  bucket.events.push(saved);
-  if (bucket.events.length > MAX_EVENTS_PER_ROOM) {
-    bucket.events = bucket.events.slice(-MAX_EVENTS_PER_ROOM);
+  if (shouldPushEvent) {
+    bucket.events.push(saved);
+    if (bucket.events.length > MAX_EVENTS_PER_ROOM) {
+      bucket.events = bucket.events.slice(-MAX_EVENTS_PER_ROOM);
+    }
   }
 
   prunePeers(bucket, now);
@@ -142,9 +164,13 @@ export function pollRtcSignals(
 
   const peers = Object.values(bucket.peers).filter((p) => p.peerId !== peerId);
   if (sinceSeq <= 0) {
+    // Still deliver any targeted OFFER/ANSWER/ICE events waiting for this peer before its first poll
+    const initialEvents = bucket.events.filter(
+      (e) => e.from !== peerId && e.to === peerId
+    );
     return {
       latestSeq: bucket.seq,
-      events: [],
+      events: initialEvents,
       peers,
     };
   }

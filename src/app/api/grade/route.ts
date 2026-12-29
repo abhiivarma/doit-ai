@@ -1,5 +1,6 @@
 import { GradeRequestSchema } from '@/lib/contracts/api';
 import type { CriterionEvaluation, MaterialChunk, StudyQuestion } from '@/lib/contracts/entities';
+import { getStudyLanguageMeta } from '@/lib/i18n/languages';
 import { CHEMISTRY_CHUNKS, CHEMISTRY_QUESTIONS } from '@/fixtures/chemistry';
 import { PYTHON_CHUNKS, PYTHON_QUESTIONS } from '@/fixtures/python';
 import {
@@ -47,130 +48,204 @@ export async function POST(req: Request) {
   }
 
   const { questionId, taskId, answer, language, sealedRubricToken, chunks: reqChunks } = parsed.data;
-  const safeAnswer = sanitizeUntrustedText(answer);
+  const cleanQuestionId = questionId.trim();
+  const cleanTaskId = taskId.trim();
+  const safeAnswer = sanitizeUntrustedText(answer).trim();
+  if (!cleanQuestionId || !cleanTaskId || !safeAnswer) {
+    return apiFailure('INVALID_INPUT', 'Question ID, task ID, and answer must not be empty', requestId, 400);
+  }
 
-  const fixtureQ = findFixtureQuestion(questionId, taskId);
-  const unsealed = sealedRubricToken ? unsealQuestionRubric(sealedRubricToken) : null;
+  const fixtureQ = findFixtureQuestion(cleanQuestionId, cleanTaskId);
+  const trimmedToken = sealedRubricToken?.trim();
+  let unsealed = null;
 
-  const question: StudyQuestion | null =
-    unsealed
-      ? {
-          id: unsealed.id,
-          taskId: unsealed.taskId,
-          kind: fixtureQ?.kind ?? 'oral_viva',
-          prompt: fixtureQ?.prompt ?? 'Answer the question using your study material.',
-          rubric: unsealed.rubric,
-          followUpHint: unsealed.followUpHint ?? fixtureQ?.followUpHint,
-          sampleAnswer: fixtureQ?.sampleAnswer ?? '',
-          sourceReferences: unsealed.sourceReferences,
-        }
-      : fixtureQ ?? null;
+  if (trimmedToken) {
+    unsealed = unsealQuestionRubric(trimmedToken);
+    if (!unsealed) {
+      return apiFailure(
+        'UNAUTHORIZED',
+        'Invalid or expired question rubric token. Please reload the question.',
+        requestId,
+        403
+      );
+    }
+    if (unsealed.id !== cleanQuestionId || unsealed.taskId !== cleanTaskId) {
+      return apiFailure('UNAUTHORIZED', 'Question rubric token mismatch.', requestId, 403);
+    }
+  }
+
+  const question: StudyQuestion | null = unsealed
+    ? {
+        id: unsealed.id,
+        taskId: unsealed.taskId,
+        kind: unsealed.kind ?? fixtureQ?.kind ?? 'oral_viva',
+        prompt: unsealed.prompt ?? fixtureQ?.prompt ?? 'Answer the question using your study material.',
+        options: unsealed.options ?? fixtureQ?.options,
+        correctOptionIndex: unsealed.correctOptionIndex ?? fixtureQ?.correctOptionIndex,
+        rubric: unsealed.rubric,
+        followUpHint: unsealed.followUpHint ?? fixtureQ?.followUpHint,
+        sampleAnswer: unsealed.sampleAnswer ?? fixtureQ?.sampleAnswer ?? '',
+        sourceReferences: unsealed.sourceReferences,
+      }
+    : fixtureQ ?? null;
 
   if (!question) {
     return apiFailure('NO_SOURCE', 'Question rubric unavailable or expired. Reload question.', requestId, 404);
   }
 
-  const fallbackChunks: MaterialChunk[] = [
-    ...CHEMISTRY_CHUNKS,
-    ...PYTHON_CHUNKS,
-  ].map((c) => ({ ...c, ownerId: 'fixture', createdAt: '' }));
+  const fallbackChunks: MaterialChunk[] = [...CHEMISTRY_CHUNKS, ...PYTHON_CHUNKS].map((c) => ({
+    ...c,
+    ownerId: 'fixture',
+    createdAt: '',
+  }));
 
   const suppliedChunks: MaterialChunk[] =
     reqChunks && reqChunks.length > 0
-      ? reqChunks.map((c, i) => ({
-          id: `req-${i}`,
-          ownerId: 'req',
-          materialId: 'req',
-          courseId: 'req',
-          sourceCode: c.sourceId,
-          page: c.page,
-          title: c.sourceId,
-          excerpt: sanitizeUntrustedText(c.excerpt),
-          createdAt: '',
-        }))
-      : fallbackChunks.filter((c) => question.sourceReferences.includes(c.sourceCode));
+      ? reqChunks
+          .map((c, i) => ({
+            id: `req-${i}`,
+            ownerId: 'req',
+            materialId: 'req',
+            courseId: 'req',
+            sourceCode: c.sourceId.trim(),
+            page: c.page,
+            title: c.sourceId.trim(),
+            excerpt: sanitizeUntrustedText(c.excerpt).trim(),
+            createdAt: '',
+          }))
+          .filter((c) => c.sourceCode.length > 0 && c.excerpt.length >= 5)
+      : fixtureQ
+        ? fallbackChunks.filter((c) => question.sourceReferences.includes(c.sourceCode))
+        : [];
+
+  if (suppliedChunks.length === 0 && !fixtureQ) {
+    return apiFailure('NO_SOURCE', 'Source excerpts are required to grade custom questions.', requestId, 400);
+  }
 
   const effectiveChunks = suppliedChunks.length > 0 ? suppliedChunks : fallbackChunks.slice(0, 1);
 
+  const snap = budgetGuard.getSnapshot();
+  const liveReady = snap.aiEnabled && snap.hasKey && snap.remainingInr > 0.05;
   const demoCheck = fixtureQ
-    ? evaluatePracticeDemoAnswer({ question, answerText: safeAnswer, chunks: effectiveChunks })
+    ? evaluatePracticeDemoAnswer({
+        question,
+        answerText: safeAnswer,
+        chunks: effectiveChunks,
+      })
     : null;
-  if (fixtureQ && demoCheck && demoCheck.totalEarned > 0) {
+
+  // Deterministic Practice Demo grading when offline/zero-credit, on full fixture match, or on authored CK-01-Q1 viva flow
+  if (
+    !liveReady ||
+    (demoCheck &&
+      (demoCheck.totalEarned === demoCheck.totalMax ||
+        (question.id === 'CK-01-Q1' && demoCheck.totalEarned > 0)))
+  ) {
+    const demoFeedback =
+      demoCheck ??
+      evaluatePracticeDemoAnswer({
+        question,
+        answerText: safeAnswer,
+        chunks: effectiveChunks,
+      });
     return apiSuccess(
       {
         mode: 'practice_demo' as const,
-        feedback: demoCheck,
+        feedback: demoFeedback,
       },
       requestId
     );
   }
 
-  const snap = budgetGuard.getSnapshot();
-  if (snap.aiEnabled && snap.hasKey && snap.remainingInr > 0.05) {
-    try {
-      const res = await callSarvamChat({
-        systemPrompt: GRADER_SYSTEM_PROMPT,
-        userPrompt: JSON.stringify({
-          questionId: question.id,
-          rubric: question.rubric,
-          answer: safeAnswer,
-          language,
-          chunks: effectiveChunks.map((c) => ({ sourceId: c.sourceCode, page: c.page, excerpt: c.excerpt })),
-        }),
-        maxTokens: 1400,
-        requestId,
-      });
+  try {
+    const langMeta = getStudyLanguageMeta(language);
+    const userPrompt = [
+      `Question ID: ${question.id}`,
+      `Question Kind: ${question.kind}`,
+      `Question Prompt: ${question.prompt}`,
+      `Target Language: ${langMeta.label} (${langMeta.nativeLabel}, code: ${language})`,
+      `Rubric Criteria:\n${question.rubric
+        .map((r) => `- id: ${r.id} | maxPoints: ${r.maxPoints} | sourceId: ${r.sourceId} | description: ${r.description}`)
+        .join('\n')}`,
+      `Reference Excerpts:\n${effectiveChunks.map((c) => `[${c.sourceCode} p.${c.page}] ${c.excerpt}`).join('\n')}`,
+      `Student Answer: ${safeAnswer}`,
+    ].join('\n\n');
 
-      const graded = extractJsonBlock<{
-        criteria?: CriterionEvaluation[];
-        followUp?: string | null;
-      }>(res.content);
+    const res = await callSarvamChat({
+      systemPrompt: GRADER_SYSTEM_PROMPT,
+      userPrompt,
+      maxTokens: 1400,
+      reasoningEffort: 'low',
+      jsonObject: true,
+      requestId,
+    });
 
-      if (graded?.criteria && Array.isArray(graded.criteria) && graded.criteria.length > 0) {
-        const validIds = new Set(question.rubric.map((r) => r.id));
-        const normalizedCriteria = graded.criteria
-          .filter((c) => validIds.has(c.id))
-          .map((c) => {
-            const spec = question.rubric.find((r) => r.id === c.id)!;
-            return {
-              id: c.id,
-              earned: Math.max(0, Math.min(spec.maxPoints, Number(c.earned) || 0)),
-              max: spec.maxPoints,
-              answerEvidence: c.answerEvidence ? String(c.answerEvidence).slice(0, 300) : null,
-              sourceId: effectiveChunks[0].sourceCode,
-            };
-          });
+    const graded = extractJsonBlock<{
+      criteria?: CriterionEvaluation[];
+      followUp?: string | null;
+    }>(res.content);
 
-        if (normalizedCriteria.length > 0) {
-          const feedback = normalizeRecallEvaluation({
-            question,
-            criteria: normalizedCriteria,
-            chunks: effectiveChunks,
-            rawAnswer: safeAnswer,
-          });
-          if (graded.followUp && feedback.status === 'needs_follow_up') {
-            feedback.followUp = String(graded.followUp).slice(0, 240);
-          }
+    if (graded?.criteria && Array.isArray(graded.criteria) && graded.criteria.length > 0) {
+      const validIds = new Set(question.rubric.map((r) => r.id));
+      const matchedCount = graded.criteria.filter((c) => validIds.has(String(c.id))).length;
+      if (matchedCount > 0) {
+        const byId = new Map(graded.criteria.map((c) => [String(c.id), c]));
+        const demoById = new Map((demoCheck?.criteria ?? []).map((c) => [c.id, c]));
+        const validChunkCodes = new Set(effectiveChunks.map((c) => c.sourceCode));
 
-          return apiSuccess(
-            {
-              mode: 'live_sarvam' as const,
-              feedback,
-            },
-            requestId
-          );
+        // Map EVERY rubric criterion in question.rubric so omitted items cannot inflate totalMax to 100%
+        const normalizedCriteria: CriterionEvaluation[] = question.rubric.map((spec) => {
+          const hit = byId.get(spec.id);
+          const demoHit = demoById.get(spec.id);
+          const liveEarned = hit ? Math.max(0, Math.min(spec.maxPoints, Number(hit.earned) || 0)) : 0;
+          const flooredEarned = demoHit ? Math.max(liveEarned, demoHit.earned) : liveEarned;
+          const candidateSource = hit?.sourceId ? String(hit.sourceId) : '';
+          const resolvedSourceId = validChunkCodes.has(candidateSource)
+            ? candidateSource
+            : validChunkCodes.has(spec.sourceId)
+              ? spec.sourceId
+              : effectiveChunks[0].sourceCode;
+          return {
+            id: spec.id,
+            earned: flooredEarned,
+            max: spec.maxPoints,
+            answerEvidence: hit?.answerEvidence
+              ? String(hit.answerEvidence).slice(0, 300)
+              : demoHit?.answerEvidence ?? null,
+            sourceId: resolvedSourceId,
+          };
+        });
+
+        const feedback = normalizeRecallEvaluation({
+          question,
+          criteria: normalizedCriteria,
+          chunks: effectiveChunks,
+          rawAnswer: safeAnswer,
+        });
+        if (!question.followUpHint && graded.followUp && feedback.status === 'needs_follow_up') {
+          feedback.followUp = String(graded.followUp).slice(0, 240);
         }
+
+        return apiSuccess(
+          {
+            mode: 'live_sarvam' as const,
+            feedback,
+          },
+          requestId
+        );
       }
-    } catch {
-      // Fallback cleanly to deterministic Practice Demo evaluation
     }
+  } catch {
+    // Fallback cleanly to deterministic Practice Demo evaluation
   }
 
-  const demoFeedback = evaluatePracticeDemoAnswer({
-    question,
-    answerText: safeAnswer,
-    chunks: effectiveChunks,
-  });
+  const demoFeedback =
+    demoCheck ??
+    evaluatePracticeDemoAnswer({
+      question,
+      answerText: safeAnswer,
+      chunks: effectiveChunks,
+    });
 
   return apiSuccess(
     {

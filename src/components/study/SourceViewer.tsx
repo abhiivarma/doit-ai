@@ -8,13 +8,18 @@ import type { MaterialChunk } from '@/lib/contracts/entities';
 export function SourceViewer({
   chunks,
   activeSourceCode,
+  activePage,
+  activeSelectionKey,
 }: {
   chunks: MaterialChunk[];
   activeSourceCode?: string;
+  activePage?: number;
+  activeSelectionKey?: string | number;
 }) {
   const [zoom, setZoom] = useState(100);
+  const activeTarget = `${activeSourceCode ?? ''}:${activePage ?? ''}:${activeSelectionKey ?? ''}`;
   const [selection, setSelection] = useState<{
-    forActiveCode: string | undefined;
+    forActiveTarget: string;
     chunkId: string;
   } | null>(null);
 
@@ -22,7 +27,7 @@ export function SourceViewer({
 
   if (orderedChunks.length === 0) {
     return (
-      <div className="rounded-[12px] bg-[#0F1011] border border-[#23252A] p-6 text-center text-sm text-[#8A8F98]">
+      <div className="rounded-[12px] bg-[#0F1011] border border-[#23252A] p-6 min-h-[260px] flex flex-col items-center justify-center text-center text-sm text-[#8A8F98]">
         <FileText className="w-6 h-6 mx-auto mb-2 text-[#62666D]" />
         <p>No source material linked yet. Upload an image, PDF, or notes in Materials or My Courses to view passages here.</p>
       </div>
@@ -30,17 +35,22 @@ export function SourceViewer({
   }
 
   const manualMatch =
-    selection && selection.forActiveCode === activeSourceCode
+    selection && selection.forActiveTarget === activeTarget
       ? orderedChunks.find((c) => c.id === selection.chunkId)
       : undefined;
 
-  const current =
-    manualMatch ??
-    (activeSourceCode ? orderedChunks.find((c) => c.sourceCode === activeSourceCode) : undefined) ??
-    orderedChunks[0];
+  const activeMatch = activeSourceCode
+    ? (activePage !== undefined
+        ? orderedChunks.find((c) => c.sourceCode === activeSourceCode && c.page === activePage)
+        : undefined) ?? orderedChunks.find((c) => c.sourceCode === activeSourceCode)
+    : activePage !== undefined
+      ? orderedChunks.find((c) => c.page === activePage)
+      : undefined;
+
+  const current = manualMatch ?? activeMatch ?? orderedChunks[0];
 
   return (
-    <div className="rounded-[12px] bg-[#0F1011] border border-[#23252A] overflow-hidden flex flex-col">
+    <div className="rounded-[12px] bg-[#0F1011] border border-[#23252A] overflow-hidden flex flex-col min-h-[260px]">
       <div className="flex flex-wrap items-center justify-between gap-2 px-4 py-2.5 border-b border-[#23252A] bg-[#141516]">
         <div className="flex items-center gap-2 overflow-x-auto">
           <BookOpen className="w-4 h-4 text-[#D0D6E0] shrink-0" />
@@ -48,7 +58,7 @@ export function SourceViewer({
             <button
               key={c.id}
               type="button"
-              onClick={() => setSelection({ forActiveCode: activeSourceCode, chunkId: c.id })}
+              onClick={() => setSelection({ forActiveTarget: activeTarget, chunkId: c.id })}
               className={`px-2.5 py-1 rounded-[7px] text-xs font-medium whitespace-nowrap transition ${
                 c.id === current.id
                   ? 'bg-[#18191A] text-[#F7F8F8] border border-[#23252A]'

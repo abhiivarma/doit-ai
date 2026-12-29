@@ -12,8 +12,17 @@ import { findSharedRoomByCode, joinSharedRoomByCode, upsertSharedRoom } from '@/
 import {
   createSupabaseAdminClient,
   createSupabaseServerClient,
-  isSupabaseServerConfigured,
 } from '@/lib/supabase/server';
+
+interface JoinedRoomRow {
+  id: string;
+  host_id: string;
+  title: string;
+  expires_at: string;
+  start_at: string | null;
+  duration_minutes: number;
+  created_at: string;
+}
 
 export async function POST(req: Request) {
   const requestId = getRequestId();
@@ -24,8 +33,8 @@ export async function POST(req: Request) {
     return apiFailure('RATE_LIMITED', 'Rate limit exceeded', requestId, 429, true);
   }
 
-  if (process.env.ENABLE_ROOMS !== 'true' && !isSupabaseServerConfigured()) {
-    return apiFailure('UNAUTHORIZED', 'Cloud rooms are currently disabled.', requestId, 503);
+  if (process.env.ENABLE_ROOMS !== 'true') {
+    return apiFailure('UPSTREAM_ERROR', 'Cloud rooms are currently disabled.', requestId, 503);
   }
 
   let body: unknown;
@@ -47,26 +56,62 @@ export async function POST(req: Request) {
   }
 
   const cleanCode = parsed.data.inviteCode.trim().toUpperCase();
-  const dbClient = createSupabaseAdminClient() ?? supabase;
+  const admin = createSupabaseAdminClient();
+  const dbClient = admin ?? supabase;
 
-  await Promise.resolve(
-    dbClient
-      .from('profiles')
-      .upsert(
-        { id: user.id, display_name: parsed.data.alias },
-        { onConflict: 'id', ignoreDuplicates: true }
-      )
-  ).catch(() => undefined);
+  const { error: profileErr } = await dbClient
+    .from('profiles')
+    .upsert(
+      { id: user.id, display_name: parsed.data.alias },
+      { onConflict: 'id', ignoreDuplicates: true }
+    );
+  if (profileErr) {
+    console.warn('[api/rooms/join] profile upsert warning:', profileErr.message);
+  }
 
   const digest = crypto.createHash('sha256').update(cleanCode).digest('hex');
 
-  // Use admin client to bypass pre-join rooms_member_select RLS cleanly so friends can join by invite code
-  const { data: room } = await dbClient
-    .from('rooms')
-    .select('id, host_id, title, expires_at, start_at, duration_minutes, created_at')
-    .eq('invite_digest', digest)
-    .gt('expires_at', new Date().toISOString())
-    .single();
+  let room: JoinedRoomRow | null = null;
+  if (admin) {
+    // Admin client bypasses pre-join rooms_member_select RLS cleanly so friends can join by invite code
+    const { data, error: roomErr } = await admin
+      .from('rooms')
+      .select('id, host_id, title, expires_at, start_at, duration_minutes, created_at')
+      .eq('invite_digest', digest)
+      .gt('expires_at', new Date().toISOString())
+      .single();
+
+    if (roomErr && roomErr.code !== 'PGRST116') {
+      return apiFailure('UPSTREAM_ERROR', 'Database error looking up room invite.', requestId, 500, true);
+    }
+    room = (data as JoinedRoomRow | null) ?? null;
+
+    if (room) {
+      const { error: upsertMemberErr } = await admin.from('room_members').upsert(
+        {
+          room_id: room.id,
+          user_id: user.id,
+          alias: parsed.data.alias,
+          ready: true,
+        },
+        { onConflict: 'room_id,user_id' }
+      );
+      if (upsertMemberErr) {
+        return apiFailure('UPSTREAM_ERROR', 'Failed to add member to cloud room.', requestId, 500, true);
+      }
+    }
+  } else {
+    // Non-admin fallback: use SECURITY DEFINER RPC join_room_by_digest
+    const { data: rpcRows, error: rpcErr } = await supabase.rpc('join_room_by_digest', {
+      p_invite_digest: digest,
+      p_alias: parsed.data.alias,
+    });
+    if (rpcErr) {
+      return apiFailure('UPSTREAM_ERROR', 'Failed to join cloud room via invite code.', requestId, 500, true);
+    }
+    const first = Array.isArray(rpcRows) ? rpcRows[0] : rpcRows;
+    room = (first as JoinedRoomRow | undefined) ?? null;
+  }
 
   if (!room) {
     // Fallback cleanly to cross-browser shared room store if host created the room in Guest mode
@@ -90,20 +135,14 @@ export async function POST(req: Request) {
     );
   }
 
-  await dbClient.from('room_members').upsert(
-    {
-      room_id: room.id,
-      user_id: user.id,
-      alias: parsed.data.alias,
-      ready: true,
-    },
-    { onConflict: 'room_id,user_id' }
-  );
-
-  const { data: members } = await dbClient
+  const { data: members, error: membersErr } = await dbClient
     .from('room_members')
     .select('user_id, alias, ready, verified_xp')
     .eq('room_id', room.id);
+
+  if (membersErr) {
+    return apiFailure('UPSTREAM_ERROR', 'Failed to load room members.', requestId, 500, true);
+  }
 
   const existingCached = findSharedRoomByCode(cleanCode);
   const localRoom = upsertSharedRoom({
@@ -123,7 +162,7 @@ export async function POST(req: Request) {
       alias: m.alias,
       ready: Boolean(m.ready),
       verifiedXp: Number(m.verified_xp ?? 0),
-      isSelf: m.user_id === user.id,
+      isSelf: false,
       status: 'ready' as const,
     })),
     messages:

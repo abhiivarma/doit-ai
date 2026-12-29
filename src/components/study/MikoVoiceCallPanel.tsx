@@ -68,30 +68,45 @@ export function MikoVoiceCallPanel({
   );
 
   const onSpokenTurnRef = useRef(onSpokenTurn);
+  const onToggleCallRef = useRef(onToggleCall);
+  const mikoSpeakingRef = useRef(mikoSpeaking);
+  const mutedMicRef = useRef(mutedMic);
   const echoCooldownUntilRef = useRef(0);
   const lastCommittedRef = useRef<{ text: string; at: number }>({ text: '', at: 0 });
   const mediaStreamRef = useRef<MediaStream | null>(null);
 
   useEffect(() => {
     onSpokenTurnRef.current = onSpokenTurn;
-  }, [onSpokenTurn]);
+    onToggleCallRef.current = onToggleCall;
+    mikoSpeakingRef.current = mikoSpeaking;
+    mutedMicRef.current = mutedMic;
+  }, [onSpokenTurn, onToggleCall, mikoSpeaking, mutedMic]);
 
   useEffect(() => {
     if (!mikoSpeaking) {
-      echoCooldownUntilRef.current = Date.now() + 700;
+      echoCooldownUntilRef.current = Date.now() + 1100;
     }
   }, [mikoSpeaking]);
 
+  useEffect(() => {
+    if (!callActive || mutedMic || mikoSpeaking || mikoThinking) {
+      queueMicrotask(() => setInterimHeard(null));
+    }
+  }, [callActive, mutedMic, mikoSpeaking, mikoThinking]);
+
   // Call duration timer
   useEffect(() => {
-    if (!callActive) return;
+    if (!callActive) {
+      queueMicrotask(() => setCallSeconds(0));
+      return;
+    }
     const id = setInterval(() => {
       setCallSeconds((s) => s + 1);
     }, 1000);
     return () => clearInterval(id);
   }, [callActive]);
 
-  // Live microphone audio meter while call is active and unmuted
+  // Live microphone audio meter kept open for the duration of the call (preserves browser AEC)
   useEffect(() => {
     if (!callActive) {
       if (mediaStreamRef.current) {
@@ -104,6 +119,7 @@ export function MikoVoiceCallPanel({
     let cancelled = false;
     let ctx: AudioContext | null = null;
     let rafId = 0;
+    let lastBarAt = 0;
 
     async function startMeter() {
       if (!navigator.mediaDevices?.getUserMedia) return;
@@ -119,24 +135,30 @@ export function MikoVoiceCallPanel({
         const AudioCtx = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
         if (!AudioCtx) return;
         ctx = new AudioCtx();
+        if (ctx.state === 'suspended') {
+          ctx.resume().catch(() => undefined);
+        }
         const src = ctx.createMediaStreamSource(stream);
         const analyser = ctx.createAnalyser();
         analyser.fftSize = 32;
         src.connect(analyser);
         const data = new Uint8Array(analyser.frequencyBinCount);
 
-        const tick = () => {
+        const tick = (now: number) => {
           if (cancelled) return;
-          analyser.getByteFrequencyData(data);
-          if (mikoSpeaking) {
-            const t = Date.now() / 160;
-            setBars(DEFAULT_BARS.map((base, idx) => Math.round(base + Math.sin(t + idx * 0.7) * 28 + 14)));
-          } else if (mutedMic) {
-            setBars(DEFAULT_BARS.map(() => 10));
-          } else {
-            const avg = data.slice(0, 12).reduce((acc, v) => acc + v, 0) / 12;
-            const scaled = Math.min(88, Math.max(12, Math.round((avg / 140) * 90)));
-            setBars(DEFAULT_BARS.map((b, i) => Math.max(12, Math.min(92, Math.round((scaled + b * 0.35) * (0.7 + ((i % 4) * 0.12)))))));
+          if (now - lastBarAt >= 75) {
+            lastBarAt = now;
+            analyser.getByteFrequencyData(data);
+            if (mikoSpeakingRef.current) {
+              const t = Date.now() / 160;
+              setBars(DEFAULT_BARS.map((base, idx) => Math.round(base + Math.sin(t + idx * 0.7) * 28 + 14)));
+            } else if (mutedMicRef.current) {
+              setBars(DEFAULT_BARS.map(() => 10));
+            } else {
+              const avg = data.slice(0, 12).reduce((acc, v) => acc + v, 0) / 12;
+              const scaled = Math.min(88, Math.max(12, Math.round((avg / 140) * 90)));
+              setBars(DEFAULT_BARS.map((b, i) => Math.max(12, Math.min(92, Math.round((scaled + b * 0.35) * (0.7 + ((i % 4) * 0.12)))))));
+            }
           }
           rafId = requestAnimationFrame(tick);
         };
@@ -156,7 +178,7 @@ export function MikoVoiceCallPanel({
         mediaStreamRef.current = null;
       }
     };
-  }, [callActive, mikoSpeaking, mutedMic]);
+  }, [callActive]);
 
   // Continuous live conversation SpeechRecognition loop (auto-commits on final OR pause)
   useEffect(() => {
@@ -180,12 +202,19 @@ export function MikoVoiceCallPanel({
     let restartTimer: ReturnType<typeof setTimeout> | null = null;
     let silenceTimer: ReturnType<typeof setTimeout> | null = null;
     let pendingInterimText = '';
+    let errorRetries = 0;
 
     const emitTurn = (raw: string) => {
       const clean = raw.trim();
+      pendingInterimText = '';
+      setInterimHeard(null);
+      if (silenceTimer) {
+        clearTimeout(silenceTimer);
+        silenceTimer = null;
+      }
       if (!clean || clean.length < 3) return;
       const now = Date.now();
-      if (now < echoCooldownUntilRef.current) return;
+      if (now < echoCooldownUntilRef.current || speechQueue.isSpeakingOrCoolingDown(1100)) return;
       if (
         lastCommittedRef.current.text.toLowerCase() === clean.toLowerCase() &&
         now - lastCommittedRef.current.at < 2000
@@ -193,12 +222,6 @@ export function MikoVoiceCallPanel({
         return;
       }
       lastCommittedRef.current = { text: clean, at: now };
-      pendingInterimText = '';
-      setInterimHeard(null);
-      if (silenceTimer) {
-        clearTimeout(silenceTimer);
-        silenceTimer = null;
-      }
       onSpokenTurnRef.current(clean);
     };
 
@@ -211,7 +234,8 @@ export function MikoVoiceCallPanel({
         rec.interimResults = true;
 
         rec.onresult = (ev) => {
-          if (cancelled || speechQueue.isSpeakingOrCoolingDown() || Date.now() < echoCooldownUntilRef.current) return;
+          errorRetries = 0;
+          if (cancelled || speechQueue.isSpeakingOrCoolingDown(1100) || Date.now() < echoCooldownUntilRef.current) return;
           for (let i = ev.resultIndex; i < ev.results.length; i += 1) {
             const res = ev.results[i];
             const text = res[0]?.transcript?.trim() ?? '';
@@ -238,7 +262,15 @@ export function MikoVoiceCallPanel({
           if (ev.error === 'not-allowed' || ev.error === 'service-not-allowed') {
             cancelled = true;
             setCallNote('Microphone access blocked — allow Chrome microphone permission to talk live on the call.');
-            onToggleCall(false);
+            onToggleCallRef.current(false);
+            return;
+          }
+          if (ev.error === 'audio-capture' || ev.error === 'network' || ev.error === 'aborted') {
+            errorRetries += 1;
+            if (errorRetries >= 3) {
+              cancelled = true;
+              setCallNote('Microphone capture or speech service unavailable — check mic connection or type below.');
+            }
           }
         };
 
@@ -264,13 +296,14 @@ export function MikoVoiceCallPanel({
       if (rec) {
         try {
           rec.onend = null;
+          rec.onerror = null;
           rec.stop();
         } catch {
           // ignore
         }
       }
     };
-  }, [callActive, language, mikoSpeaking, mikoThinking, mutedMic, onToggleCall]);
+  }, [callActive, language, mikoSpeaking, mikoThinking, mutedMic]);
 
   const mins = String(Math.floor(callSeconds / 60)).padStart(2, '0');
   const secs = String(callSeconds % 60).padStart(2, '0');
@@ -363,7 +396,7 @@ export function MikoVoiceCallPanel({
                 {mutedMic ? 'Unmute Mic' : 'Mute Mic'}
               </Button>
 
-              {mikoSpeaking && (
+              {(mikoSpeaking || mikoThinking) && (
                 <Button
                   variant="secondary"
                   size="sm"

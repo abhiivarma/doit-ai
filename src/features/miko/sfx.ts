@@ -14,6 +14,7 @@ export type SfxKind =
 
 class DoitSfxEngine {
   private ctx: AudioContext | null = null;
+  private activeNodes = new Set<{ osc: OscillatorNode; gain: GainNode }>();
   private muted = false;
   private textOnly = false;
   private volume = 0.85;
@@ -22,6 +23,9 @@ class DoitSfxEngine {
     this.muted = opts.muted;
     this.textOnly = opts.textOnly;
     this.volume = Math.max(0, Math.min(1, opts.volume));
+    if (this.muted || this.textOnly) {
+      this.stopAll();
+    }
   }
 
   public unlock(): AudioContext | null {
@@ -43,6 +47,24 @@ class DoitSfxEngine {
     }
   }
 
+  public stopAll(): void {
+    for (const node of this.activeNodes) {
+      try {
+        node.osc.onended = null;
+        node.osc.stop();
+      } catch {
+        // ignore stopped oscillator
+      }
+      try {
+        node.osc.disconnect();
+        node.gain.disconnect();
+      } catch {
+        // ignore
+      }
+    }
+    this.activeNodes.clear();
+  }
+
   public play(kind: SfxKind): void {
     if (this.muted || this.textOnly || typeof window === 'undefined') return;
     const ctx = this.unlock();
@@ -60,6 +82,8 @@ class DoitSfxEngine {
       ) => {
         const osc = ctx.createOscillator();
         const gain = ctx.createGain();
+        const entry = { osc, gain };
+        this.activeNodes.add(entry);
         osc.type = type;
         const start = now + offsetSec;
         osc.frequency.setValueAtTime(freqStart, start);
@@ -71,6 +95,15 @@ class DoitSfxEngine {
         gain.gain.exponentialRampToValueAtTime(0.0001, start + durationSec);
         osc.connect(gain);
         gain.connect(ctx.destination);
+        osc.onended = () => {
+          this.activeNodes.delete(entry);
+          try {
+            osc.disconnect();
+            gain.disconnect();
+          } catch {
+            // ignore
+          }
+        };
         osc.start(start);
         osc.stop(start + durationSec + 0.02);
       };

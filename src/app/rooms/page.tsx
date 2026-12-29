@@ -3,18 +3,13 @@
 import { useEffect, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import Link from 'next/link';
-import { Users, Shield, Plus, LogIn, Radio, ArrowRight, Link2, Check } from 'lucide-react';
+import { Users, Shield, Plus, LogIn, Radio, ArrowRight } from 'lucide-react';
 import { AppShell } from '@/components/ui/AppShell';
 import { Button } from '@/components/ui/Button';
 import { useApp } from '@/components/providers/AppProvider';
 import { db, type LocalRoomRecord } from '@/lib/local/db';
 import { createSupabaseBrowserClient } from '@/lib/supabase/browser';
 import { createId } from '@/lib/utils';
-import {
-  buildRoomInviteLink,
-  findRoomByCodeViaRealtime,
-  parseInviteInput,
-} from '@/features/rooms/inviteLink';
 
 function getOrCreateMemberId(fallbackProfileId?: string): string {
   if (typeof window === 'undefined') {
@@ -53,6 +48,19 @@ function saveRoomSelfIdentity(roomId: string, memberId: string, alias: string): 
   }
 }
 
+function parseInviteInput(raw: string): { code: string; directRoomId: string | null } {
+  const trimmed = raw.trim();
+  const roomUrlMatch = trimmed.match(/\/rooms\/([a-zA-Z0-9_-]+)/);
+  if (roomUrlMatch && roomUrlMatch[1]) {
+    return { code: '', directRoomId: roomUrlMatch[1] };
+  }
+  if (/^room-[a-zA-Z0-9_-]+$/i.test(trimmed)) {
+    return { code: '', directRoomId: trimmed };
+  }
+  const cleaned = trimmed.replace(/[^a-zA-Z0-9]/g, '').toUpperCase();
+  return { code: cleaned, directRoomId: null };
+}
+
 export default function RoomsLobbyPage() {
   const router = useRouter();
   const { capabilities, profile, pushToast } = useApp();
@@ -64,7 +72,6 @@ export default function RoomsLobbyPage() {
   const [creatingRoom, setCreatingRoom] = useState(false);
   const [joiningRoom, setJoiningRoom] = useState(false);
   const [joinError, setJoinError] = useState<string | null>(null);
-  const [copiedRoomId, setCopiedRoomId] = useState<string | null>(null);
 
   const alias = aliasOverride ?? (profile?.displayName?.trim() || 'StudyBuddy');
   const cloudRoomsReady = capabilities.roomsEnabled && capabilities.supabaseConfigured;
@@ -77,18 +84,29 @@ export default function RoomsLobbyPage() {
 
       if (cloudRoomsReady) {
         try {
-          const res = await fetch('/api/rooms');
-          if (res.ok) {
-            const json = (await res.json()) as { ok: boolean; data?: { rooms: LocalRoomRecord[] } };
-            if (json.ok && Array.isArray(json.data?.rooms)) {
-              for (const cloudRoom of json.data.rooms) {
-                const existing = byId.get(cloudRoom.id);
-                const merged: LocalRoomRecord = {
-                  ...(existing ?? {}),
-                  ...cloudRoom,
-                };
-                byId.set(merged.id, merged);
-                await db.rooms.put(merged).catch(() => undefined);
+          const supa = createSupabaseBrowserClient();
+          const cloudUser = supa ? (await supa.auth.getUser().catch(() => null))?.data.user : null;
+          if (cloudUser) {
+            const res = await fetch('/api/rooms');
+            if (res.ok) {
+              const json = (await res.json()) as { ok: boolean; data?: { rooms: LocalRoomRecord[] } };
+              if (json.ok && Array.isArray(json.data?.rooms)) {
+                for (const cloudRoom of json.data.rooms) {
+                  const existing = byId.get(cloudRoom.id);
+                  const bogusFallback = cloudRoom.id.replace(/-/g, '').slice(0, 6).toUpperCase();
+                  const safeCloudCode =
+                    cloudRoom.inviteCode && cloudRoom.inviteCode !== bogusFallback
+                      ? cloudRoom.inviteCode
+                      : '';
+                  const resolvedInviteCode = safeCloudCode || existing?.inviteCode || '';
+                  const merged: LocalRoomRecord = {
+                    ...(existing ?? {}),
+                    ...cloudRoom,
+                    inviteCode: resolvedInviteCode,
+                  };
+                  byId.set(merged.id, merged);
+                  await db.rooms.put(merged).catch(() => undefined);
+                }
               }
             }
           }
@@ -120,6 +138,17 @@ export default function RoomsLobbyPage() {
     const roomTitle = title.trim() || 'Evening Focus Sprint';
     const userAlias = alias.trim() || 'Scholar';
 
+    if (roomTitle.length < 2) {
+      pushToast({ title: 'Room title must be at least 2 characters', variant: 'warning' });
+      setCreatingRoom(false);
+      return;
+    }
+    if (userAlias.length < 2) {
+      pushToast({ title: 'Your alias must be at least 2 characters', variant: 'warning' });
+      setCreatingRoom(false);
+      return;
+    }
+
     try {
       if (cloudRoomsReady) {
         const supa = createSupabaseBrowserClient();
@@ -135,39 +164,43 @@ export default function RoomsLobbyPage() {
             data?: { room: { id: string }; inviteCode: string; localRoom?: LocalRoomRecord };
             error?: { message: string };
           };
-          if (json.ok && json.data) {
-            const roomObj: LocalRoomRecord = json.data.localRoom ?? {
-              id: json.data.room.id,
-              title: roomTitle,
-              inviteCode: json.data.inviteCode,
-              hostAlias: userAlias,
-              durationMinutes,
-              startAt: null,
-              expiresAt: new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString(),
-              members: [
-                {
-                  id: cloudUser.id,
-                  alias: userAlias,
-                  ready: true,
-                  verifiedXp: profile?.totalXp ?? 0,
-                  isSelf: true,
-                  status: 'ready',
-                },
-              ],
-              createdAt: new Date().toISOString(),
-            };
-            saveRoomSelfIdentity(roomObj.id, cloudUser.id, userAlias);
-            await db.rooms.put(roomObj);
-            const inviteQuery = new URLSearchParams({
-              code: roomObj.inviteCode,
-              title: roomObj.title,
-              host: roomObj.hostAlias,
-              dur: String(roomObj.durationMinutes),
-            }).toString();
-            pushToast({ title: `Cloud room created! Code: ${json.data.inviteCode}`, description: 'Share the Invite Link or code so friends join instantly.', variant: 'success' });
-            router.push(`/rooms/${json.data.room.id}?${inviteQuery}`);
+          if (!res.ok || !json.ok || !json.data) {
+            pushToast({
+              title: 'Could not create cloud room',
+              description: json.error?.message ?? 'Please check your room details or connection.',
+              variant: 'warning',
+            });
             return;
           }
+          const roomObj: LocalRoomRecord = json.data.localRoom ?? {
+            id: json.data.room.id,
+            title: roomTitle,
+            inviteCode: json.data.inviteCode,
+            hostAlias: userAlias,
+            durationMinutes,
+            startAt: null,
+            expiresAt: new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString(),
+            members: [
+              {
+                id: cloudUser.id,
+                alias: userAlias,
+                ready: true,
+                verifiedXp: profile?.totalXp ?? 0,
+                isSelf: true,
+                status: 'ready',
+              },
+            ],
+            createdAt: new Date().toISOString(),
+          };
+          const normalizedObj: LocalRoomRecord = {
+            ...roomObj,
+            members: roomObj.members.map((m) => ({ ...m, isSelf: m.id === cloudUser.id })),
+          };
+          saveRoomSelfIdentity(normalizedObj.id, cloudUser.id, userAlias);
+          await db.rooms.put(normalizedObj);
+          pushToast({ title: `Cloud room created! Code: ${json.data.inviteCode}`, variant: 'success' });
+          router.push(`/rooms/${json.data.room.id}`);
+          return;
         }
       }
 
@@ -231,20 +264,14 @@ export default function RoomsLobbyPage() {
         // ignore if BroadcastChannel unavailable
       }
 
-      const inviteQuery = new URLSearchParams({
-        code,
-        title: roomTitle,
-        host: userAlias,
-        dur: String(durationMinutes),
-      }).toString();
       pushToast({
         title: `Study room ready! Invite code: ${code}`,
         description: sharedSynced
-          ? 'Share the Invite Link (in the room or URL bar) for instant 1-click joining.'
-          : 'Created locally — share the Invite Link so friends can still join directly.',
+          ? 'Share this code with friends so they can join right away.'
+          : 'Created locally — could not reach room sync server yet.',
         variant: sharedSynced ? 'success' : 'warning',
       });
-      router.push(`/rooms/${roomId}?${inviteQuery}`);
+      router.push(`/rooms/${roomId}`);
     } finally {
       setCreatingRoom(false);
     }
@@ -255,9 +282,9 @@ export default function RoomsLobbyPage() {
     if (joiningRoom) return;
     setJoinError(null);
 
-    const { code, directPath } = parseInviteInput(inviteCodeInput);
-    if (directPath) {
-      router.push(directPath);
+    const { code, directRoomId } = parseInviteInput(inviteCodeInput);
+    if (directRoomId) {
+      router.push(`/rooms/${encodeURIComponent(directRoomId)}`);
       return;
     }
 
@@ -268,8 +295,15 @@ export default function RoomsLobbyPage() {
       return;
     }
 
-    setJoiningRoom(true);
     const userAlias = alias.trim() || 'Scholar';
+    if (userAlias.length < 2) {
+      const msg = 'Your alias must be at least 2 characters.';
+      setJoinError(msg);
+      pushToast({ title: msg, variant: 'warning' });
+      return;
+    }
+
+    setJoiningRoom(true);
 
     try {
       if (cloudRoomsReady) {
@@ -300,6 +334,12 @@ export default function RoomsLobbyPage() {
               await db.rooms.put(normalized);
             }
             router.push(`/rooms/${json.data.room.id}`);
+            return;
+          }
+          if (res.status !== 404) {
+            const msg = json.error?.message ?? 'Check invite code or try again.';
+            setJoinError(msg);
+            pushToast({ title: 'Could not join cloud room', description: msg, variant: 'warning' });
             return;
           }
         }
@@ -350,68 +390,7 @@ export default function RoomsLobbyPage() {
           return;
         }
       } catch {
-        // fall through to Realtime registry & IndexedDB checks
-      }
-
-      // Cross-instance Vercel fix: query open host tabs via Supabase Realtime Broadcast!
-      const realtimeFound = await findRoomByCodeViaRealtime(code, 2400);
-      if (realtimeFound) {
-        const alreadyIn = realtimeFound.members.some((m) => m.id === selfMemberId);
-        const duplicateAlias = realtimeFound.members.some(
-          (m) => m.alias.toLowerCase() === userAlias.toLowerCase() && m.id !== selfMemberId
-        );
-        const resolvedAlias = duplicateAlias
-          ? `${userAlias} #${realtimeFound.members.length + 1}`
-          : userAlias;
-        const joinedRoom: LocalRoomRecord = alreadyIn
-          ? {
-              ...realtimeFound,
-              members: realtimeFound.members.map((m) => ({
-                ...m,
-                isSelf: m.id === selfMemberId,
-              })),
-            }
-          : {
-              ...realtimeFound,
-              members: [
-                ...realtimeFound.members.map((m) => ({ ...m, isSelf: false })),
-                {
-                  id: selfMemberId,
-                  alias: resolvedAlias,
-                  ready: true,
-                  verifiedXp: profile?.totalXp ?? 0,
-                  isSelf: true,
-                  status: 'ready',
-                },
-              ],
-              messages: [
-                ...(realtimeFound.messages ?? []),
-                {
-                  id: createId('msg'),
-                  senderAlias: 'MIKO Room Bot',
-                  content: `${resolvedAlias} joined the study room via invite code ${realtimeFound.inviteCode}!`,
-                  channel: 'lounge' as const,
-                  kind: 'system' as const,
-                  createdAt: new Date().toISOString(),
-                },
-              ].slice(-80),
-            };
-        saveRoomSelfIdentity(joinedRoom.id, selfMemberId, resolvedAlias);
-        await db.rooms.put(joinedRoom);
-        void fetch('/api/rooms/shared', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ action: 'sync', room: joinedRoom }),
-        }).catch(() => undefined);
-        try {
-          const bc = new BroadcastChannel('doit-ai-rooms');
-          bc.postMessage({ type: 'ROOM_UPDATED', room: joinedRoom });
-          bc.close();
-        } catch {
-          // ignore
-        }
-        router.push(`/rooms/${joinedRoom.id}`);
-        return;
+        // fall through to browser IndexedDB check
       }
 
       // Case-insensitive IndexedDB fallback (and sync back to server so other devices can join too)
@@ -432,7 +411,7 @@ export default function RoomsLobbyPage() {
       let finalRoom = found;
       if (!existingSelf) {
         const duplicateAlias = found.members.some(
-          (m) => m.alias.toLowerCase() === userAlias.toLowerCase()
+          (m) => m.id !== selfMemberId && m.alias.toLowerCase() === userAlias.toLowerCase()
         );
         const resolvedAlias = duplicateAlias
           ? `${userAlias} #${found.members.length + 1}`
@@ -456,11 +435,11 @@ export default function RoomsLobbyPage() {
               id: createId('msg'),
               senderAlias: 'MIKO Room Bot',
               content: `${resolvedAlias} joined the study room!`,
-              channel: 'lounge',
-              kind: 'system',
+              channel: 'lounge' as const,
+              kind: 'system' as const,
               createdAt: new Date().toISOString(),
             },
-          ],
+          ].slice(-80),
         };
         saveRoomSelfIdentity(finalRoom.id, selfMemberId, resolvedAlias);
         await db.rooms.put(finalRoom);
@@ -477,7 +456,12 @@ export default function RoomsLobbyPage() {
           // ignore if BroadcastChannel unavailable
         }
       } else {
+        const normalizedSelf: LocalRoomRecord = {
+          ...finalRoom,
+          members: finalRoom.members.map((m) => ({ ...m, isSelf: m.id === selfMemberId })),
+        };
         saveRoomSelfIdentity(finalRoom.id, selfMemberId, existingSelf.alias);
+        await db.rooms.put(normalizedSelf);
       }
       router.push(`/rooms/${finalRoom.id}`);
     } finally {
@@ -566,23 +550,23 @@ export default function RoomsLobbyPage() {
             <div className="space-y-4">
               <div className="flex items-center gap-2 text-sm font-semibold text-[#F7F8F8]">
                 <LogIn className="w-4 h-4 text-[#D0D6E0]" />
-                Join by Invite Code
+                Join by Invite Code or Room ID
               </div>
 
               <label className="block text-xs font-medium text-[#F7F8F8]">
-                Invite Code or Shareable Link
+                6-Character Invite Code, Room ID, or Shareable Link
                 <input
                   value={inviteCodeInput}
                   onChange={(e) => {
                     setInviteCodeInput(e.target.value);
                     if (joinError) setJoinError(null);
                   }}
-                  placeholder="Paste link or code (e.g., A4B9C2)"
-                  maxLength={320}
-                  autoCapitalize="none"
+                  placeholder="e.g., A4B9C2 or room-..."
+                  maxLength={240}
+                  autoCapitalize="characters"
                   autoCorrect="off"
                   spellCheck={false}
-                  className="mt-1.5 w-full min-h-[44px] rounded-[8px] bg-[#08090A] border border-[#23252A] px-3 py-2 text-base sm:text-sm font-mono tracking-wide text-[#F7F8F8]"
+                  className="mt-1.5 w-full min-h-[44px] rounded-[8px] bg-[#08090A] border border-[#23252A] px-3 py-2 text-base sm:text-sm font-mono uppercase tracking-widest text-[#F7F8F8]"
                 />
               </label>
 
@@ -595,7 +579,7 @@ export default function RoomsLobbyPage() {
               <div className="rounded-[8px] bg-[#141516] border border-[#23252A] p-3 flex items-start gap-2.5 text-xs text-[#8A8F98]">
                 <Shield className="w-4 h-4 text-[#27A644] shrink-0 mt-0.5" />
                 <span>
-                  Click a friend&apos;s Zoom-style invite link to join instantly, or enter their 6-character code while their room tab is open.
+                  Rooms sync by 6-character code across different browsers, incognito windows, and local sessions via the server room store cleanly.
                 </span>
               </div>
             </div>
@@ -617,46 +601,21 @@ export default function RoomsLobbyPage() {
             </p>
           ) : (
             <div className="grid sm:grid-cols-2 gap-3">
-              {rooms.map((r) => {
-                const inviteHref = `/rooms/${encodeURIComponent(r.id)}?code=${encodeURIComponent(r.inviteCode)}&title=${encodeURIComponent(r.title)}&host=${encodeURIComponent(r.hostAlias)}&dur=${r.durationMinutes}`;
-                return (
-                  <div
-                    key={r.id}
-                    className="rounded-[8px] bg-[#141516] border border-[#23252A] hover:border-[#D0D6E0] p-3.5 flex items-center justify-between gap-2 transition"
-                  >
-                    <Link href={inviteHref} className="min-w-0 flex-1">
-                      <p className="text-sm font-medium text-[#F7F8F8] truncate">{r.title}</p>
-                      <p className="text-xs text-[#8A8F98] font-mono">
-                        Code: {r.inviteCode} • {r.durationMinutes}m sprint
-                      </p>
-                    </Link>
-                    <div className="flex items-center gap-1.5 shrink-0">
-                      <button
-                        type="button"
-                        onClick={() => {
-                          const link = buildRoomInviteLink(r);
-                          navigator.clipboard?.writeText(link).catch(() => undefined);
-                          setCopiedRoomId(r.id);
-                          pushToast({ title: 'Invite link copied!', description: 'Share it with friends to join in 1 click.', variant: 'success' });
-                          setTimeout(() => setCopiedRoomId((prev) => (prev === r.id ? null : prev)), 1800);
-                        }}
-                        title="Copy shareable invite link"
-                        className="px-2 py-1 rounded-[6px] bg-[#0F1011] hover:bg-[#1E2025] border border-[#23252A] text-[11px] text-[#D0D6E0] inline-flex items-center gap-1 cursor-pointer transition"
-                      >
-                        {copiedRoomId === r.id ? (
-                          <Check className="w-3.5 h-3.5 text-[#27A644]" />
-                        ) : (
-                          <Link2 className="w-3.5 h-3.5" />
-                        )}
-                        <span className="hidden sm:inline">{copiedRoomId === r.id ? 'Copied' : 'Link'}</span>
-                      </button>
-                      <Link href={inviteHref} aria-label={`Open ${r.title}`} className="p-1 text-[#D0D6E0] hover:text-white">
-                        <ArrowRight className="w-4 h-4" />
-                      </Link>
-                    </div>
+              {rooms.map((r) => (
+                <Link
+                  key={r.id}
+                  href={`/rooms/${r.id}`}
+                  className="rounded-[8px] bg-[#141516] border border-[#23252A] hover:border-[#D0D6E0] p-3.5 flex items-center justify-between transition"
+                >
+                  <div>
+                    <p className="text-sm font-medium text-[#F7F8F8]">{r.title}</p>
+                    <p className="text-xs text-[#8A8F98] font-mono">
+                      {r.inviteCode ? `Code: ${r.inviteCode} • ` : ''}{r.durationMinutes}m sprint
+                    </p>
                   </div>
-                );
-              })}
+                  <ArrowRight className="w-4 h-4 text-[#D0D6E0]" />
+                </Link>
+              ))}
             </div>
           )}
         </section>

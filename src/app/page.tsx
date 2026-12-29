@@ -25,6 +25,8 @@ import {
 import { useApp } from '@/components/providers/AppProvider';
 import { useSmoothScroll } from '@/components/providers/SmoothScrollProvider';
 import { setSavedActiveCourseId } from '@/lib/local/activeCourse';
+import { CHEMISTRY_COURSE_ID } from '@/fixtures/chemistry';
+import { PYTHON_COURSE_ID } from '@/fixtures/python';
 import { db, seedChemistryDemo, seedPythonTemplate } from '@/lib/local/db';
 import { sfx } from '@/features/miko/sfx';
 import { Button } from '@/components/ui/Button';
@@ -81,7 +83,7 @@ const HERO_MODES: Array<{
     label: 'Live Voice',
     state: 'listening',
     line: 'Stuck? Just talk aloud — say "Hey MIKO" and I got you in Telugu or English.',
-    badge: 'Saaras v4 + Bulbul v4',
+    badge: 'Saaras v4 + Bulbul v3',
   },
   {
     id: 'room',
@@ -141,6 +143,8 @@ export default function WelcomePage() {
   const [emailInput, setEmailInput] = useState('');
   const [authStatus, setAuthStatus] = useState<string | null>(null);
   const [cloudUserId, setCloudUserId] = useState<string | null>(null);
+  const [authIsError, setAuthIsError] = useState(false);
+  const [authSending, setAuthSending] = useState(false);
   const [cloudUserEmail, setCloudUserEmail] = useState<string | null>(null);
   const [authResolved, setAuthResolved] = useState(false);
   const [deviceShortId, setDeviceShortId] = useState<string | null>(null);
@@ -270,11 +274,12 @@ export default function WelcomePage() {
   useEffect(() => {
     if (!sprintHydrated || sprint.runState !== 'running') return;
 
-    const timer = window.setInterval(() => {
+    const tick = () => {
+      const nowMs = Date.now();
       setSprint((prev) => {
         if (prev.runState !== 'running') return prev;
         if (typeof prev.endsAtMs === 'number') {
-          return reconcileSprintClock(prev, Date.now());
+          return reconcileSprintClock(prev, nowMs);
         }
         if (prev.secondsLeft > 1) {
           return { ...prev, secondsLeft: prev.secondsLeft - 1 };
@@ -290,7 +295,7 @@ export default function WelcomePage() {
             phase: 'break',
             runState: prev.autoStartBreak ? 'running' : 'paused',
             secondsLeft: breakSecs,
-            endsAtMs: prev.autoStartBreak ? Date.now() + breakSecs * 1000 : null,
+            endsAtMs: prev.autoStartBreak ? nowMs + breakSecs * 1000 : null,
             xp: prev.xp + earnedXp,
             streak: nextStreak,
             awardedCurrentBlock: true,
@@ -309,9 +314,20 @@ export default function WelcomePage() {
 
         return prev;
       });
-    }, 1000);
+    };
 
-    return () => window.clearInterval(timer);
+    const timer = window.setInterval(tick, 1000);
+    const onVisibilityChange = () => {
+      if (document.visibilityState === 'visible') {
+        tick();
+      }
+    };
+    document.addEventListener('visibilitychange', onVisibilityChange);
+
+    return () => {
+      window.clearInterval(timer);
+      document.removeEventListener('visibilitychange', onVisibilityChange);
+    };
   }, [sprintHydrated, sprint.runState]);
 
   useEffect(() => {
@@ -341,7 +357,6 @@ export default function WelcomePage() {
       setCloudUserEmail(session?.user?.email ?? null);
       setAuthResolved(true);
     });
-
     return () => {
       sub.subscription.unsubscribe();
     };
@@ -380,7 +395,7 @@ export default function WelcomePage() {
       selectedFocusMinutes: minutes,
       autoBreakMinutes: autoBreak,
       secondsLeft:
-        prev.phase === 'focus' && prev.runState === 'idle'
+        prev.phase === 'focus' && prev.runState !== 'running'
           ? minutes * 60
           : prev.secondsLeft,
     }));
@@ -395,7 +410,14 @@ export default function WelcomePage() {
     setConfettiActive(false);
     setPartyMode(false);
     setSprint((prev) => {
-      if (prev.phase === 'completed' || (prev.phase === 'focus' && prev.runState === 'idle')) {
+      if (prev.runState === 'running') {
+        return prev;
+      }
+      if (
+        prev.phase === 'completed' ||
+        (prev.phase === 'focus' && prev.runState === 'idle') ||
+        (prev.phase === 'break' && prev.runState === 'paused')
+      ) {
         const secs = prev.selectedFocusMinutes * 60;
         return {
           ...prev,
@@ -501,21 +523,31 @@ export default function WelcomePage() {
   const handleDockPause = () => {
     sfx.unlock();
     sfx.play('pause');
-    setSprint((prev) =>
-      prev.runState === 'running' ? { ...prev, runState: 'paused', endsAtMs: null } : prev
-    );
+    const nowMs = Date.now();
+    setSprint((prev) => {
+      if (prev.runState !== 'running') return prev;
+      const synced =
+        typeof prev.endsAtMs === 'number'
+          ? Math.max(0, Math.ceil((prev.endsAtMs - nowMs) / 1000))
+          : prev.secondsLeft;
+      return { ...prev, runState: 'paused', secondsLeft: synced, endsAtMs: null };
+    });
   };
 
   const handleDockAddFive = () => {
     sfx.unlock();
     sfx.play('click');
+    const nowMs = Date.now();
     setSprint((prev) => {
       if (prev.phase === 'completed') return prev;
       const nextSeconds = prev.secondsLeft + 5 * 60;
       return {
         ...prev,
         secondsLeft: nextSeconds,
-        endsAtMs: prev.runState === 'running' ? Date.now() + nextSeconds * 1000 : null,
+        endsAtMs:
+          prev.runState === 'running'
+            ? (prev.endsAtMs ?? nowMs + prev.secondsLeft * 1000) + 5 * 60 * 1000
+            : null,
       };
     });
   };
@@ -543,6 +575,7 @@ export default function WelcomePage() {
 
   const handleDockDone = () => {
     sfx.unlock();
+    const nowMs = Date.now();
     setSprint((prev) => {
       if (prev.phase === 'completed') return prev;
       if (prev.phase === 'focus') {
@@ -554,7 +587,7 @@ export default function WelcomePage() {
           phase: 'break',
           runState: prev.autoStartBreak ? 'running' : 'paused',
           secondsLeft: breakSecs,
-          endsAtMs: prev.autoStartBreak ? Date.now() + breakSecs * 1000 : null,
+          endsAtMs: prev.autoStartBreak ? nowMs + breakSecs * 1000 : null,
           xp: prev.xp + earnedXp,
           streak: nextStreak,
           awardedCurrentBlock: true,
@@ -577,6 +610,7 @@ export default function WelcomePage() {
     setPartyMode(false);
     setCelebrationMinutes(null);
     setBuddyReaction(null);
+    const nowMs = Date.now();
     setSprint((prev) => {
       const secs = prev.selectedFocusMinutes * 60;
       return {
@@ -584,7 +618,7 @@ export default function WelcomePage() {
         phase: 'focus',
         runState: 'running',
         secondsLeft: secs,
-        endsAtMs: Date.now() + secs * 1000,
+        endsAtMs: nowMs + secs * 1000,
         awardedCurrentBlock: false,
       };
     });
@@ -614,11 +648,9 @@ export default function WelcomePage() {
     setNavError(null);
     setStartingChem(true);
     try {
-      await seedChemistryDemo().catch((err) => {
-        console.error('Demo seed warning:', err);
-      });
-      setSavedActiveCourseId('course-ap-chem-demo');
-      const tasks = await db.tasks.where('courseId').equals('course-ap-chem-demo').toArray().catch(() => []);
+      await seedChemistryDemo();
+      setSavedActiveCourseId(CHEMISTRY_COURSE_ID);
+      const tasks = await db.tasks.where('courseId').equals(CHEMISTRY_COURSE_ID).toArray().catch(() => []);
       const firstReady =
         tasks.find((t) => t.status === 'in_progress') ??
         tasks.find((t) => t.status === 'pending') ??
@@ -631,7 +663,7 @@ export default function WelcomePage() {
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Could not open Study Room';
       setNavError(msg);
-      pushToast({ title: 'Navigation issue', description: msg, variant: 'warning' });
+      pushToast({ title: 'Could not load Chemistry sample', description: msg, variant: 'warning' });
     } finally {
       setStartingChem(false);
     }
@@ -642,8 +674,8 @@ export default function WelcomePage() {
     sfx.play('click');
     setNavError(null);
     try {
-      await seedPythonTemplate().catch(() => undefined);
-      setSavedActiveCourseId('course-python-demo');
+      await seedPythonTemplate();
+      setSavedActiveCourseId(PYTHON_COURSE_ID);
       pushToast({
         title: 'Python Functions template added',
         description: 'Predict return values & test your explanation safely.',
@@ -653,26 +685,54 @@ export default function WelcomePage() {
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Could not open Python template';
       setNavError(msg);
+      pushToast({ title: 'Could not load Python sample', description: msg, variant: 'warning' });
     }
   };
 
   const handleMagicLink = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (authSending) return;
+    setAuthStatus(null);
+    setAuthIsError(false);
+
     if (!isSupabaseBrowserConfigured()) {
       setAuthStatus('Cloud sign-in is disabled (no Supabase config). Guest mode works 100% locally!');
       return;
     }
+
+    const cleanEmail = emailInput.trim();
+    if (!cleanEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
+      setAuthIsError(true);
+      setAuthStatus('Please enter a valid email address first.');
+      return;
+    }
+
     const supabase = createSupabaseBrowserClient();
-    if (!supabase) return;
-    const { error } = await supabase.auth.signInWithOtp({
-      email: emailInput.trim(),
-      options: { emailRedirectTo: `${window.location.origin}/auth/callback` },
-    });
-    setAuthStatus(
-      error
-        ? error.message
-        : 'Check your email for the magic login link! Your local progress stays safe.'
-    );
+    if (!supabase) {
+      setAuthIsError(true);
+      setAuthStatus('Cloud sign-in client is unavailable.');
+      return;
+    }
+
+    setAuthSending(true);
+    try {
+      const { error } = await supabase.auth.signInWithOtp({
+        email: cleanEmail,
+        options: { emailRedirectTo: `${window.location.origin}/auth/callback` },
+      });
+      if (error) {
+        setAuthIsError(true);
+        setAuthStatus(error.message);
+      } else {
+        setAuthIsError(false);
+        setAuthStatus('Check your email for the magic login link! Your local progress stays safe.');
+      }
+    } catch (err) {
+      setAuthIsError(true);
+      setAuthStatus(err instanceof Error ? err.message : 'Could not send magic link right now.');
+    } finally {
+      setAuthSending(false);
+    }
   };
 
   const activeHeroMode = HERO_MODES[heroModeIdx];
@@ -680,6 +740,12 @@ export default function WelcomePage() {
   return (
     <div className="relative min-h-screen bg-[#05070C] text-[#F7F8F8] flex flex-col overflow-x-hidden">
       <ConfettiCelebration active={confettiActive} onComplete={() => setConfettiActive(false)} />
+      <a
+        href="#main-content"
+        className="sr-only focus:not-sr-only focus:fixed focus:top-3 focus:left-3 focus:z-[100] focus:px-3.5 focus:py-2 focus:rounded-[8px] focus:bg-[#4F5BC0] focus:text-[#FFFFFF] focus:text-xs focus:font-medium focus:shadow-lg focus:outline-none focus:ring-2 focus:ring-[#9AA5F6]"
+      >
+        Skip to main content
+      </a>
       {/* Liquid Glassmorphic Atmospheric Floor */}
       <div
         aria-hidden
@@ -749,16 +815,16 @@ export default function WelcomePage() {
       </header>
 
       {/* Focused First-Fold Hackathon Hero */}
-      <main className="relative z-10 flex-1 w-full max-w-6xl mx-auto px-4 md:px-6 pt-8 pb-16 sm:pt-12 sm:pb-20 flex flex-col gap-10">
+      <main id="main-content" className="relative z-10 flex-1 w-full max-w-6xl mx-auto px-4 md:px-6 pt-8 pb-16 sm:pt-12 sm:pb-20 flex flex-col gap-10">
         <section className="grid lg:grid-cols-[1.15fr_0.85fr] gap-8 lg:gap-12 items-center min-h-[calc(100vh-140px)] sm:min-h-[540px]">
           {/* Left Column: Razor-Sharp Pitch + ONE Primary CTA */}
           <div className="space-y-6">
             <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-white/[0.05] backdrop-blur-md border border-white/[0.12] text-[11px] font-medium text-[#E2E8F0]">
-              <Sparkles className="w-3.5 h-3.5 text-[#3FB950]" />
+              <Sparkles aria-hidden="true" className="w-3.5 h-3.5 text-[#3FB950]" />
               <span>Stop Procrastinating • Built on Sarvam AI</span>
             </div>
 
-            <div className="space-y-3 hero-parallax-subtle">
+            <div className="space-y-3">
               <h1 className="font-heading text-4xl sm:text-5xl lg:text-[56px] font-semibold tracking-[-0.035em] text-[#F7F8F8] leading-[1.04]">
                 Stop planning.
                 <br />
@@ -784,6 +850,7 @@ export default function WelcomePage() {
 
               <Link
                 href="/plan"
+                prefetch={false}
                 className="inline-flex items-center gap-2 px-4 py-2.5 rounded-[10px] bg-white/[0.05] hover:bg-white/[0.09] border border-white/[0.12] text-sm font-medium text-[#E2E8F0] transition"
               >
                 <Upload className="w-4 h-4 text-[#9AA5F6]" />
@@ -792,6 +859,7 @@ export default function WelcomePage() {
 
               <Link
                 href="/rooms"
+                prefetch={false}
                 data-testid="hero-study-room-btn"
                 className="inline-flex items-center gap-2 px-4 py-2.5 rounded-[10px] bg-[#5865F2]/20 hover:bg-[#5865F2]/30 border border-[#5865F2]/60 hover:border-[#8B95FF] text-sm font-semibold text-[#F7F8F8] shadow-[0_0_18px_rgba(88,101,242,0.22)] transition"
               >
@@ -867,7 +935,7 @@ export default function WelcomePage() {
           </div>
 
           {/* Right Column: Prominent 3D MIKO + Compact Buddy Card */}
-          <div className="relative flex flex-col items-center justify-center miko-scroll-anchor space-y-3">
+          <div className="relative flex flex-col items-center justify-center space-y-3">
             <div
               aria-hidden
               className="pointer-events-none absolute top-4 w-60 h-60 rounded-full blur-3xl opacity-25"
@@ -959,10 +1027,10 @@ export default function WelcomePage() {
               >
                 Python Demo →
               </button>
-              <Link href="/rooms" className="hover:text-[#F7F8F8] transition">
+              <Link href="/rooms" prefetch={false} className="hover:text-[#F7F8F8] transition">
                 Study Rooms
               </Link>
-              <Link href="/tutor" className="hover:text-[#F7F8F8] transition">
+              <Link href="/tutor" prefetch={false} className="hover:text-[#F7F8F8] transition">
                 AI Voice Tutor
               </Link>
             </div>
@@ -1011,7 +1079,7 @@ export default function WelcomePage() {
                     value={sprint.topic}
                     onChange={(e) => setSprint((prev) => ({ ...prev, topic: e.target.value }))}
                     placeholder="e.g., Chemistry: Mole Concept or paste a quick note..."
-                    className="w-full rounded-[9px] bg-black/45 border border-white/[0.12] focus:border-[#5E6AD2] focus:outline-none px-3.5 py-2 text-sm text-[#F7F8F8] placeholder:text-[#64748B]"
+                    className="w-full rounded-[9px] bg-black/45 border border-white/[0.12] focus:border-[#5E6AD2] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#5E6AD2] focus-visible:ring-offset-1 focus-visible:ring-offset-[#05070C] px-3.5 py-2 text-sm text-[#F7F8F8] placeholder:text-[#8594AA]"
                   />
                 </div>
                 <Button
@@ -1022,7 +1090,11 @@ export default function WelcomePage() {
                   className="shrink-0"
                 >
                   <Play className="w-4 h-4 fill-current" />
-                  {sprint.runState === 'running' ? 'Focus Running' : 'Start Block'}
+                  {sprint.runState === 'running'
+                    ? sprint.phase === 'break'
+                      ? 'Break Running'
+                      : 'Focus Running'
+                    : 'Start Block'}
                 </Button>
               </div>
 
@@ -1090,21 +1162,11 @@ export default function WelcomePage() {
                       setCustomMinutesInput(e.target.value);
                       const num = Number(e.target.value);
                       if (Number.isFinite(num) && num >= MIN_FOCUS_MINUTES && num <= MAX_FOCUS_MINUTES) {
-                        const clamped = clampFocusMinutes(num);
-                        const autoBreak = getAutoBreakMinutes(clamped);
-                        setSprint((prev) => ({
-                          ...prev,
-                          selectedFocusMinutes: clamped,
-                          autoBreakMinutes: autoBreak,
-                          secondsLeft:
-                            prev.phase === 'focus' && prev.runState === 'idle'
-                              ? clamped * 60
-                              : prev.secondsLeft,
-                        }));
+                        applyFocusDuration(num);
                       }
                     }}
                     onBlur={() => applyFocusDuration(Number(customMinutesInput))}
-                    className="w-14 rounded-[7px] bg-black/45 border border-white/[0.12] focus:border-[#5E6AD2] focus:outline-none px-1.5 py-1 text-xs font-timer tabular-nums text-[#F7F8F8] text-center"
+                    className="w-14 rounded-[7px] bg-black/45 border border-white/[0.12] focus:border-[#5E6AD2] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#5E6AD2] px-1.5 py-1 text-xs font-timer tabular-nums text-[#F7F8F8] text-center"
                   />
                 </div>
               </div>
@@ -1145,9 +1207,9 @@ export default function WelcomePage() {
             >
               <div className="flex items-center justify-between">
                 <div className="w-8 h-8 rounded-[8px] bg-white/[0.05] border border-white/[0.1] flex items-center justify-center text-[#94A3B8] group-hover:text-[#F7F8F8] transition">
-                  <CalendarClock className="w-4 h-4" />
+                  <CalendarClock aria-hidden="true" className="w-4 h-4" />
                 </div>
-                <ArrowRight className="w-3.5 h-3.5 text-[#64748B] group-hover:text-[#F7F8F8] transition" />
+                <ArrowRight aria-hidden="true" className="w-3.5 h-3.5 text-[#8594AA] group-hover:text-[#F7F8F8] transition" />
               </div>
               <h2 className="font-heading text-sm font-medium text-[#F7F8F8]">
                 1. Video &amp; Syllabus → Timetable
@@ -1165,9 +1227,9 @@ export default function WelcomePage() {
             >
               <div className="flex items-center justify-between">
                 <div className="w-8 h-8 rounded-[8px] bg-white/[0.05] border border-white/[0.1] flex items-center justify-center text-[#94A3B8] group-hover:text-[#F7F8F8] transition">
-                  <ShieldCheck className="w-4 h-4" />
+                  <ShieldCheck aria-hidden="true" className="w-4 h-4" />
                 </div>
-                <ArrowRight className="w-3.5 h-3.5 text-[#64748B] group-hover:text-[#F7F8F8] transition" />
+                <ArrowRight aria-hidden="true" className="w-3.5 h-3.5 text-[#8594AA] group-hover:text-[#F7F8F8] transition" />
               </div>
               <h2 className="font-heading text-sm font-medium text-[#F7F8F8]">
                 2. Direct Voice Call &amp; Whiteboard
@@ -1185,9 +1247,9 @@ export default function WelcomePage() {
             >
               <div className="flex items-center justify-between">
                 <div className="w-8 h-8 rounded-[8px] bg-white/[0.05] border border-white/[0.1] flex items-center justify-center text-[#94A3B8] group-hover:text-[#F7F8F8] transition">
-                  <Video className="w-4 h-4" />
+                  <Video aria-hidden="true" className="w-4 h-4" />
                 </div>
-                <ArrowRight className="w-3.5 h-3.5 text-[#64748B] group-hover:text-[#F7F8F8] transition" />
+                <ArrowRight aria-hidden="true" className="w-3.5 h-3.5 text-[#8594AA] group-hover:text-[#F7F8F8] transition" />
               </div>
               <h2 className="font-heading text-sm font-medium text-[#F7F8F8]">
                 3. Discord Cams &amp; AI Co-Host
@@ -1205,9 +1267,9 @@ export default function WelcomePage() {
             >
               <div className="flex items-center justify-between">
                 <div className="w-8 h-8 rounded-[8px] bg-white/[0.05] border border-white/[0.1] flex items-center justify-center text-[#94A3B8] group-hover:text-[#F7F8F8] transition">
-                  <Trophy className="w-4 h-4" />
+                  <Trophy aria-hidden="true" className="w-4 h-4" />
                 </div>
-                <ArrowRight className="w-3.5 h-3.5 text-[#64748B] group-hover:text-[#F7F8F8] transition" />
+                <ArrowRight aria-hidden="true" className="w-3.5 h-3.5 text-[#8594AA] group-hover:text-[#F7F8F8] transition" />
               </div>
               <h2 className="font-heading text-sm font-medium text-[#F7F8F8]">
                 4. Verified Recall &amp; Armory
@@ -1274,6 +1336,7 @@ export default function WelcomePage() {
             <Link
               key={item.href}
               href={item.href}
+              prefetch={false}
               onClick={() => setExtrasDrawerOpen(false)}
               className="rounded-[10px] bg-[#141516] hover:bg-[#191A1B] border border-[#23252A] hover:border-[#34343A] p-3 transition"
             >
@@ -1302,11 +1365,22 @@ export default function WelcomePage() {
                   size="sm"
                   variant="secondary"
                   onClick={async () => {
-                    const supabase = createSupabaseBrowserClient();
-                    await supabase?.auth.signOut();
-                    setCloudUserId(null);
-                    setCloudUserEmail(null);
-                    setAuthStatus('Signed out cleanly. Your personal device timer remains isolated.');
+                    try {
+                      const supabase = createSupabaseBrowserClient();
+                      const { error } = (await supabase?.auth.signOut()) ?? {};
+                      if (error) {
+                        setAuthIsError(true);
+                        setAuthStatus(error.message);
+                        return;
+                      }
+                      setCloudUserId(null);
+                      setCloudUserEmail(null);
+                      setAuthIsError(false);
+                      setAuthStatus('Signed out cleanly. Your personal device timer remains isolated.');
+                    } catch (err) {
+                      setAuthIsError(true);
+                      setAuthStatus(err instanceof Error ? err.message : 'Sign-out failed.');
+                    }
                   }}
                 >
                   Sign Out
@@ -1325,16 +1399,20 @@ export default function WelcomePage() {
                 value={emailInput}
                 onChange={(e) => setEmailInput(e.target.value)}
                 placeholder="student@example.com"
-                className="mt-1.5 w-full rounded-[8px] bg-[#08090A] border border-[#23252A] px-3 py-2 text-sm text-[#F7F8F8] placeholder:text-[#62666D]"
+                className="mt-1.5 w-full rounded-[8px] bg-[#08090A] border border-[#23252A] focus:border-[#5E6AD2] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#5E6AD2] px-3 py-2 text-sm text-[#F7F8F8] placeholder:text-[#8594AA]"
               />
             </label>
-            {authStatus && <p className="text-xs text-[#27A644]">{authStatus}</p>}
+            {authStatus && (
+              <p className={`text-xs ${authIsError ? 'text-[#FF7B72]' : 'text-[#27A644]'}`}>
+                {authStatus}
+              </p>
+            )}
             <div className="flex flex-wrap gap-2 justify-end">
               <Button type="button" variant="secondary" onClick={() => setAuthDialogOpen(false)}>
                 Continue as Guest
               </Button>
-              <Button type="submit" variant="violet">
-                Send Magic Link
+              <Button type="submit" variant="violet" disabled={authSending}>
+                {authSending ? 'Sending...' : 'Send Magic Link'}
               </Button>
             </div>
           </form>

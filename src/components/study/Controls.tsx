@@ -31,30 +31,31 @@ export function StudyBottomControls({
 }) {
   const isRunning = state === 'focusing' || state === 'checking';
   const isBreak = state === 'break';
+  const isEnded = state === 'ended';
 
   return (
     <div className="sticky bottom-0 z-20 w-full bg-[#0F1011]/95 backdrop-blur-md border-t border-[#23252A] px-3 py-2.5">
       <div className="max-w-5xl mx-auto flex flex-wrap items-center justify-between gap-2">
         <div className="flex flex-wrap items-center gap-2">
           {isBreak ? (
-            <Button variant="mint" onClick={onEndBreak}>
+            <Button variant="mint" onClick={onEndBreak} disabled={isEnded}>
               <Play className="w-4 h-4" />
               End Break &amp; Resume
             </Button>
           ) : isRunning ? (
-            <Button variant="secondary" onClick={onPause}>
+            <Button variant="secondary" onClick={onPause} disabled={isEnded}>
               <Pause className="w-4 h-4" />
               Pause
             </Button>
           ) : (
-            <Button variant="mint" onClick={onStartOrResume}>
+            <Button variant="mint" onClick={onStartOrResume} disabled={isEnded}>
               <Play className="w-4 h-4" />
               {state === 'ready' ? 'Start Studying' : 'Resume'}
             </Button>
           )}
 
           {!isBreak && (
-            <Button variant="secondary" onClick={onBreak}>
+            <Button variant="secondary" onClick={onBreak} disabled={isEnded}>
               <Coffee className="w-4 h-4" />
               Break
             </Button>
@@ -63,6 +64,7 @@ export function StudyBottomControls({
           <Button
             variant={autoMicEnabled ? 'violet' : 'secondary'}
             onClick={onToggleAutoMic}
+            disabled={isEnded}
             title="Automated Hands-Free Mic — ask anything aloud without touching buttons"
           >
             {autoMicEnabled ? <Mic className="w-4 h-4" /> : <MicOff className="w-4 h-4" />}
@@ -74,18 +76,19 @@ export function StudyBottomControls({
           <Button
             variant="ghost"
             onClick={onToggleFullscreen}
+            disabled={isEnded}
             title={isFullscreen ? 'Exit Fullscreen' : 'Enter Fullscreen'}
           >
             {isFullscreen ? <Minimize2 className="w-4 h-4" /> : <Maximize2 className="w-4 h-4" />}
             <span className="hidden sm:inline">{isFullscreen ? 'Normal View' : 'Fullscreen'}</span>
           </Button>
 
-          <Button variant="mint" onClick={onFinishTopic}>
+          <Button variant="mint" onClick={onFinishTopic} disabled={isEnded}>
             <CheckCircle2 className="w-4 h-4" />
             Finish Topic
           </Button>
 
-          <Button variant="ghost" onClick={onExit}>
+          <Button variant="ghost" onClick={onExit} disabled={isEnded}>
             <LogOut className="w-4 h-4" />
             Exit
           </Button>

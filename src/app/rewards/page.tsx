@@ -1,7 +1,7 @@
 'use client';
 
 import dynamic from 'next/dynamic';
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { Award, Coins, Sparkles, Heart, Flame, CheckCircle2, Trophy } from 'lucide-react';
 import { AppShell } from '@/components/ui/AppShell';
 import { InventoryShop } from '@/components/game/InventoryShop';
@@ -9,7 +9,7 @@ import { StaticMiko } from '@/components/miko/StaticMiko';
 import { useApp } from '@/components/providers/AppProvider';
 import { speechQueue } from '@/features/miko/speechQueue';
 import { calculateLevel, type ShopCatalogItem } from '@/features/game/xp';
-import { db, GUEST_OWNER_ID } from '@/lib/local/db';
+import { db, ensureGuestProfile, GUEST_OWNER_ID } from '@/lib/local/db';
 import type { MikoAnimationState } from '@/lib/contracts/entities';
 
 const LazyMikoCanvas = dynamic(() => import('@/components/miko/MikoCanvas').then((m) => m.MikoCanvas), {
@@ -18,28 +18,61 @@ const LazyMikoCanvas = dynamic(() => import('@/components/miko/MikoCanvas').then
 });
 
 export default function RewardsPage() {
-  const { profile, updateProfile, updatePreferences, pushToast } = useApp();
+  const { profile, refreshProfile, updatePreferences, pushToast } = useApp();
   const [ownedKeys, setOwnedKeys] = useState<Set<string>>(new Set());
   const [previewPose, setPreviewPose] = useState<MikoAnimationState>('smiling');
-  const [masteredCount, setMasteredCount] = useState(0);
+  const [verifiedMasteryCount, setVerifiedMasteryCount] = useState(0);
+  const [unlockingKey, setUnlockingKey] = useState<string | null>(null);
 
-  const loadInv = async () => {
-    const [items, tasks] = await Promise.all([db.inventory.toArray(), db.tasks.toArray()]);
-    setOwnedKeys(new Set(items.map((i) => i.itemKey)));
-    setMasteredCount(tasks.filter((t) => t.status === 'completed').length);
-  };
+  const ownerId = profile?.id || GUEST_OWNER_ID;
+
+  const loadInv = useCallback(async () => {
+    try {
+      const [items, ledger, attempts] = await Promise.all([
+        db.inventory.where('ownerId').equals(ownerId).toArray(),
+        db.rewardLedger.where('ownerId').equals(ownerId).toArray(),
+        db.attempts.where('ownerId').equals(ownerId).toArray(),
+      ]);
+      setOwnedKeys(new Set(items.map((i) => i.itemKey)));
+      const masteryFromLedger = ledger.filter((r) => r.rewardKey.endsWith(':mastery')).length;
+      const verifiedAttempts = attempts.filter(
+        (a) =>
+          (a.verification === 'live_sarvam' || a.verification === 'practice_demo') &&
+          a.feedback.accuracyPercent >= 90
+      ).length;
+      setVerifiedMasteryCount(Math.max(masteryFromLedger, verifiedAttempts));
+    } catch (err) {
+      pushToast({
+        title: 'Could not load armory inventory',
+        description: err instanceof Error ? err.message : 'IndexedDB read failed.',
+        variant: 'warning',
+      });
+    }
+  }, [ownerId, pushToast]);
 
   useEffect(() => {
     let active = true;
-    Promise.all([db.inventory.toArray(), db.tasks.toArray()]).then(([items, tasks]) => {
-      if (!active) return;
-      setOwnedKeys(new Set(items.map((i) => i.itemKey)));
-      setMasteredCount(tasks.filter((t) => t.status === 'completed').length);
-    });
+    Promise.all([
+      db.inventory.where('ownerId').equals(ownerId).toArray(),
+      db.rewardLedger.where('ownerId').equals(ownerId).toArray(),
+      db.attempts.where('ownerId').equals(ownerId).toArray(),
+    ])
+      .then(([items, ledger, attempts]) => {
+        if (!active) return;
+        setOwnedKeys(new Set(items.map((i) => i.itemKey)));
+        const masteryFromLedger = ledger.filter((r) => r.rewardKey.endsWith(':mastery')).length;
+        const verifiedAttempts = attempts.filter(
+          (a) =>
+            (a.verification === 'live_sarvam' || a.verification === 'practice_demo') &&
+            a.feedback.accuracyPercent >= 90
+        ).length;
+        setVerifiedMasteryCount(Math.max(masteryFromLedger, verifiedAttempts));
+      })
+      .catch(() => undefined);
     return () => {
       active = false;
     };
-  }, []);
+  }, [ownerId]);
 
   const xp = profile?.totalXp ?? 0;
   const coins = profile?.coins ?? 0;
@@ -47,19 +80,54 @@ export default function RewardsPage() {
   const levelInfo = calculateLevel(xp);
 
   const handleUnlock = async (item: ShopCatalogItem) => {
-    if (!profile || profile.coins < item.coinCost) return;
-    const ownerId = profile.id || GUEST_OWNER_ID;
-    await db.inventory.put({
-      id: `${ownerId}:${item.key}`,
-      ownerId,
-      itemKey: item.key,
-      unlockedAt: new Date().toISOString(),
-    });
-    await updateProfile({ coins: profile.coins - item.coinCost });
-    setPreviewPose('celebrating');
-    speechQueue.playTone('reward');
-    await loadInv();
-    pushToast({ title: `Unlocked ${item.name}!`, description: 'Click Equip Now to apply.', variant: 'xp' });
+    if (!profile || unlockingKey) return;
+    setUnlockingKey(item.key);
+    try {
+      const invId = `${ownerId}:${item.key}`;
+      const outcome = await db.transaction('rw', [db.inventory, db.profiles], async () => {
+        const existingInv = await db.inventory.get(invId);
+        if (existingInv) return 'already_owned' as const;
+        const dbProfile = (await db.profiles.get(ownerId)) ?? (await ensureGuestProfile());
+        if (dbProfile.coins < item.coinCost) return 'insufficient' as const;
+        const nowIso = new Date().toISOString();
+        await db.inventory.put({
+          id: invId,
+          ownerId,
+          itemKey: item.key,
+          unlockedAt: nowIso,
+        });
+        await db.profiles.put({
+          ...dbProfile,
+          coins: dbProfile.coins - item.coinCost,
+          updatedAt: nowIso,
+        });
+        return 'unlocked' as const;
+      });
+
+      if (outcome === 'already_owned') {
+        await loadInv();
+        pushToast({ title: `${item.name} is already unlocked`, variant: 'info' });
+        return;
+      }
+      if (outcome === 'insufficient') {
+        pushToast({ title: 'Not enough coins yet', variant: 'warning' });
+        return;
+      }
+
+      await refreshProfile();
+      await loadInv();
+      setPreviewPose('celebrating');
+      speechQueue.playTone('reward');
+      pushToast({ title: `Unlocked ${item.name}!`, description: 'Click Equip Now to apply.', variant: 'xp' });
+    } catch (err) {
+      pushToast({
+        title: 'Could not unlock item',
+        description: err instanceof Error ? err.message : 'Transaction failed.',
+        variant: 'warning',
+      });
+    } finally {
+      setUnlockingKey(null);
+    }
   };
 
   const handleEquip = async (item: ShopCatalogItem) => {
@@ -92,8 +160,8 @@ export default function RewardsPage() {
       id: 'ach-2',
       title: 'Evidence-Verified Recall',
       desc: 'Score 90%+ with quoted proof (+20 XP)',
-      unlocked: masteredCount >= 1 || xp >= 30,
-      progress: masteredCount >= 1 ? 100 : Math.min(100, Math.round((xp / 30) * 100)),
+      unlocked: verifiedMasteryCount >= 1,
+      progress: verifiedMasteryCount >= 1 ? 100 : 0,
       badge: 'Silver Recall',
     },
     {
@@ -133,6 +201,8 @@ export default function RewardsPage() {
               visorStyle={profile?.preferences.mikoVisorStyle}
               accessory={profile?.preferences.mikoAccessory}
               shellTheme={profile?.preferences.shellTheme}
+              lowPowerMode={profile?.preferences.lowPowerMode ?? false}
+              reducedMotion={profile?.preferences.reducedMotion ?? false}
               size={165}
             />
             <div className="flex flex-wrap justify-center gap-1 mt-1">
@@ -244,7 +314,7 @@ export default function RewardsPage() {
                   {a.unlocked ? (
                     <CheckCircle2 className="w-4 h-4 text-[#27A644]" />
                   ) : (
-                    <Award className="w-4 h-4 text-[#62666D]" />
+                    <Award className="w-4 h-4 text-[#8594AA]" />
                   )}
                 </div>
                 <div>
@@ -278,6 +348,7 @@ export default function RewardsPage() {
             equippedAccessory={profile?.preferences.mikoAccessory ?? 'none'}
             equippedShell={profile?.preferences.shellTheme ?? 'default'}
             equippedEnv={profile?.preferences.studyEnvironment ?? 'midnight-bedroom'}
+            unlockingKey={unlockingKey}
             onUnlock={handleUnlock}
             onEquip={handleEquip}
           />

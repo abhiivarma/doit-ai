@@ -116,15 +116,64 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         setPendingOutboxCount(0);
         return;
       }
+
+      let syncedCount = 0;
       for (const item of pending) {
-        await db.outbox.update(item.id, { status: 'synced' });
+        if (item.kind === 'session_complete') {
+          const payload = item.payload as {
+            sessionId?: string;
+            taskId?: string;
+            attemptIds?: string[];
+            idempotencyKey?: string;
+            activeSeconds?: number;
+            verification?: string;
+            accuracyPercent?: number;
+          };
+          if (
+            typeof payload.sessionId === 'string' &&
+            typeof payload.taskId === 'string' &&
+            typeof payload.idempotencyKey === 'string'
+          ) {
+            const res = await fetch('/api/sessions/complete', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({
+                sessionId: payload.sessionId,
+                taskId: payload.taskId,
+                attemptIds: Array.isArray(payload.attemptIds) ? payload.attemptIds : [],
+                idempotencyKey: payload.idempotencyKey,
+                activeSeconds:
+                  typeof payload.activeSeconds === 'number' && Number.isFinite(payload.activeSeconds)
+                    ? Math.max(0, Math.round(payload.activeSeconds))
+                    : 0,
+                verification: payload.verification ?? 'practice_demo',
+                accuracyPercent:
+                  typeof payload.accuracyPercent === 'number' && Number.isFinite(payload.accuracyPercent)
+                    ? Math.max(0, Math.min(100, payload.accuracyPercent))
+                    : 0,
+              }),
+            });
+            if (!res.ok) {
+              await db.outbox.update(item.id, {
+                lastError: `Server returned HTTP ${res.status}`,
+              });
+              continue;
+            }
+          }
+        }
+        await db.outbox.update(item.id, { status: 'synced', lastError: undefined });
+        syncedCount += 1;
       }
-      setPendingOutboxCount(0);
-      pushToast({
-        title: 'Offline progress reconciled',
-        description: `${pending.length} saved local item${pending.length > 1 ? 's' : ''} verified safely.`,
-        variant: 'success',
-      });
+
+      const remainingCount = await db.outbox.where('status').equals('pending').count();
+      setPendingOutboxCount(remainingCount);
+      if (syncedCount > 0) {
+        pushToast({
+          title: 'Offline progress reconciled',
+          description: `${syncedCount} saved local item${syncedCount > 1 ? 's' : ''} verified safely.`,
+          variant: 'success',
+        });
+      }
     } catch {
       // keep pending safely
     }

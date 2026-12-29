@@ -107,11 +107,28 @@ export function sessionReducer(
         taskId: action.payload.taskId,
         mode: action.payload.mode,
         plannedSeconds: action.payload.plannedSeconds,
+        breakPlannedSeconds: action.payload.mode === 'pomodoro' ? 5 * 60 : INITIAL_SESSION_MACHINE_STATE.breakPlannedSeconds,
         state: 'ready',
         revision: 1,
         startedAtMs: action.payload.nowMs,
         mikoState: 'greeting',
         bannerMessage: "Let's finish just this question.",
+      };
+    }
+
+    case 'SWITCH_MODE': {
+      const nextPlannedSeconds = Math.max(0, action.payload.plannedSeconds);
+      const nextBreakSeconds =
+        action.payload.mode === 'pomodoro' ? 5 * 60 : prev.breakPlannedSeconds;
+      return {
+        ...prev,
+        mode: action.payload.mode,
+        plannedSeconds: nextPlannedSeconds,
+        breakPlannedSeconds: nextBreakSeconds,
+        timerExpiredPromptOpen: false,
+        extendedOnceAfterExpiry: false,
+        lastTickAtMs: prev.state === 'focusing' || prev.state === 'break' ? action.payload.nowMs : prev.lastTickAtMs,
+        revision: prev.revision + 1,
       };
     }
 
@@ -144,6 +161,8 @@ export function sessionReducer(
       if (prev.state === 'break') {
         const elapsedBreak = prev.lastTickAtMs ? Math.max(0, Math.floor((nowMs - prev.lastTickAtMs) / 1000)) : 1;
         const nextRemaining = Math.max(0, prev.breakRemainingSeconds - elapsedBreak);
+        const advancedTickAtMs =
+          prev.lastTickAtMs !== null ? prev.lastTickAtMs + elapsedBreak * 1000 : nowMs;
         if (nextRemaining === 0) {
           return {
             ...prev,
@@ -158,7 +177,7 @@ export function sessionReducer(
         return {
           ...prev,
           breakRemainingSeconds: nextRemaining,
-          lastTickAtMs: nowMs,
+          lastTickAtMs: elapsedBreak > 0 ? advancedTickAtMs : prev.lastTickAtMs ?? nowMs,
         };
       }
 
@@ -229,6 +248,18 @@ export function sessionReducer(
             bannerMessage: 'Welcome back. Resuming in 3s unless canceled...',
           };
         }
+        if (observation === 'away' || observation === 'uncertain') {
+          return {
+            ...prev,
+            visionObservation: observation,
+            cancelableAutoResumeReady: false,
+            mikoState: 'concerned',
+            bannerMessage:
+              observation === 'away'
+                ? 'Ekkadiki vellav? Focus paused safely so no progress is lost.'
+                : prev.bannerMessage,
+          };
+        }
         return { ...prev, visionObservation: observation };
       }
 
@@ -250,13 +281,19 @@ export function sessionReducer(
         }
 
         if (validStudyPostures.includes(observation)) {
+          const phoneCleared = prev.phoneSuspected && nowMs >= prev.phoneCooldownUntilMs;
+          const keepPhoneBanner = prev.phoneSuspected && !phoneCleared;
           return {
             ...prev,
             state: 'focusing',
             visionObservation: observation,
             checkingReason: null,
+            phoneSuspected: keepPhoneBanner,
             mikoState: observation === 'possible_writing' ? 'writing' : 'reading',
-            bannerMessage: prev.phoneSuspected ? prev.bannerMessage : null,
+            bannerMessage:
+              keepPhoneBanner || prev.timerExpiredPromptOpen
+                ? prev.bannerMessage
+                : null,
           };
         }
 
@@ -349,6 +386,7 @@ export function sessionReducer(
         state: 'paused',
         segments: closed,
         activeSeconds: computeActiveSeconds(closed, nowMs),
+        strictFullscreenActive: false,
         lastTickAtMs: nowMs,
         lastInterruptionAtMs: nowMs,
         interruptionCount: isDuplicate ? prev.interruptionCount : prev.interruptionCount + 1,
@@ -544,10 +582,27 @@ export function sessionReducer(
     }
 
     case 'HYDRATE_RECOVERED': {
+      const recoveredSegs =
+        action.payload.activeSeconds > 0 && prev.segments.length === 0
+          ? [
+              {
+                startedAtMs: Math.max(0, action.payload.nowMs - action.payload.activeSeconds * 1000),
+                endedAtMs: action.payload.nowMs,
+              },
+            ]
+          : prev.segments;
+      const nextCheckpoints =
+        action.payload.activeSeconds >= 900 &&
+        prev.plannedSeconds >= 1800 &&
+        !prev.announcedCheckpoints.includes(15)
+          ? [...prev.announcedCheckpoints, 15]
+          : prev.announcedCheckpoints;
       return {
         ...prev,
         state: action.payload.state,
+        segments: recoveredSegs,
         activeSeconds: action.payload.activeSeconds,
+        announcedCheckpoints: nextCheckpoints,
         lastTickAtMs: action.payload.nowMs,
         requiresExplicitResume: action.payload.state === 'paused',
         pauseReason: action.payload.state === 'paused' ? 'reload_recovery' : prev.pauseReason,

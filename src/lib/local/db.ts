@@ -35,10 +35,12 @@ import {
   PYTHON_TOPICS,
 } from '@/fixtures/python';
 import {
+  buildRewardKey,
   calculateLevel,
   computeEligibleRewards,
   computeStreakUpdate,
 } from '@/features/game/xp';
+import { getDailyChallengeProgress } from '@/features/game/streaks';
 import { buildReviewItem } from '@/features/learning/reviews';
 import { createId } from '@/lib/utils';
 
@@ -269,6 +271,7 @@ export interface CompleteTaskParams {
   ownerId: string;
   sessionId: string;
   taskId: string;
+  attemptIds?: string[];
   activeSeconds: number;
   verification: VerificationMode;
   accuracyPercent: number;
@@ -311,12 +314,14 @@ export async function completeStudyTaskAtomically(params: CompleteTaskParams): P
       const existingLedger = await db.rewardLedger.where('ownerId').equals(params.ownerId).toArray();
       const existingKeys = new Set(existingLedger.map((r) => r.rewardKey));
 
-      const openReviews = await db.reviews
-        .where('topicId')
-        .equals(task.topicId)
-        .filter((r) => r.status === 'open')
-        .toArray();
-      const isDueReview = openReviews.some((r) => r.dueAt <= nowIso);
+      const allTopicReviews = await db.reviews.where('topicId').equals(task.topicId).toArray();
+      const openReviews = allTopicReviews.filter((r) => r.status === 'open');
+      const dueReviews = openReviews.filter((r) => r.dueAt <= nowIso);
+      const completedReviews = allTopicReviews.filter((r) => r.status === 'completed');
+      const isDueReview = dueReviews.length > 0;
+
+      const session = params.sessionId ? await db.sessions.get(params.sessionId) : undefined;
+      const sessionAlreadyEnded = Boolean(session && session.state === 'ended' && session.endedAt);
 
       const { entries, totalNewXp, totalNewCoins } = computeEligibleRewards({
         ownerId: params.ownerId,
@@ -328,6 +333,33 @@ export async function completeStudyTaskAtomically(params: CompleteTaskParams): P
         dateKey: todayKey,
       });
 
+      const allCourseTasks = await db.tasks
+        .where('courseId')
+        .equals(task.courseId)
+        .sortBy('orderIndex');
+      const nextTask =
+        allCourseTasks.find(
+          (t) => t.id !== task.id && (t.status === 'pending' || t.status === 'in_progress')
+        ) ?? null;
+
+      // Guard against duplicate Continue clicks for an already-ended completion with no new rewards
+      const isDuplicateNoOp =
+        sessionAlreadyEnded &&
+        totalNewXp === 0 &&
+        (task.status === 'completed' || !params.markCompleted);
+
+      if (isDuplicateNoOp) {
+        return {
+          xpAwarded: 0,
+          coinsAwarded: 0,
+          newTotalXp: profile.totalXp,
+          newLevel: calculateLevel(profile.totalXp).level,
+          unlockedLibrary: false,
+          nextTask,
+          scheduledReview: openReviews[0] ?? null,
+        };
+      }
+
       for (const entry of entries) {
         await db.rewardLedger.put({
           id: createId('rew'),
@@ -336,54 +368,143 @@ export async function completeStudyTaskAtomically(params: CompleteTaskParams): P
         });
       }
 
-      // Close session cleanly
-      const session = await db.sessions.get(params.sessionId);
-      if (session) {
-        await db.sessions.put({
-          ...session,
-          activeSeconds: Math.max(session.activeSeconds, params.activeSeconds),
-          state: 'ended',
-          endedAt: nowIso,
-          updatedAt: nowIso,
-        });
+      // Close or record ended session cleanly so subsequent Continue clicks stay idempotent
+      if (params.sessionId) {
+        if (session) {
+          await db.sessions.put({
+            ...session,
+            activeSeconds: Math.max(session.activeSeconds, params.activeSeconds),
+            state: 'ended',
+            endedAt: session.endedAt ?? nowIso,
+            updatedAt: nowIso,
+          });
+        } else {
+          await db.sessions.put({
+            id: params.sessionId,
+            ownerId: params.ownerId,
+            taskId: params.taskId,
+            mode: 'planned',
+            plannedSeconds: Math.max(60, task.plannedMinutes * 60),
+            activeSeconds: Math.max(0, Math.round(params.activeSeconds)),
+            state: 'ended',
+            revision: 1,
+            segments: [],
+            announcedCheckpoints: [],
+            phoneWhitelistedForTask: false,
+            interruptionCount: 0,
+            confirmedInterruptions: 0,
+            startedAt: nowIso,
+            endedAt: nowIso,
+            updatedAt: nowIso,
+          });
+        }
       }
 
-      // Update task status cleanly
+      // Update task status cleanly without downgrading already-completed mastery
+      const nextStatus =
+        task.status === 'completed' || params.markCompleted ? 'completed' : 'in_progress';
       await db.tasks.put({
         ...task,
-        status: params.markCompleted ? 'completed' : 'in_progress',
-        lastRecallAccuracy: params.accuracyPercent,
+        status: nextStatus,
+        lastRecallAccuracy: Math.max(task.lastRecallAccuracy ?? 0, params.accuracyPercent),
         lastVerificationMode: params.verification,
         updatedAt: nowIso,
       });
 
-      // Update spaced repetition queue
-      for (const r of openReviews) {
-        await db.reviews.put({ ...r, status: 'completed' });
+      // Update spaced repetition queue cleanly (+1d -> +3d -> +7d)
+      let scheduledReview: ReviewScheduleItem | null = openReviews[0] ?? null;
+      if (params.verification !== 'self_reported') {
+        if (dueReviews.length > 0) {
+          for (const r of dueReviews) {
+            await db.reviews.put({ ...r, status: 'completed' });
+          }
+          const prevStep = Math.max(...dueReviews.map((r) => r.intervalStep)) as 1 | 3 | 7;
+          scheduledReview = buildReviewItem({
+            ownerId: params.ownerId,
+            topicId: task.topicId,
+            taskId: task.id,
+            taskTitle: task.title,
+            previousStep: prevStep,
+            accuracyPercent: params.accuracyPercent,
+            examDeadlineIso: course?.deadline ?? null,
+            nowMs,
+          });
+          if (scheduledReview) {
+            await db.reviews.put(scheduledReview);
+          }
+        } else if (openReviews.length === 0) {
+          const prevStep: 0 | 1 | 3 | 7 =
+            completedReviews.length > 0
+              ? (Math.max(...completedReviews.map((r) => r.intervalStep)) as 1 | 3 | 7)
+              : 0;
+          scheduledReview = buildReviewItem({
+            ownerId: params.ownerId,
+            topicId: task.topicId,
+            taskId: task.id,
+            taskTitle: task.title,
+            previousStep: prevStep,
+            accuracyPercent: params.accuracyPercent,
+            examDeadlineIso: course?.deadline ?? null,
+            nowMs,
+          });
+          if (scheduledReview) {
+            await db.reviews.put(scheduledReview);
+          }
+        } else if (params.accuracyPercent < 70) {
+          for (const r of openReviews) {
+            await db.reviews.put({ ...r, status: 'completed' });
+          }
+          scheduledReview = buildReviewItem({
+            ownerId: params.ownerId,
+            topicId: task.topicId,
+            taskId: task.id,
+            taskTitle: task.title,
+            previousStep: 0,
+            accuracyPercent: params.accuracyPercent,
+            examDeadlineIso: course?.deadline ?? null,
+            nowMs,
+          });
+          if (scheduledReview) {
+            await db.reviews.put(scheduledReview);
+          }
+        }
       }
-      const prevStep = openReviews[0]?.intervalStep ?? 1;
-      const scheduledReview =
-        params.verification !== 'self_reported'
-          ? buildReviewItem({
-              ownerId: params.ownerId,
-              topicId: task.topicId,
-              taskId: task.id,
-              taskTitle: task.title,
-              previousStep: prevStep,
-              accuracyPercent: params.accuracyPercent,
-              examDeadlineIso: course?.deadline ?? null,
-              nowMs,
-            })
-          : null;
 
-      if (scheduledReview) {
-        await db.reviews.put(scheduledReview);
+      // Award completed daily challenge coins idempotently
+      const updatedLedger = await db.rewardLedger.where('ownerId').equals(params.ownerId).toArray();
+      const updatedKeys = new Set(updatedLedger.map((r) => r.rewardKey));
+      const allOwnerSessions = await db.sessions.where('ownerId').equals(params.ownerId).toArray();
+      const challengeStatuses = getDailyChallengeProgress({
+        profile,
+        rewards: updatedLedger,
+        sessions: allOwnerSessions,
+        todayDateKey: todayKey,
+      });
+
+      let challengeCoins = 0;
+      for (const ch of challengeStatuses) {
+        if (!ch.completed) continue;
+        const chalKey = buildRewardKey(params.ownerId, ch.id, 'challenge', todayKey);
+        if (!updatedKeys.has(chalKey)) {
+          updatedKeys.add(chalKey);
+          challengeCoins += ch.coinReward;
+          await db.rewardLedger.put({
+            id: createId('rew'),
+            ownerId: params.ownerId,
+            rewardKey: chalKey,
+            deltaXp: 0,
+            deltaCoins: ch.coinReward,
+            reason: `Daily Challenge: ${ch.title}`,
+            createdAt: nowIso,
+          });
+        }
       }
 
       // Update profile totals & level 3 library unlock
       const newTotalXp = profile.totalXp + totalNewXp;
       const newLevel = calculateLevel(newTotalXp).level;
-      const newCoins = profile.coins + totalNewCoins;
+      const totalCoinsAwarded = totalNewCoins + challengeCoins;
+      const newCoins = profile.coins + totalCoinsAwarded;
       const newStreak = computeStreakUpdate(profile.lastStudyDate, profile.streakDays, todayKey);
 
       await db.profiles.put({
@@ -411,7 +532,10 @@ export async function completeStudyTaskAtomically(params: CompleteTaskParams): P
         }
       }
 
-      // Queue background outbox entry if online sync needed later
+      // Queue background outbox entry with full completion payload for cloud reconciliation
+      const isVerifiedMastery =
+        (params.verification === 'live_sarvam' || params.verification === 'practice_demo') &&
+        params.accuracyPercent >= 90;
       await db.outbox.put({
         id: createId('outbox'),
         ownerId: params.ownerId,
@@ -419,34 +543,87 @@ export async function completeStudyTaskAtomically(params: CompleteTaskParams): P
         payload: {
           sessionId: params.sessionId,
           taskId: params.taskId,
-          xpAwarded: totalNewXp,
+          attemptIds: params.attemptIds ?? [],
+          idempotencyKey: `${params.ownerId}:${params.taskId}:${isVerifiedMastery ? 'mastery' : 'focus'}`,
+          activeSeconds: Math.max(0, Math.round(params.activeSeconds)),
           verification: params.verification,
+          accuracyPercent: params.accuracyPercent,
+          xpAwarded: totalNewXp,
         },
         status: 'pending',
         createdAt: nowIso,
       });
 
-      // Automatically determine next specific task in the course
-      const allCourseTasks = await db.tasks
-        .where('courseId')
-        .equals(task.courseId)
-        .sortBy('orderIndex');
-      const nextTask =
+      const refreshedNextTask =
         allCourseTasks.find(
           (t) => t.id !== task.id && (t.status === 'pending' || t.status === 'in_progress')
         ) ?? null;
 
       return {
         xpAwarded: totalNewXp,
-        coinsAwarded: totalNewCoins,
+        coinsAwarded: totalCoinsAwarded,
         newTotalXp,
         newLevel,
         unlockedLibrary,
-        nextTask,
+        nextTask: refreshedNextTask,
         scheduledReview,
       };
     }
   );
+}
+
+export async function claimCompletedDailyChallenges(
+  ownerId: string,
+  todayKeyInput?: string
+): Promise<{ coinsAwarded: number; claimedTitles: string[] }> {
+  const nowIso = new Date().toISOString();
+  const todayKey = todayKeyInput ?? nowIso.slice(0, 10);
+
+  return db.transaction('rw', [db.profiles, db.rewardLedger, db.sessions], async () => {
+    const profile = (await db.profiles.get(ownerId)) ?? (await ensureGuestProfile());
+    const [ledger, sessions] = await Promise.all([
+      db.rewardLedger.where('ownerId').equals(ownerId).toArray(),
+      db.sessions.where('ownerId').equals(ownerId).toArray(),
+    ]);
+    const existingKeys = new Set(ledger.map((r) => r.rewardKey));
+    const statuses = getDailyChallengeProgress({
+      profile,
+      rewards: ledger,
+      sessions,
+      todayDateKey: todayKey,
+    });
+
+    let coinsAwarded = 0;
+    const claimedTitles: string[] = [];
+
+    for (const ch of statuses) {
+      if (!ch.completed) continue;
+      const chalKey = buildRewardKey(ownerId, ch.id, 'challenge', todayKey);
+      if (existingKeys.has(chalKey)) continue;
+      existingKeys.add(chalKey);
+      coinsAwarded += ch.coinReward;
+      claimedTitles.push(ch.title);
+      await db.rewardLedger.put({
+        id: createId('rew'),
+        ownerId,
+        rewardKey: chalKey,
+        deltaXp: 0,
+        deltaCoins: ch.coinReward,
+        reason: `Daily Challenge: ${ch.title}`,
+        createdAt: nowIso,
+      });
+    }
+
+    if (coinsAwarded > 0) {
+      await db.profiles.put({
+        ...profile,
+        coins: profile.coins + coinsAwarded,
+        updatedAt: nowIso,
+      });
+    }
+
+    return { coinsAwarded, claimedTitles };
+  });
 }
 
 export async function resetAllLocalData(): Promise<void> {
@@ -490,19 +667,37 @@ export async function resetAllLocalData(): Promise<void> {
 }
 
 export async function exportAllLocalData(): Promise<Record<string, unknown>> {
-  const [profiles, courses, materials, topics, tasks, sessions, attempts, reviews, rewards, inventory] =
-    await Promise.all([
-      db.profiles.toArray(),
-      db.courses.toArray(),
-      db.materials.toArray(),
-      db.topics.toArray(),
-      db.tasks.toArray(),
-      db.sessions.toArray(),
-      db.attempts.toArray(),
-      db.reviews.toArray(),
-      db.rewardLedger.toArray(),
-      db.inventory.toArray(),
-    ]);
+  const [
+    profiles,
+    courses,
+    materials,
+    chunks,
+    topics,
+    tasks,
+    sessions,
+    events,
+    attempts,
+    reviews,
+    rewards,
+    inventory,
+    outbox,
+    rooms,
+  ] = await Promise.all([
+    db.profiles.toArray(),
+    db.courses.toArray(),
+    db.materials.toArray(),
+    db.chunks.toArray(),
+    db.topics.toArray(),
+    db.tasks.toArray(),
+    db.sessions.toArray(),
+    db.events.toArray(),
+    db.attempts.toArray(),
+    db.reviews.toArray(),
+    db.rewardLedger.toArray(),
+    db.inventory.toArray(),
+    db.outbox.toArray(),
+    db.rooms.toArray(),
+  ]);
 
   return {
     exportedAt: new Date().toISOString(),
@@ -510,12 +705,16 @@ export async function exportAllLocalData(): Promise<Record<string, unknown>> {
     profiles,
     courses,
     materials,
+    chunks,
     topics,
     tasks,
     sessions,
+    events,
     attempts,
     reviews,
     rewards,
     inventory,
+    outbox,
+    rooms,
   };
 }

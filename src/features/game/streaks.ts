@@ -28,10 +28,10 @@ export function buildStudyHeatmap(params: {
   const taskMap = new Map<string, number>();
   for (const r of params.rewards) {
     const day = r.createdAt.slice(0, 10);
-    if (r.rewardKey.includes(':mastery')) {
+    if (r.rewardKey.endsWith(':mastery')) {
       masteryMap.set(day, (masteryMap.get(day) ?? 0) + 1);
     }
-    if (r.rewardKey.includes(':focus')) {
+    if (r.rewardKey.endsWith(':focus')) {
       taskMap.set(day, (taskMap.get(day) ?? 0) + 1);
     }
   }
@@ -64,6 +64,7 @@ export function getDailyChallengeProgress(params: {
   profile: LearnerProfile | null;
   rewards: RewardLedgerEntry[];
   sessions: StudySessionRecord[];
+  todayDateKey?: string;
 }): Array<{
   id: string;
   title: string;
@@ -73,17 +74,17 @@ export function getDailyChallengeProgress(params: {
   coinReward: number;
   completed: boolean;
 }> {
-  const today = new Date().toISOString().slice(0, 10);
+  const today = params.todayDateKey ?? new Date().toISOString().slice(0, 10);
   const todayFocusMins = params.sessions
     .filter((s) => (s.endedAt ?? s.startedAt).startsWith(today))
     .reduce((acc, s) => acc + Math.round(s.activeSeconds / 60), 0);
 
   const todayMasteries = params.rewards.filter(
-    (r) => r.createdAt.startsWith(today) && r.rewardKey.includes(':mastery')
+    (r) => r.createdAt.startsWith(today) && r.rewardKey.endsWith(':mastery')
   ).length;
 
   const todayReviews = params.rewards.filter(
-    (r) => r.createdAt.startsWith(today) && r.rewardKey.includes(':review')
+    (r) => r.createdAt.startsWith(today) && r.rewardKey.includes(':review:')
   ).length;
 
   return [
