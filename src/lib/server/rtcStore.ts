@@ -11,6 +11,7 @@ export interface RtcSignalInput {
   alias?: string;
   hasVideo?: boolean;
   hasAudio?: boolean;
+  isScreenSharing?: boolean;
   targetKind?: 'video' | 'audio' | 'both';
   sdp?: unknown;
   candidate?: unknown;
@@ -27,6 +28,7 @@ export interface RtcPeerPresence {
   alias: string;
   hasVideo: boolean;
   hasAudio: boolean;
+  isScreenSharing?: boolean;
   updatedAt: number;
 }
 
@@ -96,6 +98,7 @@ export function postRtcSignal(input: RtcSignalInput): RtcSignalMessage {
       alias: input.alias?.trim() || 'Scholar',
       hasVideo: Boolean(input.hasVideo),
       hasAudio: Boolean(input.hasAudio),
+      isScreenSharing: Boolean(input.isScreenSharing),
       updatedAt: now,
     };
   } else if (input.type === 'BYE') {

@@ -18,6 +18,7 @@ const SignalSchema = z.object({
   alias: z.string().max(80).optional(),
   hasVideo: z.boolean().optional(),
   hasAudio: z.boolean().optional(),
+  isScreenSharing: z.boolean().optional(),
   targetKind: z.enum(['video', 'audio', 'both']).optional(),
   sdp: z.any().optional(),
   candidate: z.any().optional(),
