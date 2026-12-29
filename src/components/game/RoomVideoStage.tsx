@@ -2276,9 +2276,17 @@ export function RoomVideoStage({
         ))}
       </div>
 
-      {/* Live Status & Discussion Overheard Ticker */}
+      {/* Live Status, Privacy Proof & Discussion Overheard Ticker */}
       <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-[#8A8F98]">
-        <span>{mediaNote}</span>
+        <div className="flex flex-wrap items-center gap-2">
+          <span>{mediaNote}</span>
+          <span
+            data-testid="privacy-proof-badge"
+            className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-[#27A644]/10 border border-[#27A644]/35 text-[10px] font-mono text-[#3FB950]"
+          >
+            0 KB video stored • P2P + On-device
+          </span>
+        </div>
         {aiDiscussOn && overheardText && (
           <span className="text-[#D0D6E0] truncate max-w-md">
             Discussion heard: &ldquo;{overheardText}&rdquo;

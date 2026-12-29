@@ -31,6 +31,7 @@ import { RoomVideoStage } from '@/components/game/RoomVideoStage';
 import { GeminiLivePanel } from '@/components/game/GeminiLivePanel';
 import { StudyRoomChat } from '@/components/game/StudyRoomChat';
 import { RoomMeetingChat } from '@/components/game/RoomMeetingChat';
+import { RoomRecapCard } from '@/components/game/RoomRecapCard';
 import { useApp } from '@/components/providers/AppProvider';
 import { formatDurationClock } from '@/features/session/clock';
 import { readDocumentWithSarvamOrLocal } from '@/features/learning/docReader';
@@ -74,6 +75,7 @@ export default function RoomDetailPage() {
 
   // Discord Lounge Chat & Live In-Room AI Co-Study Companion
   const [chatUnread, setChatUnread] = useState(0);
+  const [recapOpen, setRecapOpen] = useState(false);
   const [askingMiko, setAskingMiko] = useState(false);
   const [mikoRoomVoice, setMikoRoomVoice] = useState(true);
   const [mikoSpeaking, setMikoSpeaking] = useState(false);
@@ -1769,6 +1771,44 @@ export default function RoomDetailPage() {
                       {mikoRoomVoice ? <Volume2 className="w-3.5 h-3.5" /> : <VolumeX className="w-3.5 h-3.5" />}
                       {mikoRoomVoice ? 'MIKO Room Voice: On' : 'MIKO Room Voice: Off'}
                     </button>
+
+                    <div className="grid grid-cols-2 gap-1.5 pt-0.5">
+                      <button
+                        type="button"
+                        data-testid="pulse-stuck-btn"
+                        onClick={() => {
+                          sfx.play('click');
+                          void sendMessage(`✋ ${selfAlias} is stuck on ${room.syllabusTitle || room.title} — can MIKO explain it simpler?`, 'chat', true);
+                        }}
+                        className="px-2 py-1.5 rounded-[7px] bg-[#E3B341]/12 hover:bg-[#E3B341]/22 border border-[#E3B341]/40 text-[10px] font-semibold text-[#FDE68A] transition cursor-pointer"
+                      >
+                        ✋ I&apos;m Stuck
+                      </button>
+                      <button
+                        type="button"
+                        data-testid="pulse-gotit-btn"
+                        onClick={() => {
+                          sfx.play('click');
+                          void sendMessage(`⚡ Got it! ${selfAlias} locked in this concept.`, 'system', false);
+                        }}
+                        className="px-2 py-1.5 rounded-[7px] bg-[#27A644]/12 hover:bg-[#27A644]/22 border border-[#27A644]/40 text-[10px] font-semibold text-[#3FB950] transition cursor-pointer"
+                      >
+                        ⚡ Got It
+                      </button>
+                    </div>
+
+                    <Button
+                      size="sm"
+                      variant="secondary"
+                      data-testid="open-recap-btn"
+                      onClick={() => {
+                        sfx.play('complete');
+                        setRecapOpen(true);
+                      }}
+                      className="w-full"
+                    >
+                      End Sprint &amp; Recap
+                    </Button>
                   </div>
                 </div>
               </aside>
@@ -2079,6 +2119,13 @@ export default function RoomDetailPage() {
               </aside>
             </div>
           </div>
+        )}
+        {recapOpen && room && (
+          <RoomRecapCard
+            room={room}
+            elapsedSeconds={Math.max(60, room.durationMinutes * 60 - secondsLeft)}
+            onClose={() => setRecapOpen(false)}
+          />
         )}
       </div>
     </AppShell>
