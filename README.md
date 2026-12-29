@@ -1,5 +1,5 @@
 # DOIT AI — Stop planning. Start doing.
-
+Built by Abhinav Naidupalli & Bandaru Dhanush
 **A Gamified, Voice-Enabled AI Study Companion powered by MIKO & Sarvam AI**
 Built for the **Sarvam AI Year-End Hackathon** · **Track:** *Stop Procrastinating* · **Budget:** *₹0 Out-of-Pocket Guardrail*
 Repository: [https://github.com/abhiivarma/doit-ai](https://github.com/abhiivarma/doit-ai)
