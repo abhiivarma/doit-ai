@@ -29,6 +29,9 @@ const ChatPostSchema = z.discriminatedUnion('action', [
     content: z.string().min(1).max(1500),
     channel: z.enum(['lounge', 'syllabus-timetable', 'doubts']).optional(),
     kind: z.enum(['chat', 'system', 'timetable', 'miko']).optional(),
+    visibility: z.enum(['public', 'private']).optional(),
+    recipientIds: z.array(z.string().min(1).max(80)).max(20).optional(),
+    recipientAliases: z.array(z.string().min(1).max(60)).max(20).optional(),
     workedExample: z.string().max(1500).optional(),
     checkQuestion: z.string().max(500).optional(),
     citations: z.array(CitationSchema).max(10).optional(),
@@ -158,6 +161,18 @@ export async function POST(
 
   if (!parsed.data.content.trim()) {
     return apiFailure('INVALID_INPUT', 'Message cannot be empty.', requestId, 400);
+  }
+
+  if (
+    parsed.data.visibility === 'private' &&
+    (!parsed.data.recipientIds || parsed.data.recipientIds.length === 0)
+  ) {
+    return apiFailure(
+      'INVALID_INPUT',
+      'Select at least one member for a private message.',
+      requestId,
+      400
+    );
   }
 
   const { message, duplicate } = appendRoomMessage({

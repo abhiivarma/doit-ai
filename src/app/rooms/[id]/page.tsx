@@ -30,6 +30,7 @@ import { RoomBoard } from '@/components/game/RoomBoard';
 import { RoomVideoStage } from '@/components/game/RoomVideoStage';
 import { GeminiLivePanel } from '@/components/game/GeminiLivePanel';
 import { StudyRoomChat } from '@/components/game/StudyRoomChat';
+import { RoomMeetingChat } from '@/components/game/RoomMeetingChat';
 import { useApp } from '@/components/providers/AppProvider';
 import { formatDurationClock } from '@/features/session/clock';
 import { readDocumentWithSarvamOrLocal } from '@/features/learning/docReader';
@@ -2068,6 +2069,13 @@ export default function RoomDetailPage() {
                     ))}
                   </div>
                 </div>
+
+                <RoomMeetingChat
+                  roomId={room.id}
+                  selfMemberId={room.members.find((m) => m.isSelf)?.id ?? ''}
+                  selfAlias={selfAlias}
+                  members={room.members}
+                />
               </aside>
             </div>
           </div>

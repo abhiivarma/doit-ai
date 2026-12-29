@@ -148,6 +148,9 @@ export function appendRoomMessage(input: {
   content: string;
   channel?: RoomChatMessage['channel'];
   kind?: RoomChatMessage['kind'];
+  visibility?: 'public' | 'private';
+  recipientIds?: string[];
+  recipientAliases?: string[];
   workedExample?: string;
   checkQuestion?: string;
   citations?: Array<{ sourceId: string; page: number }>;
@@ -164,6 +167,14 @@ export function appendRoomMessage(input: {
   }
 
   const cleanContent = sanitizeChatText(input.content, 1500);
+  const isPrivate = input.visibility === 'private';
+  const cleanRecipientIds = isPrivate
+    ? Array.from(new Set((input.recipientIds ?? []).map((id) => id.trim().slice(0, 80)).filter(Boolean))).slice(0, 20)
+    : undefined;
+  const cleanRecipientAliases = isPrivate
+    ? (input.recipientAliases ?? []).map((a) => sanitizeAlias(a)).slice(0, 20)
+    : undefined;
+
   const message: StoredRoomChatMessage = {
     id: input.id.trim().slice(0, 100),
     roomId: input.roomId,
@@ -172,6 +183,9 @@ export function appendRoomMessage(input: {
     content: cleanContent,
     channel: input.channel ?? 'lounge',
     kind: input.kind ?? 'chat',
+    visibility: isPrivate ? 'private' : 'public',
+    ...(cleanRecipientIds && cleanRecipientIds.length > 0 ? { recipientIds: cleanRecipientIds } : {}),
+    ...(cleanRecipientAliases && cleanRecipientAliases.length > 0 ? { recipientAliases: cleanRecipientAliases } : {}),
     ...(input.workedExample ? { workedExample: sanitizeChatText(input.workedExample, 1500) } : {}),
     ...(input.checkQuestion ? { checkQuestion: sanitizeChatText(input.checkQuestion, 500) } : {}),
     ...(input.citations ? { citations: input.citations.slice(0, 10) } : {}),
@@ -243,9 +257,15 @@ export function getRoomChatHistory(
   prunePresence(bucket, now);
 
   const sinceIso = options?.since?.trim();
+  const viewerId = options?.viewerMemberId?.trim() ?? '';
+  const visible = bucket.messages.filter((m) => {
+    if (m.visibility !== 'private') return true;
+    if (!viewerId) return false;
+    return m.senderId === viewerId || Boolean(m.recipientIds?.includes(viewerId));
+  });
   const messages = sinceIso
-    ? bucket.messages.filter((m) => m.createdAt > sinceIso)
-    : bucket.messages;
+    ? visible.filter((m) => m.createdAt > sinceIso)
+    : visible;
 
   const onlineMembers = Object.values(bucket.presence);
   const typingMembers = onlineMembers.filter(

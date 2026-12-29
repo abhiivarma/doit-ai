@@ -112,4 +112,35 @@ describe('roomChatStore (room isolation, ordering, dedup, presence)', () => {
     removeRoomPresence(ROOM_A, 'u1');
     expect(getRoomChatHistory(ROOM_A).onlineMembers).toHaveLength(1);
   });
+
+  it('strictly restricts private messages to sender and selected recipients', () => {
+    appendRoomMessage({
+      id: 'pub-1',
+      roomId: ROOM_A,
+      senderId: 'u1',
+      senderAlias: 'Alex',
+      content: 'Everyone sees this',
+      visibility: 'public',
+      createdAt: '2026-12-29T10:00:00.000Z',
+    });
+    appendRoomMessage({
+      id: 'priv-1',
+      roomId: ROOM_A,
+      senderId: 'u1',
+      senderAlias: 'Alex',
+      content: 'Secret note for Sam only',
+      visibility: 'private',
+      recipientIds: ['u2'],
+      recipientAliases: ['Sam'],
+      createdAt: '2026-12-29T10:01:00.000Z',
+    });
+
+    const forAlex = getRoomChatHistory(ROOM_A, { viewerMemberId: 'u1', viewerAlias: 'Alex' });
+    const forSam = getRoomChatHistory(ROOM_A, { viewerMemberId: 'u2', viewerAlias: 'Sam' });
+    const forCharlie = getRoomChatHistory(ROOM_A, { viewerMemberId: 'u3', viewerAlias: 'Charlie' });
+
+    expect(forAlex.messages.map((m) => m.id)).toEqual(['pub-1', 'priv-1']);
+    expect(forSam.messages.map((m) => m.id)).toEqual(['pub-1', 'priv-1']);
+    expect(forCharlie.messages.map((m) => m.id)).toEqual(['pub-1']);
+  });
 });

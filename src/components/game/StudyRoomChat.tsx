@@ -111,7 +111,10 @@ export function StudyRoomChat({
   }, [unreadCount, onUnreadChange]);
 
   const messages = useMemo(
-    () => mergeAndSortMessages([baseMessages, serverMessages]),
+    () =>
+      mergeAndSortMessages([baseMessages, serverMessages]).filter(
+        (m) => m.visibility !== 'private'
+      ),
     [baseMessages, serverMessages]
   );
 
@@ -222,6 +225,7 @@ export function StudyRoomChat({
     const handleRealtime = (payload: RealtimeChatPayload) => {
       if (!active || !payload || payload.roomId !== roomId) return;
       if (payload.type === 'message' && payload.message) {
+        if (payload.message.visibility === 'private') return;
         registerIncomingMessages([payload.message], false);
         setServerMessages((prev) => mergeAndSortMessages([prev, [payload.message!]]));
         if (payload.message.senderId !== selfMemberId) {
